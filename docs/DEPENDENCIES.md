@@ -102,14 +102,14 @@ A re-run of `pip-audit` after the upgrade reports **zero vulnerabilities** in an
 Port/service mapping (Option B) and TLS protocol checks (Option A) are fully built in
 (`app/integrations/tcp.py`, `app/integrations/tls_probe.py`) — pure Python, no external
 binary, never shown as "not installed." Secret scanning, static analysis and dependency
-CVE matching for the repository and container-image scanners are likewise fully built in
-(`app/scanners/repo_scan/{secrets,sast,dependency}_scanner.py`). The tools below remain
-optional external integrations.
+CVE matching for the repository scanner are likewise fully built in
+(`app/scanners/repo_scan/{secrets,sast,dependency}_scanner.py`). There is no active DAST
+engine (OWASP ZAP or equivalent) and no container-image scanner in this build — both were
+removed rather than kept as optional integrations. Git remains the one optional external
+tool, used only for the feature below.
 
 | Tool | Used by | Behaviour if absent |
 |---|---|---|
-| OWASP ZAP | Option A, `engine=zap` (deep DAST) | Native engine runs unaffected; ZAP engine selection is rejected with a clear reason |
-| Docker | Container image scanner (exports an already-pulled image's filesystem) | Scan rejected with a clear reason; repository scanning is unaffected |
 | Git | Repository scanner, cloning from a `repository_url` | Scan rejected with a clear reason; a local `repository_path` is unaffected |
 
 ## 7. Feature inventory
@@ -126,5 +126,5 @@ optional external integrations.
 | Canonical Pydantic contracts | Implemented | `backend/app/models/` |
 | Readiness / diagnostics endpoints, `python -m app diagnose` | Implemented | `backend/app/api/health.py`, `backend/app/__main__.py` |
 | Report builder (HTML + PDF), JSON/CSV exports, project backup/restore archive | Implemented | `backend/app/reports/`, `backend/app/backup/`, `backend/app/api/reports.py`; see IMPLEMENTATION_STATUS |
-| Integrations status/self-test (ZAP, docker, git), local CVE catalog import/match, settings API | Implemented | `backend/app/services/integrations.py`, `backend/app/cve/`, `backend/app/api/settings.py`; see IMPLEMENTATION_STATUS |
+| Integrations status/self-test (git), local CVE catalog import/match, settings API | Implemented | `backend/app/services/integrations.py`, `backend/app/cve/`, `backend/app/api/settings.py`; see IMPLEMENTATION_STATUS |
 | Everything else in MASTER_SPEC | Not started | [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) |

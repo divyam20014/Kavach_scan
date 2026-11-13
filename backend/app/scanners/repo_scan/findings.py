@@ -1,7 +1,6 @@
-"""Turn parsed secrets/SAST/dependency-CVE results into canonical findings. Mirrors
-`app/scanners/zap_dast/findings.py`'s own shape (one writer, dedup by a locally-computed
-fingerprint, re-observe on a second scan) adapted for three custom, pure-Python engines
-instead of three external tools.
+"""Turn parsed secrets/SAST/dependency-CVE results into canonical findings: one writer,
+dedup by a locally-computed fingerprint, re-observe on a second scan, for three custom,
+pure-Python engines.
 
 No `Asset` records are created here: a file path or a package name/version is not a
 network-reachable asset the way a URL is, and this project's `Asset` model is URL/host-

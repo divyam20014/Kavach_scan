@@ -157,8 +157,6 @@ function CveCatalogCard() {
 function ToolPathSettingsCard() {
   const settings = useSettings();
   const update = useUpdateSettings();
-  const [zapPath, setZapPath] = useState("");
-  const [dockerPath, setDockerPath] = useState("");
   const [gitPath, setGitPath] = useState("");
   const [credentialAlias, setCredentialAlias] = useState("");
   const [loadedRevision, setLoadedRevision] = useState<number | null>(null);
@@ -167,8 +165,6 @@ function ToolPathSettingsCard() {
   // without touching a field preserves its current value instead of blanking it out.
   useEffect(() => {
     if (settings.data && settings.data.revision !== loadedRevision) {
-      setZapPath(settings.data.integrations.zap_path);
-      setDockerPath(settings.data.integrations.docker_path);
       setGitPath(settings.data.integrations.git_path);
       setLoadedRevision(settings.data.revision);
     }
@@ -179,8 +175,6 @@ function ToolPathSettingsCard() {
       {
         expected_revision: settings.data?.revision,
         integrations: {
-          zap_path: zapPath,
-          docker_path: dockerPath,
           git_path: gitPath,
           ...(credentialAlias ? { online_lookup_credential_alias: credentialAlias } : {}),
         },
@@ -204,18 +198,6 @@ function ToolPathSettingsCard() {
       <QueryState query={settings} loadingLabel="Loading settings…">
         {(current) => (
           <Stack gap="sm">
-            <TextInput
-              label="ZAP path"
-              description="The ZAP install directory, or a specific zap-*.jar file. Leave blank to check common install locations (ZAP is not registered on PATH)."
-              placeholder="auto-detect"
-              value={zapPath} onChange={(e) => setZapPath(e.currentTarget.value)}
-            />
-            <TextInput
-              label="Docker path"
-              description="A specific docker CLI executable. Used by the container image scanner to export an already-pulled image's filesystem. Leave blank to use the one on PATH."
-              placeholder="auto-detect"
-              value={dockerPath} onChange={(e) => setDockerPath(e.currentTarget.value)}
-            />
             <TextInput
               label="Git path"
               description="A specific git executable. Leave blank to use the one on PATH."

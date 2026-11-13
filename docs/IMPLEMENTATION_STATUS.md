@@ -1,6 +1,8 @@
 # Implementation Status — VAPT Workbench
 
 > Last updated: 2026-10-25 (Phase 13 verification). Statuses use only `Not started` / `Partial` / `Implemented` / `Blocked`. `Implemented` requires a code reference **and** a passing test that was actually run. Design-only documentation does not count as implementation.
+>
+> **Post-2026-10-25 note:** this snapshot predates two later removals — sslyze/testssl.sh, Nmap, Gitleaks, Semgrep and Trivy were replaced with custom in-house engines, and OWASP ZAP plus the container-image scanner were removed outright (no in-house DAST or container-image replacement was built). Rows below referencing those tools as live integrations are historical, not current. For current behavior see `README.md`, `docs/INTEGRATIONS.md`, and `docs/DEPENDENCIES.md` §6.
 
 ## Current baseline (observed 2026-10-25, Windows 11, Python 3.13.5)
 

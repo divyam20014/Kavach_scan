@@ -25,30 +25,17 @@ MAX_SEED_PATHS = 20
 AUTH_SCHEMES: tuple[str, ...] = ("none", "bearer", "header", "cookie", "basic")
 AUTH_ALIAS_PATTERN = re.compile(r"^env:[A-Z][A-Z0-9_]{1,127}$")
 
-#: the native, built-in scanner stays the backward-compatible default: an older persisted
-#: `ScanJob.parameters` with no `engine` key, or an older client that never sends one, gets
-#: exactly the behavior it always had. "zap" selects the OWASP ZAP Baseline/Passive engine
-#: (`app/scanners/zap_dast/`) instead -- see TBD-081.
-ENGINES: tuple[str, ...] = ("native", "zap")
-DEFAULT_ENGINE = "native"
 
 # parameter name -> (type, default, description). Unknown names are rejected at submit.
 PARAMETERS: dict[str, tuple[type, Any, str]] = {
-    "engine": (
-        str,
-        DEFAULT_ENGINE,
-        "Scan engine: 'native' (built-in checks) or 'zap' (OWASP ZAP Baseline/Passive)",
-    ),
     "seed_paths": (str, "", "Extra in-scope start paths, comma separated"),
     "max_pages": (int, None, "Lower the page limit for this scan"),
     "max_depth": (int, None, "Lower the crawl depth for this scan"),
     "respect_robots": (bool, True, "Honour robots.txt disallow rules while crawling"),
     "tls_verify": (bool, True, "Verify TLS certificates (off: crawl hosts with invalid certs)"),
     "check_cors": (bool, True, "Send one request per origin with a test Origin header"),
-    "run_tls_tool": (bool, True, "Run sslyze/testssl.sh when installed"),
+    "run_tls_tool": (bool, True, "Run the built-in TLS protocol prober"),
     "check_http_methods": (bool, True, "Send one OPTIONS request per origin to read Allow"),
-    "zap_spider_max_minutes": (int, 2, "engine=zap only: bounded spider duration, minutes"),
-    "zap_wait_max_minutes": (int, 2, "engine=zap only: bounded passive-scan wait, minutes"),
     "auth_scheme": (
         str,
         "none",
@@ -76,12 +63,12 @@ LIMITATIONS = [
     "JavaScript is not executed; links created only by scripts are not discovered.",
     "Authenticated crawling supports exactly one operator-configured session credential "
     "(bearer/header/cookie/basic), resolved from an environment alias; it never attempts "
-    "login guessing. When engine=zap, this credential is not applied -- ZAP crawls "
-    "unauthenticated regardless of auth_scheme.",
+    "login guessing.",
     "Content-Security-Policy is checked for presence and basic unsafe patterns only.",
     "Sensitive-file probing is not built in; directory listings, debug and default pages "
     "are detected only on pages the crawler reaches.",
-    "Without sslyze or testssl.sh no protocol/cipher coverage is claimed.",
+    "No active DAST (OWASP ZAP or equivalent) is run; injection coverage is passive "
+    "indicators plus the bounded, opt-in active confirmation checks described above.",
     "HTTP method checks read what the server's own OPTIONS response advertises; they do not "
     "attempt TRACE/PUT/DELETE/CONNECT against any route.",
 ]
@@ -111,10 +98,6 @@ class WebScanProfile(StrictModel):
     profile_version: int = PROFILE_VERSION
     catalog_version: str = CATALOG_VERSION
     safe_mode: bool = True
-    # Backward compatible by construction: an older persisted profile with no `engine` key
-    # (or an older client that never sends one) loads with the same native behavior it
-    # always had (TBD-081).
-    engine: Literal["native", "zap"] = "native"
     # Never the secret or the env alias name -- only the non-sensitive scheme/header-name
     # metadata is persisted/displayed (mirrors apisec's `auth_aliases` minimization).
     auth_scheme: Literal["none", "bearer", "header", "cookie", "basic"] = "none"
@@ -125,8 +108,6 @@ class WebScanProfile(StrictModel):
     budgets: Budgets
     checks: list[ProfileCheck]
     limitations: list[str] = Field(default_factory=lambda: list(LIMITATIONS))
-    zap_spider_max_minutes: int = 2
-    zap_wait_max_minutes: int = 2
 
     def enabled(self, group: str) -> bool:
         return any(c.group == group and c.enabled for c in self.checks)
@@ -142,7 +123,7 @@ GROUPS: list[tuple[str, str, list[str], str | None]] = [
     ),
     (
         "tls_tool",
-        "TLS protocol/cipher analysis (sslyze/testssl.sh)",
+        "TLS protocol/cipher analysis (built-in prober)",
         ["WEB-TLS-005", "WEB-TLS-006"],
         "run_tls_tool",
     ),
@@ -246,13 +227,6 @@ def validate_parameters(params: dict[str, Any], policy: ScanPolicy) -> list[str]
             errors.append(f"at most {MAX_SEED_PATHS} seed paths")
         if any(not p.startswith("/") or "://" in p or "\\" in p for p in paths):
             errors.append("seed paths must be relative paths starting with '/'")
-    engine = params.get("engine")
-    if engine is not None and isinstance(engine, str) and engine not in ENGINES:
-        errors.append(f"engine must be one of {ENGINES}, got {engine!r}")
-    for minutes_param in ("zap_spider_max_minutes", "zap_wait_max_minutes"):
-        minutes = params.get(minutes_param)
-        if isinstance(minutes, int) and not isinstance(minutes, bool) and not 1 <= minutes <= 60:
-            errors.append(f"{minutes_param} must be between 1 and 60")
     auth_scheme = params.get("auth_scheme")
     scheme = auth_scheme if isinstance(auth_scheme, str) and auth_scheme in AUTH_SCHEMES else None
     if auth_scheme is not None and isinstance(auth_scheme, str) and scheme is None:
@@ -270,16 +244,12 @@ def validate_parameters(params: dict[str, Any], policy: ScanPolicy) -> list[str]
 
 
 def build_profile(params: dict[str, Any], policy: ScanPolicy) -> WebScanProfile:
-    engine_raw = params.get("engine")
-    engine: Literal["native", "zap"] = engine_raw if engine_raw in ENGINES else DEFAULT_ENGINE  # type: ignore[assignment]
     checks: list[ProfileCheck] = []
     for group, label, rule_ids, toggle in GROUPS:
         kinds = {RULES[r].kind for r in rule_ids}
         kind = next(k for k in (Kind.ACTIVE, Kind.TOOL, Kind.PROBE, Kind.PASSIVE) if k in kinds)
         enabled, reason = True, ""
-        if engine != "native":
-            enabled, reason = False, f"engine={engine}: native checks are not run"
-        elif group in ALWAYS_SKIPPED:
+        if group in ALWAYS_SKIPPED:
             enabled, reason = False, ALWAYS_SKIPPED[group]
         elif group == "active_sqli" and not policy.active_probes.sqli_error_differential:
             enabled, reason = (
@@ -312,15 +282,12 @@ def build_profile(params: dict[str, Any], policy: ScanPolicy) -> WebScanProfile:
     pages = params.get("max_pages")
     depth = params.get("max_depth")
     seeds = params.get("seed_paths")
-    spider_minutes = params.get("zap_spider_max_minutes")
-    wait_minutes = params.get("zap_wait_max_minutes")
     auth_scheme_raw = params.get("auth_scheme")
     auth_scheme: Literal["none", "bearer", "header", "cookie", "basic"] = (
         auth_scheme_raw if auth_scheme_raw in AUTH_SCHEMES else "none"
     )
     header_name = params.get("auth_header_name")
     return WebScanProfile(
-        engine=engine,
         auth_scheme=auth_scheme,
         auth_header_name=(
             header_name if isinstance(header_name, str) and header_name else "Authorization"
@@ -339,6 +306,4 @@ def build_profile(params: dict[str, Any], policy: ScanPolicy) -> WebScanProfile:
             max_redirects=policy.max_redirects,
         ),
         checks=checks,
-        zap_spider_max_minutes=(int(spider_minutes) if isinstance(spider_minutes, int) else 2),
-        zap_wait_max_minutes=int(wait_minutes) if isinstance(wait_minutes, int) else 2,
     )

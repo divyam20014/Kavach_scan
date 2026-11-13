@@ -2,7 +2,7 @@ import { Anchor, Badge, Card, Code, Group, List, SegmentedControl, SimpleGrid, S
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useFindings, useScanResult } from "../api/hooks";
-import type { CheckOutcome, ContainerImageSummary, CoverageRow, PagesInventory, RepoScanSummary, SbomResult, ScanJob, WebScanSummary, ZapScanSummary } from "../api/types";
+import type { CheckOutcome, CoverageRow, PagesInventory, RepoScanSummary, SbomResult, ScanJob, WebScanSummary } from "../api/types";
 import { EmptyState, QueryState } from "../components/QueryState";
 import { SeverityLabel } from "../components/StatusLabel";
 import { humanize } from "../lib/format";
@@ -120,38 +120,6 @@ export function WebSummaryPanel({ scan, ready }: { scan: ScanJob; ready: boolean
   );
 }
 
-/** engine=zap (roadmap Phase 1): a ZAP Baseline/Passive run writes a `zap_summary` output,
- * not `summary` -- a distinct panel rather than forcing `WebSummaryPanel`'s crawl/coverage/
- * component fields onto a scan that has none of those concepts. */
-export function ZapSummaryPanel({ scan, ready }: { scan: ScanJob; ready: boolean }) {
-  const summary = useScanResult<ZapScanSummary>(scan.project_id, scan.scan_id, "zap_summary", ready);
-  if (!ready) return <NotReady scan={scan} />;
-  return (
-    <QueryState query={summary} loadingLabel="Loading scan summary…">
-      {(s) => (
-        <Stack gap="md">
-          <SimpleGrid cols={{ base: 2, sm: 4 }}>
-            <Stat label="Alerts found" value={s.alerts_found} />
-            <Stat label="New findings" value={s.findings_created} />
-            <Stat label="Re-observed" value={s.findings_reobserved} />
-          </SimpleGrid>
-          <Card withBorder component="section" aria-labelledby="zap-targets-h">
-            <Title order={2} size="h4" id="zap-targets-h" mb="sm">OWASP ZAP {s.zap_version} — Baseline/Passive</Title>
-            <Text size="sm">Targets: {s.targets.join(", ")}</Text>
-            <Text size="xs" c="dimmed" mt="xs">Bounded spider plus passive analysis only; no active-scan input was sent to the target.</Text>
-          </Card>
-          {s.limitations.length > 0 && (
-            <Card withBorder component="section" aria-labelledby="zap-limits-h">
-              <Title order={2} size="h4" id="zap-limits-h" mb="sm">Limitations of this scan</Title>
-              <List size="sm">{s.limitations.map((l) => <List.Item key={l}>{l}</List.Item>)}</List>
-            </Card>
-          )}
-        </Stack>
-      )}
-    </QueryState>
-  );
-}
-
 export function RepoScanSummaryPanel({ scan, ready }: { scan: ScanJob; ready: boolean }) {
   const summary = useScanResult<RepoScanSummary>(scan.project_id, scan.scan_id, "repo_scan_summary", ready);
   const hasSbom = ready && scan.output_refs.includes("work/sbom.json");
@@ -212,36 +180,6 @@ export function RepoScanSummaryPanel({ scan, ready }: { scan: ScanJob; ready: bo
           {s.limitations.length > 0 && (
             <Card withBorder component="section" aria-labelledby="repo-scan-limits-h">
               <Title order={2} size="h4" id="repo-scan-limits-h" mb="sm">Limitations of this scan</Title>
-              <List size="sm">{s.limitations.map((l) => <List.Item key={l}>{l}</List.Item>)}</List>
-            </Card>
-          )}
-        </Stack>
-      )}
-    </QueryState>
-  );
-}
-
-export function ContainerImageSummaryPanel({ scan, ready }: { scan: ScanJob; ready: boolean }) {
-  const summary = useScanResult<ContainerImageSummary>(scan.project_id, scan.scan_id, "container_image_summary", ready);
-  if (!ready) return <NotReady scan={scan} />;
-  return (
-    <QueryState query={summary} loadingLabel="Loading scan summary…">
-      {(s) => (
-        <Stack gap="md">
-          <Text size="sm">Image: <Code>{s.image}</Code></Text>
-          <Badge color={s.os_packages_covered ? "green" : "yellow"} variant="light" style={{ alignSelf: "flex-start" }}>
-            OS packages (apt/apk/rpm): {s.os_packages_covered ? "covered" : "not covered"}
-          </Badge>
-          <SimpleGrid cols={{ base: 2, sm: 4 }}>
-            <Stat label="Manifest files found" value={s.manifest_files_found} />
-            <Stat label="Packages found" value={s.packages_found} />
-            <Stat label="Vulnerabilities found" value={s.findings_total} />
-            <Stat label="New findings" value={s.findings_created} />
-            <Stat label="Re-observed" value={s.findings_reobserved} />
-          </SimpleGrid>
-          {s.limitations.length > 0 && (
-            <Card withBorder component="section" aria-labelledby="container-image-limits-h">
-              <Title order={2} size="h4" id="container-image-limits-h" mb="sm">Limitations of this scan</Title>
               <List size="sm">{s.limitations.map((l) => <List.Item key={l}>{l}</List.Item>)}</List>
             </Card>
           )}

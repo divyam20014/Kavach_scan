@@ -38,7 +38,6 @@ from app.models.common import (
     utc_now,
 )
 from app.models.cve_catalog import CveCatalogRecord
-from app.models.docker_image import DockerImageStatusRecord
 from app.models.evidence import MAX_EXCERPT_CHARS, EvidenceMetadata
 from app.models.finding import Finding
 from app.models.import_artifact import ImportArtifact
@@ -46,8 +45,6 @@ from app.models.project import Project
 from app.models.report import ReportMetadata
 from app.models.scan import ScanJob
 from app.models.settings import AppSettings
-from app.models.trivy_checks import TrivyChecksStatusRecord
-from app.models.trivy_db import TrivyDbStatusRecord
 from app.storage.atomic import (
     atomic_write_bytes,
     cleanup_temp_files,
@@ -999,10 +996,10 @@ class StorageRepository:
         return directory
 
     def scan_work_subdir(self, project_id: str, scan_id: str, name: str) -> Path:
-        """A named subdirectory inside the scan's work dir (created on demand), for a tool
-        that needs its own directory rather than a single output file -- e.g. ZAP's `-dir`
-        home directory and its report output directory. `name` is always a fixed literal
-        chosen by the calling runner, never operator input."""
+        """A named subdirectory inside the scan's work dir (created on demand), for a step
+        that needs its own directory rather than a single output file -- e.g. the repo
+        scanner's git-clone destination. `name` is always a fixed literal chosen by the
+        calling runner, never operator input."""
         directory = self.paths.path(
             "projects", project_id, "scans", validate_id("scan", scan_id), "work", name
         )
@@ -1016,101 +1013,6 @@ class StorageRepository:
         directory = self.paths.path("diagnostics", "tmp")
         ensure_dir(directory)
         return directory
-
-    def trivy_db_dir(self) -> Path:
-        """Trivy's own vulnerability database cache (roadmap Phase 2, TBD-087) -- shared
-        across every project/scan, never per-project, since it is reference data about
-        known vulnerabilities, not scan output. Always passed as Trivy's own `--cache-dir`
-        so it is never written to Trivy's machine-wide default location outside the data
-        root (confirmed directly during TBD-086's live verification)."""
-        directory = self.paths.path("diagnostics", "trivy_db")
-        ensure_dir(directory)
-        return directory
-
-    def _trivy_db_status_path(self) -> Path:
-        return self.paths.path("diagnostics", "trivy_db_status.json")
-
-    def get_trivy_db_status(self) -> TrivyDbStatusRecord | None:
-        """`None` means the operator has never explicitly triggered the download -- the
-        same "absence is the honest signal" shape `get_cve_catalog()` already uses."""
-        path = self._trivy_db_status_path()
-        if not path.exists():
-            return None
-        return self._read_model(path, "trivy_db_status", TrivyDbStatusRecord)  # type: ignore[no-any-return]
-
-    def save_trivy_db_status(self, record: TrivyDbStatusRecord) -> TrivyDbStatusRecord:
-        path = self._trivy_db_status_path()
-        with self._lock(path):
-            current = self.get_trivy_db_status()
-            if current is not None:
-                record = record.model_copy(update={"revision": current.revision + 1})
-            self._write_model(path, record)
-        return record
-
-    def delete_trivy_db_status(self) -> None:
-        path = self._trivy_db_status_path()
-        with self._lock(path):
-            path.unlink(missing_ok=True)
-
-    def _trivy_checks_status_path(self) -> Path:
-        return self.paths.path("diagnostics", "trivy_checks_status.json")
-
-    def get_trivy_checks_status(self) -> TrivyChecksStatusRecord | None:
-        """`None` means the operator has never explicitly triggered the checks-bundle
-        download -- the same "absence is the honest signal" shape `get_trivy_db_status()`
-        uses."""
-        path = self._trivy_checks_status_path()
-        if not path.exists():
-            return None
-        return self._read_model(path, "trivy_checks_status", TrivyChecksStatusRecord)  # type: ignore[no-any-return]
-
-    def save_trivy_checks_status(self, record: TrivyChecksStatusRecord) -> TrivyChecksStatusRecord:
-        path = self._trivy_checks_status_path()
-        with self._lock(path):
-            current = self.get_trivy_checks_status()
-            if current is not None:
-                record = record.model_copy(update={"revision": current.revision + 1})
-            self._write_model(path, record)
-        return record
-
-    def delete_trivy_checks_status(self) -> None:
-        path = self._trivy_checks_status_path()
-        with self._lock(path):
-            path.unlink(missing_ok=True)
-
-    _DOCKER_IMAGE_ENGINES = ("semgrep", "gitleaks", "trivy")
-
-    def _docker_image_status_path(self, engine: str) -> Path:
-        # `engine` always comes from a route-level Literal in practice, but validated here
-        # too: never build a filesystem path from unvalidated input (TBD-091).
-        if engine not in self._DOCKER_IMAGE_ENGINES:
-            raise ValueError(f"unknown engine {engine!r}")
-        return self.paths.path("diagnostics", "docker_images", f"{engine}.json")
-
-    def get_docker_image_status(self, engine: str) -> DockerImageStatusRecord | None:
-        """`None` means this engine's pinned image has never been explicitly pulled --
-        the same "absence is the honest signal" shape `get_trivy_db_status()` uses."""
-        path = self._docker_image_status_path(engine)
-        if not path.exists():
-            return None
-        return self._read_model(path, "docker_image_status", DockerImageStatusRecord)  # type: ignore[no-any-return]
-
-    def save_docker_image_status(
-        self, engine: str, record: DockerImageStatusRecord
-    ) -> DockerImageStatusRecord:
-        path = self._docker_image_status_path(engine)
-        ensure_dir(path.parent)
-        with self._lock(path):
-            current = self.get_docker_image_status(engine)
-            if current is not None:
-                record = record.model_copy(update={"revision": current.revision + 1})
-            self._write_model(path, record)
-        return record
-
-    def delete_docker_image_status(self, engine: str) -> None:
-        path = self._docker_image_status_path(engine)
-        with self._lock(path):
-            path.unlink(missing_ok=True)
 
     def read_scan_output(
         self, project_id: str, scan_id: str, name: str, *, max_bytes: int = 8 * 1024 * 1024
@@ -1668,9 +1570,6 @@ _MODELS: dict[str, type[BaseModel]] = {
     "report": ReportMetadata,
     "settings": AppSettings,
     "cve_catalog": CveCatalogRecord,
-    "trivy_db_status": TrivyDbStatusRecord,
-    "trivy_checks_status": TrivyChecksStatusRecord,
-    "docker_image_status": DockerImageStatusRecord,
 }
 assert set(_MODELS) | {"audit"} == set(CURRENT_VERSIONS)  # noqa: S101 - import-time consistency check
 ID_PATTERN = ANY_ID_RE

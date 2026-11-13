@@ -166,9 +166,10 @@ export function SettingsPage() {
             External tools &amp; CVE catalog
           </Title>
           <Text size="sm" c="dimmed" mb="sm">
-            Port scanning and TLS protocol checks are fully built in (no external binaries). ZAP,
-            Semgrep, Gitleaks, Trivy and the local CVE catalog remain optional external
-            integrations; missing ones degrade to skipped checks — never a false pass.
+            Scanning (TLS probing, port scanning, secrets/SAST/dependency analysis) is fully
+            built in — no external scanner binaries are used. Git (for the repo scanner's
+            optional clone-from-URL feature) and the local CVE catalog remain optional;
+            missing ones degrade to skipped checks — never a false pass.
           </Text>
           <Anchor component={Link} to="/integrations">
             Open Integrations &amp; CVE catalog
@@ -271,7 +272,7 @@ export function HelpPage() {
           <List size="sm">
             <List.Item>Create, edit, archive and delete projects with an authorization record, scope and request limits.</List.Item>
             <List.Item>Preview and normalize scope entries, check any URL against a project's scope, and manage audited internal-target overrides.</List.Item>
-            <List.Item>Run the web application scanner (safe mode), the attack-surface mapper, and the API security scanner, all gated by scope and authorization.</List.Item>
+            <List.Item>Run the web application scanner (safe mode), the attack-surface mapper, the API security scanner, and the repository scanner (secrets / SAST / dependency CVEs), all gated by scope and authorization.</List.Item>
             <List.Item>Import external scanner/VAPT reports (Nmap, Nessus, Nuclei, SARIF, generic CSV/JSON, best-effort PDF), with a dry-run preview before anything is merged.</List.Item>
             <List.Item>Triage findings in a central workbench: search/filter/sort, comments, business priority, manual merge/unmerge, and an internal (non-CVSS) risk score.</List.Item>
             <List.Item>Build and download an HTML/PDF report, export findings/assets as JSON/CSV, and export/restore a full project backup archive.</List.Item>
@@ -279,7 +280,7 @@ export function HelpPage() {
           </List>
           <Title order={2} size="h4">What it cannot do yet</Title>
           <List size="sm">
-            <List.Item>Detect or run external tools such as ZAP, Semgrep, Gitleaks or Trivy binaries (Phase 11) — scans run in safe/degraded mode without them. Port scanning and TLS protocol checks never need an external tool at all.</List.Item>
+            <List.Item>Active DAST (OWASP ZAP or equivalent) or container-image vulnerability scanning — neither is built in; injection coverage is passive indicators plus bounded, opt-in active confirmation checks.</List.Item>
             <List.Item>Import ZAP or Burp exports directly (use the generic CSV/JSON import with a column/field map instead).</List.Item>
           </List>
           <Title order={2} size="h4">Safe use</Title>

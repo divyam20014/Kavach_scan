@@ -15,7 +15,7 @@ function settings(overrides: Partial<AppSettings["integrations"]> = {}): AppSett
   return {
     schema_version: 1, product_name: "VAPT Workbench", disk_space_warning_bytes: 0,
     evidence_quota_bytes: null, report_timezone_label: "UTC",
-    integrations: { zap_path: "", semgrep_path: "", gitleaks_path: "", trivy_path: "", docker_path: "", git_path: "", online_lookup_credential_alias: "", ...overrides },
+    integrations: { git_path: "", online_lookup_credential_alias: "", ...overrides },
     revision: 1, updated_at: "2026-10-25T00:00:00Z",
   };
 }
@@ -125,22 +125,22 @@ describe("Integrations page", () => {
       ...base,
       "GET /api/integrations": { body: [] },
       "GET /api/cve-catalog": { body: null },
-      "GET /api/settings": { body: settings({ zap_path: "/usr/bin/zap", online_lookup_credential_alias: "env:EXISTING" }) },
-      "PATCH /api/settings": { body: settings({ zap_path: "/opt/zap/zap.jar" }) },
+      "GET /api/settings": { body: settings({ git_path: "/usr/bin/git", online_lookup_credential_alias: "env:EXISTING" }) },
+      "PATCH /api/settings": { body: settings({ git_path: "/opt/git/bin/git" }) },
     });
     renderAt("/integrations");
     const u = userEvent.setup();
 
-    const zapInput = await screen.findByLabelText("ZAP path");
-    expect(zapInput).toHaveValue("/usr/bin/zap");
-    await u.clear(zapInput);
-    await u.type(zapInput, "/opt/zap/zap.jar");
+    const gitInput = await screen.findByLabelText("Git path");
+    expect(gitInput).toHaveValue("/usr/bin/git");
+    await u.clear(gitInput);
+    await u.type(gitInput, "/opt/git/bin/git");
     await u.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(calls.some((c) => c.method === "PATCH" && c.path === "/api/settings")).toBe(true));
     const patchCall = calls.find((c) => c.method === "PATCH" && c.path === "/api/settings")!;
     const body = patchCall.body as { integrations: Record<string, string> };
-    expect(body.integrations.zap_path).toBe("/opt/zap/zap.jar");
+    expect(body.integrations.git_path).toBe("/opt/git/bin/git");
     // the credential field was left untouched, so it must not be sent as an empty-string wipe
     expect(body.integrations.online_lookup_credential_alias).toBeUndefined();
   });
@@ -173,7 +173,7 @@ describe("Integrations page", () => {
       "GET /api/integrations": {
         body: [
           status({ id: "git", label: "git", status: "detected", detected_path: "/usr/bin/git" }),
-          status({ id: "docker", label: "docker", status: "detected", detected_path: "/usr/bin/docker" }),
+          status({ id: "git2", label: "git2", status: "detected", detected_path: "/usr/bin/git2" }),
         ],
       },
       "GET /api/cve-catalog": { body: null },
@@ -188,7 +188,7 @@ describe("Integrations page", () => {
     // Each tool's heading is a distinct accessible name a screen-reader user can navigate by,
     // even though the self-test buttons below them share the same visible label text.
     expect(screen.getByRole("heading", { name: "git" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "docker" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "git2" })).toBeInTheDocument();
 
     const buttons = screen.getAllByRole("button", { name: /Run self-test/ });
     expect(buttons).toHaveLength(2);

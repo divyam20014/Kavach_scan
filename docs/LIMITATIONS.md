@@ -22,6 +22,8 @@
 | CVE data fetched automatically | Never | Only a locally-imported CVE catalog is used; nothing is fetched from the internet. | TBD-028, `docs/CVE_CATALOG.md` |
 | An online CVE/threat-intel lookup service | Not implemented | A settings field (`online_lookup_credential_alias`) exists for a future opt-in source but is wired to no network call today. | TBD-068 |
 | ZAP / Burp Suite import formats | Not implemented | Covered instead by the generic CSV/JSON import adapters with a documented column/field map. | TBD-023 |
+| Active DAST (OWASP ZAP or equivalent) | Removed, not built in | No tool-driven or in-house active DAST engine exists; injection coverage is the passive indicators plus the bounded, opt-in active confirmation checks listed above. | — |
+| Container-image vulnerability scanning | Removed, not built in | No container/image scanning capability exists in this build. | — |
 | Remote/multi-user secure mode | Not implemented | No authentication, CSRF, or strict-CORS layer exists; the app refuses to bind anywhere but loopback instead. | TBD-003 |
 
 ## 3. Scope of each scanning module
@@ -29,12 +31,12 @@
 - **Web application scanner (Option A):** a bounded, same-origin crawl (no JavaScript execution, no authenticated/logged-in crawling), passive header/cookie/TLS/version checks, and passive injection *indicators* only (never active probes). See `docs/WEB_RULES.md`.
 - **Attack surface mapper (Option B):** discovery via manual input, imports, and optional passive sources (crt.sh, off by default) plus a bounded, fully built-in TCP-connect port check (pure Python, no external tool — never SYN/stealth scans). Discovering a host is never treated as permission to scan it. See `docs/SURFACE_MAPPER.md`.
 - **API security scanner (Option C):** offline OpenAPI/Swagger inventory plus bounded, read-mostly baseline checks (IDOR/BOLA requires two real test identities and an explicit ownership map the operator provides; it is never run on a guess). See `docs/API_SCANNER.md`.
-- **Repository / container image scanners:** fully built-in secret pattern matching, static-analysis/infrastructure-as-code rules, and dependency-manifest CVE matching against the locally imported CVE catalog (no external tool, no bundled vulnerability database, no OS-package coverage for container images).
+- **Repository scanner:** fully built-in secret pattern matching, static-analysis/infrastructure-as-code rules, and dependency-manifest CVE matching against the locally imported CVE catalog (no external tool, no bundled vulnerability database). There is no container-image scanner in this build.
 - **Import/dedupe/report (Option D):** normalizes external scanner output (Nmap, Nessus, Nuclei, SARIF, generic CSV/JSON, best-effort PDF text) and never claims to have run a check it did not run itself.
 
 ## 4. External tool dependence
 
-Port scanning and TLS protocol checks are fully built in (no external tool, never an optional dependency). OWASP ZAP, Docker and Git remain **optional and never bundled** external tools. If one is not installed, the related checks are reported as `skipped`, with the reason — never as a false pass. The Integrations page (`docs/INTEGRATIONS.md`) shows real detection/verification status; a tool merely found on PATH is shown "detected (unverified)," never the same green state as a tool a self-test actually ran successfully.
+Port scanning, TLS protocol checks, and repository scanning (secrets/SAST/dependency CVEs) are fully built in (no external tool, never an optional dependency). Git remains the one **optional and never bundled** external tool, used only for the repository scanner's clone-from-URL feature. If it is not installed, that feature is rejected with the reason — never as a false pass. The Integrations page (`docs/INTEGRATIONS.md`) shows real detection/verification status; a tool merely found on PATH is shown "detected (unverified)," never the same green state as a tool a self-test actually ran successfully.
 
 ## 5. CVE matching is a catalog match, not a confirmed vulnerability
 

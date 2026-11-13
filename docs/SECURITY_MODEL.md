@@ -32,7 +32,7 @@
 | Other local OS users | Untrusted. Must not read the data dir (permissions) or use the API (localhost binding is not user isolation, see §5.1) |
 | Network peers | Untrusted. Cannot reach the API under the default bind |
 | Malicious web pages in the operator's browser | Untrusted (CSRF / DNS-rebinding against `127.0.0.1`) |
-| Optional external tools (ZAP, git, docker) | Semi-trusted binaries. Output is treated as untrusted data |
+| Optional external tool (git) | Semi-trusted binary. Output is treated as untrusted data |
 | Optional external data providers (CVE feeds, CT logs) | Untrusted data sources. Disabled by default (TBD-018) |
 | Report recipients (clients) | Trusted to receive the selected content only |
 

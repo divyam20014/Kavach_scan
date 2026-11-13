@@ -184,9 +184,6 @@ RESULT_FILES = {
     "coverage": "coverage.json",
     "pages": "pages.json",
     "profile": "profile.json",
-    # web_app, engine=zap (Phase 1 roadmap increment 3, TBD-081): a distinct output name
-    # since the shape is unrelated to the native engine's summary.json.
-    "zap_summary": "zap_summary.json",
     # repo_scan (secrets / SAST / dependencies)
     "repo_scan_summary": "repo_scan_summary.json",
     # repo_scan, generate_sbom: package inventory (name/version/ecosystem/declared license)
@@ -195,8 +192,6 @@ RESULT_FILES = {
     "inventory": "inventory.json",
     "changes": "changes.json",
     "hosts": "hosts.json",
-    # container_image
-    "container_image_summary": "container_image_summary.json",
 }
 RESULT_MAX_BYTES = 16 * 1024 * 1024
 

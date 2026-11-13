@@ -131,7 +131,6 @@ MODULE_LABELS = {
     ScanModule.ATTACK_SURFACE: "Attack surface mapper (Option B)",
     ScanModule.API_SECURITY: "API security testing (Option C)",
     ScanModule.REPO_SCAN: "Repository scanner (secrets / SAST / dependencies)",
-    ScanModule.CONTAINER_IMAGE: "Container image scanner (dependencies)",
     ScanModule.SELF_TEST: "Job system self-test (no network traffic)",
 }
 MODULE_PHASE = {
@@ -139,7 +138,6 @@ MODULE_PHASE = {
     ScanModule.ATTACK_SURFACE: "06",
     ScanModule.API_SECURITY: "07",
     ScanModule.REPO_SCAN: "roadmap-phase-2",
-    ScanModule.CONTAINER_IMAGE: "security-roadmap-phase-3",
 }
 
 
@@ -745,10 +743,8 @@ def default_runners(
     settings: RuntimeSettings, repo: StorageRepository | None = None
 ) -> dict[ScanModule, Runner]:
     from app.cve.matcher import StoredCveCatalog
-    from app.integrations.zap import ZapAvailability, check_availability
     from app.jobs.selftest import SelfTestRunner
     from app.scanners.apisec.runner import ApiSecRunner
-    from app.scanners.container_image.runner import ContainerImageRunner
     from app.scanners.repo_scan.availability import find_tool
     from app.scanners.repo_scan.runner import RepoScanRunner
     from app.scanners.surface.runner import SurfaceRunner
@@ -757,35 +753,17 @@ def default_runners(
 
     cve_catalog = StoredCveCatalog(repo) if repo is not None else None
 
-    def zap_availability() -> ZapAvailability:
-        # Re-read the operator's configured path on every call, never cached: Settings can
-        # change between one scan submission and the next.
-        if repo is None:
-            return check_availability("")
-        return check_availability(repo.get_settings().integrations.zap_path)
-
-    def docker_availability() -> str:
-        if repo is None:
-            return find_tool("", ["docker"])
-        return find_tool(repo.get_settings().integrations.docker_path, ["docker"])
-
     def git_availability() -> str:
         if repo is None:
             return find_tool("", ["git"])
         return find_tool(repo.get_settings().integrations.git_path, ["git"])
 
     runners: dict[ScanModule, Runner] = {
-        ScanModule.WEB_APP: WebAppRunner(
-            cve_catalog=cve_catalog, zap_availability=zap_availability
-        ),
+        ScanModule.WEB_APP: WebAppRunner(cve_catalog=cve_catalog),
         ScanModule.ATTACK_SURFACE: SurfaceRunner(),
         ScanModule.API_SECURITY: ApiSecRunner(),
         ScanModule.REPO_SCAN: RepoScanRunner(
             git_availability=git_availability,
-            cve_catalog=cve_catalog or NoCveCatalog(),
-        ),
-        ScanModule.CONTAINER_IMAGE: ContainerImageRunner(
-            docker_availability=docker_availability,
             cve_catalog=cve_catalog or NoCveCatalog(),
         ),
     }

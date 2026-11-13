@@ -348,7 +348,7 @@ export function useWebScanProfile(projectId: string, params: ScanParams, enabled
 }
 
 /** Web scanner outputs (summary / coverage / pages); available once the job wrote them. */
-export function useScanResult<T>(projectId: string, scanId: string, kind: "summary" | "zap_summary" | "repo_scan_summary" | "container_image_summary" | "coverage" | "pages" | "changes" | "sbom", enabled: boolean) {
+export function useScanResult<T>(projectId: string, scanId: string, kind: "summary" | "repo_scan_summary" | "coverage" | "pages" | "changes" | "sbom", enabled: boolean) {
   return useQuery({
     queryKey: ["scan-result", projectId, scanId, kind],
     queryFn: () => api.get<T>(`/api/projects/${enc(projectId)}/scans/${enc(scanId)}/results/${kind}`),

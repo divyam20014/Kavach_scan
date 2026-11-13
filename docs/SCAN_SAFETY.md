@@ -140,7 +140,7 @@ Backoff: on 429/503 honor `Retry-After` (capped), otherwise exponential backoff 
 | DNS adapter | IP policy on every answer | 03 / 05 |
 | TCP connect probe (`app/integrations/tcp.py`) | host + IP + port decision; pinned IP only; nothing sent | **06 (implemented)** |
 | TLS protocol prober (`app/integrations/tls_probe.py`) | host + IP + port decision; pinned IP only; handshake only, no application data | **05 (implemented)** |
-| Subprocess adapter (git clone, docker) | each target argument + argv allowlist (`validate_argv`) | **05/06 (implemented)** / 11 |
+| Subprocess adapter (git clone, repository scanner only) | each target argument + argv allowlist (`validate_argv`) | **05/06 (implemented)** |
 | OpenAPI server URL / remote `$ref` | scope decision; remote refs never fetched; server validated before any request | **07 (implemented)**, `tests/test_apisec_scan.py` |
 | Static guard | no `httpx`/`requests`/`socket`/`ssl`/`subprocess`/`dns`/`asyncio` imports outside the three adapters; scanners never construct transports or resolve DNS | **05 (implemented)** / 12 |
 

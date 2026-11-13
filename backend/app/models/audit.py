@@ -46,9 +46,6 @@ class AuditAction(StrEnum):
     CVE_CATALOG_IMPORTED = "cve_catalog_imported"
     CVE_CATALOG_REMOVED = "cve_catalog_removed"
     INTEGRATION_SELFTEST_RUN = "integration_selftest_run"
-    TRIVY_DB_DOWNLOADED = "trivy_db_downloaded"
-    TRIVY_CHECKS_DOWNLOADED = "trivy_checks_downloaded"
-    DOCKER_IMAGE_PULLED = "docker_image_pulled"
     SUPPORT_BUNDLE_EXPORTED = "support_bundle_exported"
 
 

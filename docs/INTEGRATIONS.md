@@ -4,18 +4,21 @@
 
 ## 0. Prerequisites, installation, and platform caveats
 
-**Port scanning (attack surface mapper) and TLS protocol enumeration (web scanner) are fully
-built in** (`app/integrations/tcp.py`, `app/integrations/tls_probe.py`): pure Python, no
-external binary, always available, never shown as "not installed." The tools below remain
-optional external integrations; the app works fully without any of them, degrading each
-related check to a built-in fallback or an honest `skipped` outcome — never a false pass.
-Install only what you actually want to use.
+**Port scanning (attack surface mapper), TLS protocol enumeration (web scanner), and
+secrets/SAST/dependency-CVE analysis (repository scanner) are fully built in**
+(`app/integrations/tcp.py`, `app/integrations/tls_probe.py`,
+`app/scanners/repo_scan/{secrets,sast,dependency}_scanner.py`): pure Python, no external
+binary, always available, never shown as "not installed." There is no active DAST engine
+(OWASP ZAP or equivalent) and no container-image scanner in this build — neither was kept
+as an optional integration. Git is the one remaining optional external tool; the app works
+fully without it, degrading the one feature it supports to an honest rejection rather than
+a false pass.
 
 | Tool / source | Used for | Install | Platform notes |
 |---|---|---|---|
-| **OWASP ZAP** | Detection/self-test only in this release (`app/integrations/zap.py`) — a deep ZAP-powered web scanner is a planned, not-yet-built next increment (TBD-079) | [zaproxy.org/download](https://www.zaproxy.org/download/), plus a Java runtime (ZAP needs one; this app never installs or bundles either) | Works on Windows/macOS/Linux. Unlike the other tools here, ZAP is never looked up on `PATH` — it ships as a versioned `zap-X.Y.Z.jar` inside its install directory, so detection reads that filename directly (no process launch) and checks a short list of common install locations when no path is configured. A self-test always runs against an app-managed, isolated home directory (`-dir`) — never the operator's own ZAP profile or any session open there. |
+| **Git** | Repository scanner: cloning a repository from an operator-supplied `repository_url` before running the secrets/SAST/dependency-CVE engines against it. A local `repository_path` never needs Git. | [git-scm.com](https://git-scm.com/) | Works on Windows/macOS/Linux; looked up on `PATH`, or an explicit path can be set in Settings → Integrations. |
 | **crt.sh (passive subdomain source)** | Optional, off-by-default passive subdomain discovery (attack surface mapper) | Nothing to install — it's a public HTTPS lookup the app can optionally query | Off by default; when enabled it is disclosed in the scan profile, rate-limited, and only ever sends a domain name (never target response content or credentials). See `docs/SURFACE_MAPPER.md`. |
-| **Local CVE catalog** | Component/version → CVE matching | Nothing to install — you import a JSON file you (or your own tooling) produce | Never fetched automatically; no catalog is bundled. See `docs/CVE_CATALOG.md` for the exact file format. |
+| **Local CVE catalog** | Component/version → CVE matching (web scanner and repository scanner) | Nothing to install — you import a JSON file you (or your own tooling) produce | Never fetched automatically; no catalog is bundled. See `docs/CVE_CATALOG.md` for the exact file format. |
 
 After installing a tool, either put it on your `PATH` or set an explicit path in Settings → Integrations, then click **Run self-test** — being found on `PATH` alone is shown as "detected (unverified)," never "working," until a self-test actually runs it successfully (§1).
 
@@ -43,11 +46,11 @@ Because the self-test's result is not persisted server-side (there is no mutable
 
 ## 4. "Last used"
 
-Any real scan that runs an external tool (currently only ZAP, when selected as the web-scan engine) records a version string in `ScanJob.tool_versions` at the end of the run. The built-in port scanner and TLS prober never populate `tool_versions` — there is no external tool to version. The integrations status reads this existing data: it looks at the most recently updated scans across all projects (`StorageRepository.list_across_projects`) and reports the newest one carrying an entry for the tool in question, along with its project/scan id and the version that scan recorded (TBD-070). ZAP never shows a "last used" scan yet (TBD-079): no scan execution path uses it in this release, only detection/self-test, so this lookup is correctly empty for it until the execution increment exists.
+A repository scan that clones from a `repository_url` records Git's version string in `ScanJob.tool_versions` at the end of the run. The built-in port scanner, TLS prober, and secrets/SAST/dependency engines never populate `tool_versions` — there is no external tool to version. The integrations status reads this existing data: it looks at the most recently updated scans across all projects (`StorageRepository.list_across_projects`) and reports the newest one carrying an entry for the tool in question, along with its project/scan id and the version that scan recorded (TBD-070).
 
 ## 5. Settings: tool paths and a reserved credential field
 
-`IntegrationsSettings` (part of `AppSettings`, exposed via `GET`/`PATCH /api/settings`) holds an explicit path override for ZAP (empty = check common install locations, since ZAP has no PATH registration — see §0), plus `online_lookup_credential_alias`, reserved for a future opt-in online data source (TBD-068) — no such source makes any network call in this release. The credential field can only ever hold a reference (`env:NAME` or `keychain:NAME`, the same pattern as the Phase 07 API-auth aliases, TBD-058); a value that looks like a raw secret is rejected at write time with a 422, which is what makes "secret values are write-only and never returned by the settings-read API" true by construction — there is never a real secret for the API to echo back.
+`IntegrationsSettings` (part of `AppSettings`, exposed via `GET`/`PATCH /api/settings`) holds an explicit path override for Git (empty = auto-detect from PATH), plus `online_lookup_credential_alias`, reserved for a future opt-in online data source (TBD-068) — no such source makes any network call in this release. The credential field can only ever hold a reference (`env:NAME` or `keychain:NAME`, the same pattern as the Phase 07 API-auth aliases, TBD-058); a value that looks like a raw secret is rejected at write time with a 422, which is what makes "secret values are write-only and never returned by the settings-read API" true by construction — there is never a real secret for the API to echo back.
 
 ## 6. CLI
 

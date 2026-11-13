@@ -9,7 +9,7 @@ from pydantic import AfterValidator, Field
 from app.models.common import CredentialAlias, Name, StrictModel, UtcDatetime, utc_now
 from app.models.project import ScanPolicy
 
-SETTINGS_SCHEMA_VERSION: Literal[1] = 1
+SETTINGS_SCHEMA_VERSION: Literal[2] = 2
 
 
 def _validate_tool_path(value: str) -> str:
@@ -40,14 +40,12 @@ class IntegrationsSettings(StrictModel):
     opt-in online data source (TBD-068) — no such source is wired to any network call in this
     release; it exists so the configuration surface and its validation can be exercised now."""
 
-    zap_path: ToolPath = ""  # the ZAP install directory, or a specific zap-*.jar file
-    docker_path: ToolPath = ""  # the docker CLI; used by the container image scanner
     git_path: ToolPath = ""  # the git executable; auto-detected from PATH otherwise
     online_lookup_credential_alias: CredentialAlias = ""
 
 
 class AppSettings(StrictModel):
-    schema_version: Literal[1] = SETTINGS_SCHEMA_VERSION
+    schema_version: Literal[2] = SETTINGS_SCHEMA_VERSION
     product_name: Name = "VAPT Workbench"  # TBD-004
     default_scan_policy: ScanPolicy = Field(default_factory=ScanPolicy)
     disk_space_warning_bytes: int = Field(default=2 * 1024**3, ge=0)

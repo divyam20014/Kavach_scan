@@ -20,7 +20,7 @@ List only the hosts/schemes/ports you are authorized to test. Prefer explicit ho
 ## 3. Preview before you run
 
 Every scan module shows a profile preview before you confirm:
-- what will run and what will be skipped (and why — e.g. "ZAP engine not installed; using the native engine");
+- what will run and what will be skipped (and why — e.g. "Git not installed; repository clone-from-URL unavailable");
 - the rate limit, concurrency, max pages/duration, and request budget that will be enforced;
 - for the API scanner, exactly which operations are in scope.
 

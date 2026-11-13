@@ -22,7 +22,7 @@ export type ScanState =
   | "interrupted"
   | "blocked_scope"
   | "expired_authorization";
-export type ScanModule = "web_app" | "attack_surface" | "api_security" | "repo_scan" | "container_image" | "self_test";
+export type ScanModule = "web_app" | "attack_surface" | "api_security" | "repo_scan" | "self_test";
 export type ProjectStatus = "active" | "archived";
 export type AuthorizationStatus = "missing" | "not_started" | "active" | "expiring_soon" | "expired";
 export type AssetType = "domain" | "hostname" | "ip" | "port" | "service" | "url" | "api_operation";
@@ -42,8 +42,7 @@ export const SCAN_MODULES: { value: ScanModule; label: string }[] = [
   { value: "web_app", label: "Web application scanner (Option A)" },
   { value: "attack_surface", label: "Attack surface mapper (Option B)" },
   { value: "api_security", label: "API security testing (Option C)" },
-  { value: "repo_scan", label: "Repository scanner (Semgrep / Gitleaks / Trivy)" },
-  { value: "container_image", label: "Container image scanner (Trivy)" },
+  { value: "repo_scan", label: "Repository scanner (secrets / SAST / dependencies)" },
 ];
 
 export interface RecordError {
@@ -675,7 +674,6 @@ export interface WebScanProfile {
   profile_version: number;
   catalog_version: string;
   safe_mode: boolean;
-  engine: "native" | "zap";
   auth_scheme: "none" | "bearer" | "header" | "cookie" | "basic";
   auth_header_name: string;
   respect_robots: boolean;
@@ -693,8 +691,6 @@ export interface WebScanProfile {
   };
   checks: ProfileCheck[];
   limitations: string[];
-  zap_spider_max_minutes: number;
-  zap_wait_max_minutes: number;
 }
 
 export interface WebProfilePreview {
@@ -742,18 +738,6 @@ export interface WebScanSummary {
   limitations: string[];
 }
 
-/** engine=zap only (roadmap Phase 1): a distinct shape from `WebScanSummary` above, since
- * a ZAP Baseline/Passive run has no crawl/coverage/component data of its own. */
-export interface ZapScanSummary {
-  engine: "zap";
-  zap_version: string;
-  targets: string[];
-  alerts_found: number;
-  findings_created: number;
-  findings_reobserved: number;
-  limitations: string[];
-}
-
 export interface RepoScanEngineResult {
   status: "completed" | "failed";
   findings?: number;
@@ -778,17 +762,6 @@ export interface SbomPackage {
 
 export interface SbomResult {
   packages: SbomPackage[];
-}
-
-export interface ContainerImageSummary {
-  image: string;
-  manifest_files_found: number;
-  packages_found: number;
-  findings_total: number;
-  findings_created: number;
-  findings_reobserved: number;
-  os_packages_covered: boolean;
-  limitations: string[];
 }
 
 export type CheckOutcome = "pass" | "observation" | "finding" | "skipped" | "error";
@@ -1052,11 +1025,6 @@ export interface RestoreResponse {
 // ---------------------------------------------------------------- Settings & integrations (Phase 11)
 
 export interface IntegrationsSettings {
-  zap_path: string;
-  semgrep_path: string;
-  gitleaks_path: string;
-  trivy_path: string;
-  docker_path: string;
   git_path: string;
   online_lookup_credential_alias: string;
 }
@@ -1073,11 +1041,6 @@ export interface AppSettings {
 }
 
 export interface IntegrationsSettingsUpdate {
-  zap_path?: string;
-  semgrep_path?: string;
-  gitleaks_path?: string;
-  trivy_path?: string;
-  docker_path?: string;
   git_path?: string;
   online_lookup_credential_alias?: string;
 }

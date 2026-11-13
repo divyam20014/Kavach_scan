@@ -23,12 +23,9 @@ CURRENT_VERSIONS: dict[str, int] = {
     "evidence": 1,
     "import": 1,
     "report": 1,
-    "settings": 1,
+    "settings": 2,
     "audit": 1,
     "cve_catalog": 1,
-    "trivy_db_status": 1,
-    "trivy_checks_status": 1,
-    "docker_image_status": 1,
 }
 
 Migration = Callable[[dict[str, Any]], dict[str, Any]]
@@ -45,6 +42,35 @@ def register(kind: str, from_version: int) -> Callable[[Migration], Migration]:
 
 def unregister(kind: str, from_version: int) -> None:
     _REGISTRY.pop((kind, from_version), None)
+
+
+#: Dropped third-party-tool integration settings (ZAP, Docker, and the earlier
+#: Nmap/sslyze/testssl.sh/Gitleaks/Semgrep/Trivy removal) never bumped this schema, so an
+#: operator's existing settings.json could carry any of these keys under `integrations`.
+#: `IntegrationsSettings` forbids unknown fields, so reading it without this migration
+#: raises a validation error -- strip them here instead of rejecting the whole file.
+_DROPPED_INTEGRATION_KEYS = (
+    "zap_path",
+    "docker_path",
+    "nmap_path",
+    "sslyze_path",
+    "testssl_path",
+    "gitleaks_path",
+    "semgrep_path",
+    "trivy_path",
+)
+
+
+@register("settings", 1)
+def _settings_v1_to_v2(data: dict[str, Any]) -> dict[str, Any]:
+    integrations = data.get("integrations")
+    if isinstance(integrations, dict):
+        data = dict(data)
+        data["integrations"] = {
+            k: v for k, v in integrations.items() if k not in _DROPPED_INTEGRATION_KEYS
+        }
+    data["schema_version"] = 2
+    return data
 
 
 def migrate(kind: str, data: dict[str, Any]) -> tuple[dict[str, Any], bool]:

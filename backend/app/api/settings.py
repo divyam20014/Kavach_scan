@@ -34,8 +34,6 @@ router = APIRouter(prefix="/api", tags=["settings"])
 
 
 class IntegrationsSettingsUpdate(StrictModel):
-    zap_path: str | None = None
-    docker_path: str | None = None
     git_path: str | None = None
     online_lookup_credential_alias: str | None = None
 
@@ -63,8 +61,6 @@ def update_settings(body: SettingsUpdateRequest, repo: Repository) -> AppSetting
     if body.integrations is not None:
         integ = dict(data["integrations"])
         for field_name in (
-            "zap_path",
-            "docker_path",
             "git_path",
             "online_lookup_credential_alias",
         ):

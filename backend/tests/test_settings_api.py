@@ -15,8 +15,6 @@ from app.storage.repository import StorageRepository
 def test_get_settings_returns_defaults(client: TestClient) -> None:
     body = client.get("/api/settings").json()
     assert body["integrations"] == {
-        "zap_path": "",
-        "docker_path": "",
         "git_path": "",
         "online_lookup_credential_alias": "",
     }
@@ -25,9 +23,9 @@ def test_get_settings_returns_defaults(client: TestClient) -> None:
 def test_patch_settings_updates_a_tool_path_and_audits_tool_config_changed(
     client: TestClient,
 ) -> None:
-    resp = client.patch("/api/settings", json={"integrations": {"zap_path": sys.executable}})
+    resp = client.patch("/api/settings", json={"integrations": {"git_path": sys.executable}})
     assert resp.status_code == 200
-    assert resp.json()["integrations"]["zap_path"] == sys.executable
+    assert resp.json()["integrations"]["git_path"] == sys.executable
     audit = client.get("/api/audit").json()
     assert any(e["action"] == "tool_config_changed" for e in audit["items"])
 
@@ -44,21 +42,17 @@ def test_patch_settings_accepts_every_tool_path_field_the_integrations_page_send
         "/api/settings",
         json={
             "integrations": {
-                "zap_path": sys.executable,
-                "docker_path": sys.executable,
                 "git_path": sys.executable,
             }
         },
     )
     assert resp.status_code == 200
     integ = resp.json()["integrations"]
-    assert integ["zap_path"] == sys.executable
-    assert integ["docker_path"] == sys.executable
     assert integ["git_path"] == sys.executable
 
 
 def test_patch_settings_rejects_a_relative_tool_path(client: TestClient) -> None:
-    resp = client.patch("/api/settings", json={"integrations": {"zap_path": "relative/zap"}})
+    resp = client.patch("/api/settings", json={"integrations": {"git_path": "relative/git"}})
     assert resp.status_code == 422
 
 
@@ -106,10 +100,10 @@ def test_patch_settings_honors_expected_revision_conflict(client: TestClient) ->
 def test_integrations_list_never_shows_green_success_for_an_unverified_tool(
     client: TestClient,
 ) -> None:
-    client.patch("/api/settings", json={"integrations": {"docker_path": sys.executable}})
+    client.patch("/api/settings", json={"integrations": {"git_path": sys.executable}})
     statuses = {s["id"]: s for s in client.get("/api/integrations").json()}
-    assert statuses["docker"]["status"] == "detected"
-    assert statuses["docker"]["status"] != "verified"
+    assert statuses["git"]["status"] == "detected"
+    assert statuses["git"]["status"] != "verified"
 
 
 def test_integration_selftest_verifies_a_real_executable_and_audits_it(
@@ -135,10 +129,9 @@ def test_integration_selftest_missing_binary_is_not_a_false_pass(
 ) -> None:
     import app.services.integrations as integrations_mod
 
-    # Patched so this does not depend on whether ZAP happens to be installed on the test
-    # machine in one of the common candidate directories `detect_zap` checks.
-    monkeypatch.setattr(integrations_mod, "detect_zap", lambda configured="": None)
-    resp = client.post("/api/integrations/zap/selftest")
+    # Patched so this does not depend on whether git happens to be on the test machine's PATH.
+    monkeypatch.setattr(integrations_mod, "find_executable", lambda names: None)
+    resp = client.post("/api/integrations/git/selftest")
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] in ("not_configured", "not_found")

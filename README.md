@@ -55,7 +55,7 @@ npm run dev
 - First-time setup, environment variables, and OS-specific notes: **`docs/DEVELOPMENT.md`**.
 - Using the app day to day: **`docs/USER_GUIDE.md`**, **`docs/SAFE_SCAN_RUNBOOK.md`**.
 - Try it with no real target: `poetry run python scripts/generate_demo_project.py --data-dir <path>` from `backend/` (see `docs/USER_GUIDE.md` §9).
-- Optional external tools (Nmap, sslyze/testssl.sh) and CVE data: **`docs/INTEGRATIONS.md`**, **`docs/CVE_CATALOG.md`**.
+- Optional external tool (Git) and CVE catalog data: **`docs/INTEGRATIONS.md`**, **`docs/CVE_CATALOG.md`**.
 - Reports and exports: **`docs/REPORTING.md`**.
 - Something not working: **`docs/TROUBLESHOOTING.md`**.
 - Preparing a release: **`docs/RELEASE_CHECKLIST.md`**.
