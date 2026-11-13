@@ -60,7 +60,6 @@ class KillSwitchRequest(StrictModel):
 class WebProfilePreview(StrictModel):
     profile: dict[str, Any]
     problems: list[str]
-    tls_tools: list[str]
     parameters: dict[str, Any]
 
 
@@ -188,15 +187,16 @@ RESULT_FILES = {
     # web_app, engine=zap (Phase 1 roadmap increment 3, TBD-081): a distinct output name
     # since the shape is unrelated to the native engine's summary.json.
     "zap_summary": "zap_summary.json",
-    # repo_scan (roadmap Phase 2 increment 4, TBD-087)
+    # repo_scan (secrets / SAST / dependencies)
     "repo_scan_summary": "repo_scan_summary.json",
-    # repo_scan, trivy_sbom (security/reliability/scope roadmap Phase 5, TBD-112)
+    # repo_scan, generate_sbom: package inventory (name/version/ecosystem/declared license)
     "sbom": "sbom.json",
-    "licenses": "licenses.json",
     # attack surface (Phase 06)
     "inventory": "inventory.json",
     "changes": "changes.json",
     "hosts": "hosts.json",
+    # container_image
+    "container_image_summary": "container_image_summary.json",
 }
 RESULT_MAX_BYTES = 16 * 1024 * 1024
 
@@ -214,7 +214,6 @@ def web_scan_profile(
     run_tls_tool: bool = True,
 ) -> WebProfilePreview:
     """Preview the web scan profile (checks, budgets, safe mode) for the start dialog."""
-    from app.integrations.tls_tools import detect_tls_tools
     from app.scanners.webapp.profile import build_profile, validate_parameters
 
     project = repo.get_project(project_id)
@@ -232,11 +231,9 @@ def web_scan_profile(
         params["max_depth"] = max_depth
     problems = validate_parameters(params, project.scan_policy)
     profile = build_profile(params if not problems else {}, project.scan_policy)
-    tools = [f"{t.name} ({t.executable})" for t in detect_tls_tools()]
     return WebProfilePreview(
         profile=profile.model_dump(mode="json"),
         problems=problems,
-        tls_tools=tools,
         parameters=params,
     )
 

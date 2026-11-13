@@ -700,7 +700,6 @@ export interface WebScanProfile {
 export interface WebProfilePreview {
   profile: WebScanProfile;
   problems: string[];
-  tls_tools: string[];
   parameters: ScanParams;
 }
 
@@ -759,7 +758,7 @@ export interface RepoScanEngineResult {
   status: "completed" | "failed";
   findings?: number;
   error?: string;
-  errors?: string[];
+  warnings?: string[];
 }
 
 export interface RepoScanSummary {
@@ -773,33 +772,22 @@ export interface SbomPackage {
   name: string;
   version: string;
   ecosystem: string;
-  target: string;
-  purl: string;
-  licenses: string[];
+  source_file: string;
+  license: string;
 }
 
 export interface SbomResult {
   packages: SbomPackage[];
 }
 
-export interface LicenseInventoryEntry {
-  name: string;
-  category: string;
-  confidence: number;
-  file_path: string;
-  pkg_name: string;
-  actionable: boolean;
-}
-
-export interface LicenseInventoryResult {
-  licenses: LicenseInventoryEntry[];
-}
-
 export interface ContainerImageSummary {
   image: string;
+  manifest_files_found: number;
+  packages_found: number;
   findings_total: number;
   findings_created: number;
   findings_reobserved: number;
+  os_packages_covered: boolean;
   limitations: string[];
 }
 
@@ -858,7 +846,6 @@ export interface SurfaceScanProfile {
   profile_version: number;
   roots: string[];
   manual_hosts: number;
-  port_method: "auto" | "connect" | "nmap";
   ports: { requested: number[]; tested: number[]; not_tested: Record<string, string> };
   max_hosts: number;
   probe_web: boolean;
@@ -874,7 +861,6 @@ export interface SurfaceProfilePreview {
   profile: SurfaceScanProfile;
   problems: string[];
   target_problems: string[];
-  nmap: string | null;
 }
 
 export interface SurfaceAsset {
@@ -1066,9 +1052,6 @@ export interface RestoreResponse {
 // ---------------------------------------------------------------- Settings & integrations (Phase 11)
 
 export interface IntegrationsSettings {
-  nmap_path: string;
-  sslyze_path: string;
-  testssl_path: string;
   zap_path: string;
   semgrep_path: string;
   gitleaks_path: string;
@@ -1090,9 +1073,6 @@ export interface AppSettings {
 }
 
 export interface IntegrationsSettingsUpdate {
-  nmap_path?: string;
-  sslyze_path?: string;
-  testssl_path?: string;
   zap_path?: string;
   semgrep_path?: string;
   gitleaks_path?: string;
@@ -1143,22 +1123,3 @@ export interface CveCatalogMetadata {
   warnings: string[];
 }
 
-export interface TrivyDbStatus {
-  downloaded_at: string;
-  trivy_version: string;
-  size_bytes: number;
-}
-
-export interface TrivyChecksStatus {
-  downloaded_at: string;
-  trivy_version: string;
-  size_bytes: number;
-}
-
-export interface DockerImageStatus {
-  image: string;
-  digest: string;
-  size_bytes: number;
-  verified_version: string;
-  pulled_at: string;
-}

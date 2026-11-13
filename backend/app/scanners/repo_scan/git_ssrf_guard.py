@@ -16,9 +16,10 @@ given internal range for this project (`InternalTargetOverride`) gets the same e
 here, never a separate, parallel allowlist.
 
 **Residual risk, disclosed rather than hidden**: this check and Git's own connection are two
-separate operations. `nmap`/`sslyze`/`testssl.sh` (`app/integrations/nmap.py`,
-`app/integrations/tls_tools.py`) never resolve DNS themselves -- they are handed the
-already-validated IP literal directly, closing the DNS-rebinding window completely. Git's
+separate operations. The attack-surface port scanner and the web scanner's TLS prober
+(`app/integrations/tcp.py`, `app/integrations/tls_probe.py`) never resolve DNS themselves --
+they are handed the already-validated IP literal directly, closing the DNS-rebinding window
+completely. Git's
 own HTTPS client cannot be given a pinned IP the same way: TLS SNI and the HTTP Host header
 both need the real hostname, and Git exposes no `--resolve`-style pin-to-IP mechanism the
 way `curl` does. A DNS answer that changes in the short window between this check and Git's

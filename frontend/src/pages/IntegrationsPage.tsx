@@ -5,16 +5,10 @@ import { ApiError } from "../api/client";
 import {
   useCveCatalog,
   useDeleteCveCatalog,
-  useDockerImageStatus,
-  useDownloadTrivyChecks,
-  useDownloadTrivyDb,
   useImportCveCatalog,
   useIntegrationSelftest,
   useIntegrations,
-  usePullDockerImage,
   useSettings,
-  useTrivyChecksStatus,
-  useTrivyDbStatus,
   useUpdateSettings,
 } from "../api/hooks";
 import type { IntegrationStatus } from "../api/types";
@@ -29,7 +23,7 @@ export function IntegrationsPage() {
     <>
       <PageHeader
         title="Integrations & CVE catalog"
-        description="Optional external tools and the local CVE catalog. Nothing here is ever contacted automatically, and a missing tool never produces a false pass."
+        description="Optional external tools and the local CVE catalog. Port scanning and TLS protocol checks are fully built in and never appear here. Nothing here is ever contacted automatically, and a missing tool never produces a false pass."
         crumbs={[{ label: "Dashboard", to: "/" }, { label: "Settings & storage", to: "/settings" }, { label: "Integrations" }]}
       />
       <Stack gap="md">
@@ -44,9 +38,6 @@ export function IntegrationsPage() {
         </QueryState>
 
         <CveCatalogCard />
-        <TrivyDbCard />
-        <TrivyChecksCard />
-        <DockerImagesCard />
         <ToolPathSettingsCard />
       </Stack>
     </>
@@ -123,8 +114,9 @@ function CveCatalogCard() {
       <Title order={2} size="h4" id="cve-h" mb="sm">Local CVE catalog</Title>
       <Text size="sm" c="dimmed" mb="sm">
         Never fetched automatically. Import a JSON file mapping product/version ranges to CVE
-        IDs; matching against detected components stays defensible — an ambiguous match is
-        shown as a review candidate, never a confirmed vulnerability.
+        IDs; matching against detected components and repository/container dependencies stays
+        defensible — an ambiguous match is shown as a review candidate, never a confirmed
+        vulnerability.
       </Text>
       {catalog.isPending ? (
         <Loading label="Checking catalog status…" />
@@ -162,155 +154,10 @@ function CveCatalogCard() {
   );
 }
 
-function TrivyDbCard() {
-  const status = useTrivyDbStatus();
-  const downloadMutation = useDownloadTrivyDb();
-
-  const onDownload = () =>
-    downloadMutation.mutate(undefined, {
-      onSuccess: () => notifications.show({ color: "green", message: "Trivy vulnerability database downloaded" }),
-      onError: (e) => notifications.show({ color: "red", title: "Download failed", message: e instanceof ApiError ? e.describe() : "Unexpected error" }),
-    });
-
-  return (
-    <Card withBorder component="section" aria-labelledby="trivy-db-h">
-      <Title order={2} size="h4" id="trivy-db-h" mb="sm">Trivy vulnerability database</Title>
-      <Text size="sm" c="dimmed" mb="sm">
-        Never downloaded automatically by a scan. This is an explicit, one-time action (about
-        1.6 GB) — a repository scan using the Trivy engine is rejected until this has been done.
-      </Text>
-      {status.isPending ? (
-        <Loading label="Checking database status…" />
-      ) : status.isError ? (
-        <ErrorAlert error={status.error} />
-      ) : !status.data ? (
-        <Text size="sm" c="dimmed" mb="sm">Not downloaded yet.</Text>
-      ) : (
-        <Stack gap="xs" mb="sm">
-          <Group gap="xs">
-            <Badge variant="outline">Trivy {status.data.trivy_version}</Badge>
-            <Badge variant="outline">{(status.data.size_bytes / (1024 * 1024 * 1024)).toFixed(2)} GB</Badge>
-          </Group>
-          <Text size="xs" c="dimmed">Downloaded {formatDateTime(status.data.downloaded_at)}</Text>
-        </Stack>
-      )}
-      <Button variant="default" onClick={onDownload} loading={downloadMutation.isPending}>
-        {status.data ? "Re-download database" : "Download database…"}
-      </Button>
-    </Card>
-  );
-}
-
-function TrivyChecksCard() {
-  const status = useTrivyChecksStatus();
-  const downloadMutation = useDownloadTrivyChecks();
-
-  const onDownload = () =>
-    downloadMutation.mutate(undefined, {
-      onSuccess: () => notifications.show({ color: "green", message: "Trivy checks bundle downloaded" }),
-      onError: (e) => notifications.show({ color: "red", title: "Download failed", message: e instanceof ApiError ? e.describe() : "Unexpected error" }),
-    });
-
-  return (
-    <Card withBorder component="section" aria-labelledby="trivy-checks-h">
-      <Title order={2} size="h4" id="trivy-checks-h" mb="sm">Trivy IaC/misconfiguration checks bundle</Title>
-      <Text size="sm" c="dimmed" mb="sm">
-        A separate, independent download from the vulnerability database above (about 235 KB). Never
-        downloaded automatically by a scan — a repository scan with the IaC option enabled is rejected
-        until this has been done.
-      </Text>
-      {status.isPending ? (
-        <Loading label="Checking checks-bundle status…" />
-      ) : status.isError ? (
-        <ErrorAlert error={status.error} />
-      ) : !status.data ? (
-        <Text size="sm" c="dimmed" mb="sm">Not downloaded yet.</Text>
-      ) : (
-        <Stack gap="xs" mb="sm">
-          <Group gap="xs">
-            <Badge variant="outline">Trivy {status.data.trivy_version}</Badge>
-            <Badge variant="outline">{(status.data.size_bytes / 1024).toFixed(0)} KB</Badge>
-          </Group>
-          <Text size="xs" c="dimmed">Downloaded {formatDateTime(status.data.downloaded_at)}</Text>
-        </Stack>
-      )}
-      <Button variant="default" onClick={onDownload} loading={downloadMutation.isPending}>
-        {status.data ? "Re-download checks bundle" : "Download checks bundle…"}
-      </Button>
-    </Card>
-  );
-}
-
-const DOCKER_ENGINES: { value: "semgrep" | "gitleaks" | "trivy"; label: string }[] = [
-  { value: "semgrep", label: "Semgrep" },
-  { value: "gitleaks", label: "Gitleaks" },
-  { value: "trivy", label: "Trivy" },
-];
-
-function DockerEngineImageRow({ engine, label }: { engine: "semgrep" | "gitleaks" | "trivy"; label: string }) {
-  const status = useDockerImageStatus(engine);
-  const pullMutation = usePullDockerImage(engine);
-
-  const onPull = () =>
-    pullMutation.mutate(undefined, {
-      onSuccess: () => notifications.show({ color: "green", message: `${label} Docker image pulled` }),
-      onError: (e) => notifications.show({ color: "red", title: "Pull failed", message: e instanceof ApiError ? e.describe() : "Unexpected error" }),
-    });
-
-  return (
-    <Group justify="space-between" wrap="wrap" py="xs">
-      <div>
-        <Text size="sm" fw={500}>{label}</Text>
-        {status.isPending ? (
-          <Loading label="Checking image status…" />
-        ) : status.isError ? (
-          <ErrorAlert error={status.error} />
-        ) : !status.data ? (
-          <Text size="xs" c="dimmed">Not pulled yet.</Text>
-        ) : (
-          <Group gap="xs">
-            <Badge variant="outline">{status.data.image}</Badge>
-            <Badge variant="outline">{(status.data.size_bytes / (1024 * 1024)).toFixed(0)} MB</Badge>
-            <Text size="xs" c="dimmed">verified {status.data.verified_version} · pulled {formatDateTime(status.data.pulled_at)}</Text>
-          </Group>
-        )}
-      </div>
-      <Button variant="default" size="xs" onClick={onPull} loading={pullMutation.isPending}>
-        {status.data ? "Re-pull image" : "Pull image…"}
-      </Button>
-    </Group>
-  );
-}
-
-function DockerImagesCard() {
-  return (
-    <Card withBorder component="section" aria-labelledby="docker-images-h">
-      <Title order={2} size="h4" id="docker-images-h" mb="sm">Docker images (optional, per engine)</Title>
-      <Text size="sm" c="dimmed" mb="sm">
-        An alternative to installing Semgrep/Gitleaks/Trivy locally — pull a pinned, versioned
-        image once, per engine. Never pulled automatically by a scan. Requires Docker (see above).
-      </Text>
-      <Stack gap={0}>
-        {DOCKER_ENGINES.map((e, i) => (
-          <div key={e.value} style={i > 0 ? { borderTop: "1px solid var(--mantine-color-gray-3)" } : undefined}>
-            <DockerEngineImageRow engine={e.value} label={e.label} />
-          </div>
-        ))}
-      </Stack>
-    </Card>
-  );
-}
-
 function ToolPathSettingsCard() {
   const settings = useSettings();
   const update = useUpdateSettings();
-  const [nmapPath, setNmapPath] = useState("");
-  const [sslyzePath, setSslyzePath] = useState("");
-  const [testsslPath, setTestsslPath] = useState("");
   const [zapPath, setZapPath] = useState("");
-  const [semgrepPath, setSemgrepPath] = useState("");
-  const [gitleaksPath, setGitleaksPath] = useState("");
-  const [trivyPath, setTrivyPath] = useState("");
   const [dockerPath, setDockerPath] = useState("");
   const [gitPath, setGitPath] = useState("");
   const [credentialAlias, setCredentialAlias] = useState("");
@@ -320,13 +167,7 @@ function ToolPathSettingsCard() {
   // without touching a field preserves its current value instead of blanking it out.
   useEffect(() => {
     if (settings.data && settings.data.revision !== loadedRevision) {
-      setNmapPath(settings.data.integrations.nmap_path);
-      setSslyzePath(settings.data.integrations.sslyze_path);
-      setTestsslPath(settings.data.integrations.testssl_path);
       setZapPath(settings.data.integrations.zap_path);
-      setSemgrepPath(settings.data.integrations.semgrep_path);
-      setGitleaksPath(settings.data.integrations.gitleaks_path);
-      setTrivyPath(settings.data.integrations.trivy_path);
       setDockerPath(settings.data.integrations.docker_path);
       setGitPath(settings.data.integrations.git_path);
       setLoadedRevision(settings.data.revision);
@@ -338,13 +179,7 @@ function ToolPathSettingsCard() {
       {
         expected_revision: settings.data?.revision,
         integrations: {
-          nmap_path: nmapPath,
-          sslyze_path: sslyzePath,
-          testssl_path: testsslPath,
           zap_path: zapPath,
-          semgrep_path: semgrepPath,
-          gitleaks_path: gitleaksPath,
-          trivy_path: trivyPath,
           docker_path: dockerPath,
           git_path: gitPath,
           ...(credentialAlias ? { online_lookup_credential_alias: credentialAlias } : {}),
@@ -370,44 +205,14 @@ function ToolPathSettingsCard() {
         {(current) => (
           <Stack gap="sm">
             <TextInput
-              label="Nmap path" placeholder="auto-detect"
-              value={nmapPath} onChange={(e) => setNmapPath(e.currentTarget.value)}
-            />
-            <TextInput
-              label="sslyze path" placeholder="auto-detect"
-              value={sslyzePath} onChange={(e) => setSslyzePath(e.currentTarget.value)}
-            />
-            <TextInput
-              label="testssl.sh path" placeholder="auto-detect"
-              value={testsslPath} onChange={(e) => setTestsslPath(e.currentTarget.value)}
-            />
-            <TextInput
               label="ZAP path"
               description="The ZAP install directory, or a specific zap-*.jar file. Leave blank to check common install locations (ZAP is not registered on PATH)."
               placeholder="auto-detect"
               value={zapPath} onChange={(e) => setZapPath(e.currentTarget.value)}
             />
             <TextInput
-              label="Semgrep path"
-              description="A specific semgrep executable. Leave blank to use the one on PATH."
-              placeholder="auto-detect"
-              value={semgrepPath} onChange={(e) => setSemgrepPath(e.currentTarget.value)}
-            />
-            <TextInput
-              label="Gitleaks path"
-              description="A specific gitleaks executable. Leave blank to use the one on PATH."
-              placeholder="auto-detect"
-              value={gitleaksPath} onChange={(e) => setGitleaksPath(e.currentTarget.value)}
-            />
-            <TextInput
-              label="Trivy path"
-              description="A specific trivy executable. Leave blank to use the one on PATH."
-              placeholder="auto-detect"
-              value={trivyPath} onChange={(e) => setTrivyPath(e.currentTarget.value)}
-            />
-            <TextInput
               label="Docker path"
-              description="A specific docker CLI executable. Leave blank to use the one on PATH."
+              description="A specific docker CLI executable. Used by the container image scanner to export an already-pulled image's filesystem. Leave blank to use the one on PATH."
               placeholder="auto-detect"
               value={dockerPath} onChange={(e) => setDockerPath(e.currentTarget.value)}
             />

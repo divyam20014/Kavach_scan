@@ -28,9 +28,6 @@ import type {
   CatalogView,
   CveCatalogMetadata,
   IntegrationStatus,
-  TrivyChecksStatus,
-  TrivyDbStatus,
-  DockerImageStatus,
   DashboardSummary,
   DeletionImpact,
   EvidenceMetadata,
@@ -351,7 +348,7 @@ export function useWebScanProfile(projectId: string, params: ScanParams, enabled
 }
 
 /** Web scanner outputs (summary / coverage / pages); available once the job wrote them. */
-export function useScanResult<T>(projectId: string, scanId: string, kind: "summary" | "zap_summary" | "repo_scan_summary" | "container_image_summary" | "coverage" | "pages" | "changes" | "sbom" | "licenses", enabled: boolean) {
+export function useScanResult<T>(projectId: string, scanId: string, kind: "summary" | "zap_summary" | "repo_scan_summary" | "container_image_summary" | "coverage" | "pages" | "changes" | "sbom", enabled: boolean) {
   return useQuery({
     queryKey: ["scan-result", projectId, scanId, kind],
     queryFn: () => api.get<T>(`/api/projects/${enc(projectId)}/scans/${enc(scanId)}/results/${kind}`),
@@ -577,53 +574,6 @@ export function useIntegrationSelftest() {
   return useMutation({
     mutationFn: (toolId: string) =>
       api.post<IntegrationStatus>(`/api/integrations/${enc(toolId)}/selftest`),
-    onSuccess: invalidate,
-  });
-}
-
-export function useTrivyDbStatus() {
-  return useQuery({
-    queryKey: ["trivy-db-status"],
-    queryFn: () => api.get<TrivyDbStatus | null>("/api/integrations/trivy/db-status"),
-  });
-}
-
-export function useDownloadTrivyDb() {
-  const invalidate = useInvalidateAll();
-  return useMutation({
-    mutationFn: () => api.post<TrivyDbStatus>("/api/integrations/trivy/download-db"),
-    onSuccess: invalidate,
-  });
-}
-
-export function useTrivyChecksStatus() {
-  return useQuery({
-    queryKey: ["trivy-checks-status"],
-    queryFn: () => api.get<TrivyChecksStatus | null>("/api/integrations/trivy/checks-status"),
-  });
-}
-
-export function useDownloadTrivyChecks() {
-  const invalidate = useInvalidateAll();
-  return useMutation({
-    mutationFn: () => api.post<TrivyChecksStatus>("/api/integrations/trivy/download-checks"),
-    onSuccess: invalidate,
-  });
-}
-
-export function useDockerImageStatus(engine: string) {
-  return useQuery({
-    queryKey: ["docker-image-status", engine],
-    queryFn: () =>
-      api.get<DockerImageStatus | null>(`/api/integrations/docker/${enc(engine)}/image-status`),
-  });
-}
-
-export function usePullDockerImage(engine: string) {
-  const invalidate = useInvalidateAll();
-  return useMutation({
-    mutationFn: () =>
-      api.post<DockerImageStatus>(`/api/integrations/docker/${enc(engine)}/pull-image`),
     onSuccess: invalidate,
   });
 }

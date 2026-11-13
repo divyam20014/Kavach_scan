@@ -2,7 +2,7 @@ import { Anchor, Badge, Card, Code, Group, List, SegmentedControl, SimpleGrid, S
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useFindings, useScanResult } from "../api/hooks";
-import type { CheckOutcome, ContainerImageSummary, CoverageRow, LicenseInventoryResult, PagesInventory, RepoScanSummary, SbomResult, ScanJob, WebScanSummary, ZapScanSummary } from "../api/types";
+import type { CheckOutcome, ContainerImageSummary, CoverageRow, PagesInventory, RepoScanSummary, SbomResult, ScanJob, WebScanSummary, ZapScanSummary } from "../api/types";
 import { EmptyState, QueryState } from "../components/QueryState";
 import { SeverityLabel } from "../components/StatusLabel";
 import { humanize } from "../lib/format";
@@ -156,7 +156,6 @@ export function RepoScanSummaryPanel({ scan, ready }: { scan: ScanJob; ready: bo
   const summary = useScanResult<RepoScanSummary>(scan.project_id, scan.scan_id, "repo_scan_summary", ready);
   const hasSbom = ready && scan.output_refs.includes("work/sbom.json");
   const sbom = useScanResult<SbomResult>(scan.project_id, scan.scan_id, "sbom", hasSbom);
-  const licenses = useScanResult<LicenseInventoryResult>(scan.project_id, scan.scan_id, "licenses", hasSbom);
   if (!ready) return <NotReady scan={scan} />;
   return (
     <QueryState query={summary} loadingLabel="Loading scan summary…">
@@ -168,16 +167,14 @@ export function RepoScanSummaryPanel({ scan, ready }: { scan: ScanJob; ready: bo
           </SimpleGrid>
           {hasSbom && (
             <Card withBorder component="section" aria-labelledby="repo-scan-sbom-h">
-              <Title order={2} size="h4" id="repo-scan-sbom-h" mb="sm">Software bill of materials & licenses</Title>
-              {sbom.data && licenses.data ? (
+              <Title order={2} size="h4" id="repo-scan-sbom-h" mb="sm">Software bill of materials</Title>
+              {sbom.data ? (
                 <Stack gap="xs">
                   <SimpleGrid cols={{ base: 2, sm: 3 }}>
                     <Stat label="Packages" value={sbom.data.packages.length} />
-                    <Stat label="Licenses detected" value={licenses.data.licenses.length} />
-                    <Stat label="Actionable (restricted/forbidden)" value={licenses.data.licenses.filter((l) => l.actionable).length} />
                   </SimpleGrid>
                   <Text size="xs" c="dimmed">
-                    Actionable license findings (restricted/forbidden category) appear in the Findings tab. Permissive/notice-category licenses are inventory only, shown here.
+                    Declared license fields are included only when the manifest itself states one — there is no license-text classifier.
                   </Text>
                 </Stack>
               ) : (
@@ -202,12 +199,12 @@ export function RepoScanSummaryPanel({ scan, ready }: { scan: ScanJob; ready: bo
               </Table.Tbody>
             </Table>
           </Card>
-          {Object.entries(s.engines).some(([, r]) => (r.errors?.length ?? 0) > 0) && (
+          {Object.entries(s.engines).some(([, r]) => (r.warnings?.length ?? 0) > 0) && (
             <Card withBorder component="section" aria-labelledby="repo-scan-tool-errors-h">
-              <Title order={2} size="h4" id="repo-scan-tool-errors-h" mb="sm">Files the tools could not analyze</Title>
+              <Title order={2} size="h4" id="repo-scan-tool-errors-h" mb="sm">Files the scanners could not analyze</Title>
               <List size="sm">
                 {Object.entries(s.engines).flatMap(([name, r]) =>
-                  (r.errors ?? []).map((e, i) => <List.Item key={`${name}-${i}`}>{humanize(name)}: {e}</List.Item>),
+                  (r.warnings ?? []).map((w, i) => <List.Item key={`${name}-${i}`}>{humanize(name)}: {w}</List.Item>),
                 )}
               </List>
             </Card>
@@ -232,7 +229,12 @@ export function ContainerImageSummaryPanel({ scan, ready }: { scan: ScanJob; rea
       {(s) => (
         <Stack gap="md">
           <Text size="sm">Image: <Code>{s.image}</Code></Text>
+          <Badge color={s.os_packages_covered ? "green" : "yellow"} variant="light" style={{ alignSelf: "flex-start" }}>
+            OS packages (apt/apk/rpm): {s.os_packages_covered ? "covered" : "not covered"}
+          </Badge>
           <SimpleGrid cols={{ base: 2, sm: 4 }}>
+            <Stat label="Manifest files found" value={s.manifest_files_found} />
+            <Stat label="Packages found" value={s.packages_found} />
             <Stat label="Vulnerabilities found" value={s.findings_total} />
             <Stat label="New findings" value={s.findings_created} />
             <Stat label="Re-observed" value={s.findings_reobserved} />

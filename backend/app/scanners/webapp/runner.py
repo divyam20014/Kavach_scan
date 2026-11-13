@@ -21,17 +21,11 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
 
-from app.core.redaction import redact, redact_text
+from app.core.redaction import redact
 from app.integrations.http_client import HttpClientConfig, default_transport_factory
 from app.integrations.http_service import HttpExchange, HttpService
 from app.integrations.process import find_executable
-from app.integrations.tls_tools import (
-    MAX_TOOL_OUTPUT,
-    TOOL_TIMEOUT_SECONDS,
-    TlsToolSpec,
-    ToolOutputError,
-    detect_tls_tools,
-)
+from app.integrations.tls_probe import PROBE_LABEL, TlsProbeReport, probe_protocols
 from app.integrations.zap import ZapAvailability, check_availability
 from app.jobs.context import JobContext, JobStop, RunResult
 from app.models.project import ScanPolicy
@@ -133,12 +127,12 @@ class WebAppRunner:
         self,
         *,
         transport_factory: TransportFactory = default_transport_factory,
-        tls_tools: Callable[[], list[TlsToolSpec]] = detect_tls_tools,
+        tls_probe: Callable[[str, int, str], TlsProbeReport] = probe_protocols,
         cve_catalog: CveCatalog | None = None,
         zap_availability: Callable[[], ZapAvailability] = lambda: check_availability(""),
     ) -> None:
         self.transport_factory = transport_factory
-        self.tls_tools = tls_tools
+        self.tls_probe = tls_probe
         self.cve_catalog: CveCatalog = cve_catalog or NoCveCatalog()
         # A repo-bound closure built by `default_runners` checks the operator's actual
         # configured `zap_path`; the bare default above checks only common install
@@ -396,29 +390,13 @@ class WebAppRunner:
 
     def _tls_tool(self, ctx: JobContext, origins: list[str], state: _RunState) -> None:
         https = [o for o in origins if o.startswith("https://")]
-        tools = self.tls_tools()
         if not https:
             for rule in ("WEB-TLS-005", "WEB-TLS-006"):
                 state.results.append(
                     CheckResult(rule, Outcome.SKIPPED, "-", "no HTTPS origin in this scan")
                 )
             return
-        if not tools:
-            for origin in https:
-                for rule in ("WEB-TLS-005", "WEB-TLS-006"):
-                    state.results.append(
-                        CheckResult(
-                            rule,
-                            Outcome.SKIPPED,
-                            origin,
-                            "neither sslyze nor testssl.sh is installed; no protocol or cipher "
-                            "coverage is claimed",
-                        )
-                    )
-            return
-        spec = tools[0]
-        version = self._tool_version(ctx, spec)
-        state.tool_versions[spec.name] = version or "unknown"
+        label = PROBE_LABEL
         for origin in https:
             parts = urlsplit(origin)
             host, port = parts.hostname or "", parts.port or 443
@@ -436,57 +414,12 @@ class WebAppRunner:
                     )
                 continue
             ip = authorized.pinned_ips[0]
-            json_path = ""
-            if spec.output_file:
-                json_path = str(
-                    ctx.repo.scan_work_dir(ctx.project_id, ctx.scan_id) / spec.output_file
-                )
-            argv = spec.argv(host, port, ip, json_path=json_path)
-            result = ctx.run_process(
-                argv,
-                allowed_executables=[spec.executable],
-                timeout=TOOL_TIMEOUT_SECONDS,
-                max_output_bytes=MAX_TOOL_OUTPUT,
-            )
-            raw = result.stdout
-            if spec.output_file:
-                try:
-                    raw = ctx.repo.read_scan_output(
-                        ctx.project_id, ctx.scan_id, spec.output_file, max_bytes=MAX_TOOL_OUTPUT
-                    )
-                except Exception:  # noqa: BLE001 - missing file is reported below
-                    raw = b""
-            label = f"{spec.name} {version}".strip()
-            if result.timed_out or not raw:
-                reason = (
-                    "timed out" if result.timed_out else f"exit code {result.exit_code}, no output"
-                )
+            report = self.tls_probe(ip, port, host)
+            if not report.protocols:
+                reason = "; ".join(report.notes) or "no protocol could be tested"
                 for rule in ("WEB-TLS-005", "WEB-TLS-006"):
                     state.results.append(
-                        CheckResult(
-                            rule,
-                            Outcome.ERROR,
-                            origin,
-                            f"{label} did not produce results ({reason})",
-                        )
-                    )
-                continue
-            # Raw tool output is kept for provenance, but redacted like every other output.
-            ctx.write_output(
-                f"tls-tool-{spec.name.replace('.', '_')}-{host[:60]}-{port}.json".replace(":", "_"),
-                redact_text(raw.decode("utf-8", "replace"), max_chars=MAX_TOOL_OUTPUT).encode(),
-            )
-            try:
-                report = spec.parse(raw, version)
-            except ToolOutputError as exc:
-                for rule in ("WEB-TLS-005", "WEB-TLS-006"):
-                    state.results.append(
-                        CheckResult(
-                            rule,
-                            Outcome.ERROR,
-                            origin,
-                            f"{label} output could not be parsed: {exc}",
-                        )
+                        CheckResult(rule, Outcome.ERROR, origin, f"{label}: {reason}")
                     )
                 continue
             tested = ", ".join(
@@ -503,7 +436,7 @@ class WebAppRunner:
                     origin,
                     f"{label}: {tested}",
                     evidence=evidence,
-                    data={"tool": spec.name, "version": version},
+                    data={"tool": label},
                 )
             )
             legacy = report.legacy_offered
@@ -524,20 +457,6 @@ class WebAppRunner:
                         "WEB-TLS-005", Outcome.PASS, origin, f"{label}: no legacy protocol accepted"
                     )
                 )
-
-    def _tool_version(self, ctx: JobContext, spec: TlsToolSpec) -> str:
-        result = ctx.run_process(
-            [spec.executable, *spec.version_args()],
-            allowed_executables=[spec.executable],
-            timeout=30,
-            max_output_bytes=16 * 1024,
-        )
-        for stream in (result.stdout, result.stderr):
-            for line in stream.decode("utf-8", "replace").splitlines():
-                text = "".join(ch for ch in line.strip() if ch.isprintable())
-                if text:
-                    return text[:120]
-        return ""
 
     # ------------------------------------------------------------------ finish
 

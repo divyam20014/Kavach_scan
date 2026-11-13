@@ -33,8 +33,8 @@ OWASP column: OWASP Top 10:2025 category the rule *relates to* (mapping confiden
 | WEB-TLS-002 | HTTP does not redirect to HTTPS | probe | low / confirmed | 319 | A04 |
 | WEB-TLS-003 | TLS certificate is not valid for this host (expired, not yet valid, untrusted, hostname mismatch) | probe | medium / confirmed | 295 | A04 |
 | WEB-TLS-004 | TLS certificate expires within 30 days | probe | low / confirmed | 298 | A04 |
-| WEB-TLS-005 | Legacy TLS/SSL protocol versions offered (from sslyze/testssl.sh only) | tool | medium / confirmed | 327 | A04 |
-| WEB-TLS-006 | TLS protocol and cipher analysis (tool provenance; skipped without a tool) | tool | informational | — | A04 |
+| WEB-TLS-005 | Legacy TLS protocol versions offered (built-in pure-Python prober) | tool | medium / confirmed | 327 | A04 |
+| WEB-TLS-006 | TLS protocol coverage (built-in prober; skipped only when there is no HTTPS origin) | tool | informational | — | A04 |
 | WEB-HDR-001 | Strict-Transport-Security missing or max-age < 180 days (HTTPS only) | passive | low / confirmed | 319 | A02 |
 | WEB-HDR-002 | Content-Security-Policy missing or weak (`unsafe-inline` without nonce/hash, `unsafe-eval`, wildcard/scheme-only script sources, unrestricted `object-src`) — basic check, not full CSP validation | passive | low / confirmed | 693 | A02 |
 | WEB-HDR-003 | X-Content-Type-Options: nosniff missing | passive | low / confirmed | 693 | A02 |

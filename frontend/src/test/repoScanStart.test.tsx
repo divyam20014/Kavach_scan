@@ -1,5 +1,6 @@
-// Roadmap Phase 2 (TBD-088): the repo_scan start-dialog UI -- engine selection, the
-// repository-path target placeholder, and a disabled start when no repository_path is set.
+// Repository scan start dialog: engine selection (secrets / sast / dependencies, all
+// built-in, no external tool), the repository-path target placeholder, and a disabled
+// start when no repository_path/url is set.
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
@@ -38,7 +39,7 @@ describe("Repository scan start dialog", () => {
       ...base,
       [`GET /api/projects/${PID}`]: { body: withRepoPath },
       [`GET /api/projects/${PID}/scope/policy`]: { body: policy() },
-      "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (Semgrep / Gitleaks / Trivy)", available: true, reason: "" }] },
+      "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (secrets / SAST / dependencies)", available: true, reason: "" }] },
       [`POST /api/projects/${PID}/scans`]: { status: 202, body: scanRecord },
       [`GET /api/projects/${PID}/scans/${SID}`]: { body: { scan: scanRecord, active: false, terminal: false, elapsed_seconds: null } },
     });
@@ -48,7 +49,10 @@ describe("Repository scan start dialog", () => {
     await u.click(await within(card).findByRole("radio", { name: /Repository scanner/ }));
 
     expect(await within(card).findByText("/srv/some-repo")).toBeInTheDocument();
-    await u.click(within(card).getByRole("checkbox", { name: /Gitleaks/ }));
+    // secrets/sast/dependencies are all selected by default.
+    expect(within(card).getByRole("checkbox", { name: /^Secrets/ })).toBeChecked();
+    expect(within(card).getByRole("checkbox", { name: /^SAST/ })).toBeChecked();
+    expect(within(card).getByRole("checkbox", { name: /^Dependencies/ })).toBeChecked();
 
     await u.click(within(card).getByRole("button", { name: /Review & confirm/ }));
     const dialog = await screen.findByRole("dialog");
@@ -64,67 +68,35 @@ describe("Repository scan start dialog", () => {
     };
     expect(body.module).toBe("repo_scan");
     expect(body.targets).toEqual(["repo-scan"]);
-    expect(body.parameters.engines.sort()).toEqual(["gitleaks", "semgrep"]);
+    expect(body.parameters.engines.sort()).toEqual(["dependencies", "sast", "secrets"]);
   });
 
-  it("toggles an engine to run via Docker and sends docker_engines accordingly", async () => {
-    const withRepoPath = overview({ repository_path: "/srv/some-repo" });
-    const { calls } = mockApi({
-      ...base,
-      [`GET /api/projects/${PID}`]: { body: withRepoPath },
-      [`GET /api/projects/${PID}/scope/policy`]: { body: policy() },
-      "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (Semgrep / Gitleaks / Trivy)", available: true, reason: "" }] },
-      [`POST /api/projects/${PID}/scans`]: { status: 202, body: scanRecord },
-      [`GET /api/projects/${PID}/scans/${SID}`]: { body: { scan: scanRecord, active: false, terminal: false, elapsed_seconds: null } },
-    });
-    renderAt(`/projects/${PID}`);
-    const u = userEvent.setup();
-    const card = await screen.findByRole("region", { name: "Start a job" });
-    await u.click(await within(card).findByRole("radio", { name: /Repository scanner/ }));
-
-    // Semgrep is selected by default; its "Run via Docker" sub-checkbox should now be visible.
-    await u.click(within(card).getByRole("checkbox", { name: /Run via Docker/i }));
-
-    await u.click(within(card).getByRole("button", { name: /Review & confirm/ }));
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("semgrep (Docker)")).toBeInTheDocument();
-    await u.click(within(dialog).getByRole("checkbox", { name: /I confirm/ }));
-    await u.click(within(dialog).getByRole("button", { name: "Start job" }));
-
-    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/scans"))).toBe(true));
-    const body = calls.find((c) => c.method === "POST" && c.path.endsWith("/scans"))!.body as {
-      parameters: { engines: string[]; docker_engines: string[] };
-    };
-    expect(body.parameters.engines).toEqual(["semgrep"]);
-    expect(body.parameters.docker_engines).toEqual(["semgrep"]);
-  });
-
-  it("drops a docker toggle when its engine is unchecked", async () => {
+  it("falls back to the secrets engine when every engine is unchecked", async () => {
     mockApi({
       ...base,
       [`GET /api/projects/${PID}`]: { body: overview({ repository_path: "/srv/some-repo" }) },
       [`GET /api/projects/${PID}/scope/policy`]: { body: policy() },
-      "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (Semgrep / Gitleaks / Trivy)", available: true, reason: "" }] },
+      "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (secrets / SAST / dependencies)", available: true, reason: "" }] },
     });
     renderAt(`/projects/${PID}`);
     const u = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Start a job" });
     await u.click(await within(card).findByRole("radio", { name: /Repository scanner/ }));
 
-    await u.click(within(card).getByRole("checkbox", { name: /Run via Docker/i }));
-    await u.click(within(card).getByRole("checkbox", { name: /^Semgrep/ }));
-    // Unchecking Semgrep removes it (and its Docker toggle) from the engine list; the
-    // panel falls back to the default (Semgrep, native) rather than an empty selection.
-    expect(within(card).getByRole("checkbox", { name: /^Semgrep/ })).toBeChecked();
-    expect(within(card).queryByRole("checkbox", { name: /Run via Docker/i })).not.toBeChecked();
+    await u.click(within(card).getByRole("checkbox", { name: /^Secrets/ }));
+    await u.click(within(card).getByRole("checkbox", { name: /^SAST/ }));
+    await u.click(within(card).getByRole("checkbox", { name: /^Dependencies/ }));
+    // Unchecking every engine falls back to the default (secrets) rather than an empty
+    // selection.
+    expect(within(card).getByRole("checkbox", { name: /^Secrets/ })).toBeChecked();
   });
 
-  it("sends trivy_iac only when the Trivy engine is selected and the checkbox is on", async () => {
+  it("sends iac_checks only when the SAST engine is selected and the checkbox is on", async () => {
     const { calls } = mockApi({
       ...base,
       [`GET /api/projects/${PID}`]: { body: overview({ repository_path: "/srv/some-repo" }) },
       [`GET /api/projects/${PID}/scope/policy`]: { body: policy() },
-      "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (Semgrep / Gitleaks / Trivy)", available: true, reason: "" }] },
+      "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (secrets / SAST / dependencies)", available: true, reason: "" }] },
       [`POST /api/projects/${PID}/scans`]: { status: 202, body: scanRecord },
       [`GET /api/projects/${PID}/scans/${SID}`]: { body: { scan: scanRecord, active: false, terminal: false, elapsed_seconds: null } },
     });
@@ -133,32 +105,26 @@ describe("Repository scan start dialog", () => {
     const card = await screen.findByRole("region", { name: "Start a job" });
     await u.click(await within(card).findByRole("radio", { name: /Repository scanner/ }));
 
-    // The IaC checkbox does not exist until Trivy is selected.
-    expect(within(card).queryByRole("checkbox", { name: /IaC\/misconfiguration checks/ })).not.toBeInTheDocument();
-
-    await u.click(within(card).getByRole("checkbox", { name: /^Trivy/ }));
-    await u.click(within(card).getByRole("checkbox", { name: /IaC\/misconfiguration checks/ }));
+    await u.click(within(card).getByRole("checkbox", { name: /infrastructure-as-code checks/i }));
 
     await u.click(within(card).getByRole("button", { name: /Review & confirm/ }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("+ IaC/misconfiguration checks")).toBeInTheDocument();
     await u.click(within(dialog).getByRole("checkbox", { name: /I confirm/ }));
     await u.click(within(dialog).getByRole("button", { name: "Start job" }));
 
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/scans"))).toBe(true));
     const body = calls.find((c) => c.method === "POST" && c.path.endsWith("/scans"))!.body as {
-      parameters: { engines: string[]; trivy_iac?: boolean };
+      parameters: { engines: string[]; iac_checks?: boolean };
     };
-    expect(body.parameters.engines.sort()).toEqual(["semgrep", "trivy"]);
-    expect(body.parameters.trivy_iac).toBe(true);
+    expect(body.parameters.iac_checks).toBe(true);
   });
 
-  it("sends trivy_sbom only when the Trivy engine is selected and the checkbox is on", async () => {
+  it("sends generate_sbom only when the dependencies engine is selected and the checkbox is on", async () => {
     const { calls } = mockApi({
       ...base,
       [`GET /api/projects/${PID}`]: { body: overview({ repository_path: "/srv/some-repo" }) },
       [`GET /api/projects/${PID}/scope/policy`]: { body: policy() },
-      "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (Semgrep / Gitleaks / Trivy)", available: true, reason: "" }] },
+      "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (secrets / SAST / dependencies)", available: true, reason: "" }] },
       [`POST /api/projects/${PID}/scans`]: { status: 202, body: scanRecord },
       [`GET /api/projects/${PID}/scans/${SID}`]: { body: { scan: scanRecord, active: false, terminal: false, elapsed_seconds: null } },
     });
@@ -167,42 +133,36 @@ describe("Repository scan start dialog", () => {
     const card = await screen.findByRole("region", { name: "Start a job" });
     await u.click(await within(card).findByRole("radio", { name: /Repository scanner/ }));
 
-    expect(within(card).queryByRole("checkbox", { name: /software bill of materials/i })).not.toBeInTheDocument();
-
-    await u.click(within(card).getByRole("checkbox", { name: /^Trivy/ }));
     await u.click(within(card).getByRole("checkbox", { name: /software bill of materials/i }));
 
     await u.click(within(card).getByRole("button", { name: /Review & confirm/ }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("+ SBOM/license inventory")).toBeInTheDocument();
     await u.click(within(dialog).getByRole("checkbox", { name: /I confirm/ }));
     await u.click(within(dialog).getByRole("button", { name: "Start job" }));
 
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/scans"))).toBe(true));
     const body = calls.find((c) => c.method === "POST" && c.path.endsWith("/scans"))!.body as {
-      parameters: { engines: string[]; trivy_sbom?: boolean };
+      parameters: { engines: string[]; generate_sbom?: boolean };
     };
-    expect(body.parameters.engines.sort()).toEqual(["semgrep", "trivy"]);
-    expect(body.parameters.trivy_sbom).toBe(true);
+    expect(body.parameters.generate_sbom).toBe(true);
   });
 
-  it("clears the IaC checkbox when Trivy is unchecked", async () => {
+  it("clears the IaC checkbox when SAST is unchecked", async () => {
     mockApi({
       ...base,
       [`GET /api/projects/${PID}`]: { body: overview({ repository_path: "/srv/some-repo" }) },
       [`GET /api/projects/${PID}/scope/policy`]: { body: policy() },
-      "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (Semgrep / Gitleaks / Trivy)", available: true, reason: "" }] },
+      "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (secrets / SAST / dependencies)", available: true, reason: "" }] },
     });
     renderAt(`/projects/${PID}`);
     const u = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Start a job" });
     await u.click(await within(card).findByRole("radio", { name: /Repository scanner/ }));
 
-    await u.click(within(card).getByRole("checkbox", { name: /^Trivy/ }));
-    await u.click(within(card).getByRole("checkbox", { name: /IaC\/misconfiguration checks/ }));
-    await u.click(within(card).getByRole("checkbox", { name: /^Trivy/ }));
+    await u.click(within(card).getByRole("checkbox", { name: /infrastructure-as-code checks/i }));
+    await u.click(within(card).getByRole("checkbox", { name: /^SAST/ }));
 
-    expect(within(card).queryByRole("checkbox", { name: /IaC\/misconfiguration checks/ })).not.toBeInTheDocument();
+    expect(within(card).queryByRole("checkbox", { name: /infrastructure-as-code checks/i })).not.toBeInTheDocument();
   });
 
   it("disables starting a repository scan when the project has no repository path or URL", async () => {
@@ -210,7 +170,7 @@ describe("Repository scan start dialog", () => {
       ...base,
       [`GET /api/projects/${PID}`]: { body: overview({ repository_path: "" }) },
       [`GET /api/projects/${PID}/scope/policy`]: { body: policy() },
-      "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (Semgrep / Gitleaks / Trivy)", available: true, reason: "" }] },
+      "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (secrets / SAST / dependencies)", available: true, reason: "" }] },
     });
     renderAt(`/projects/${PID}`);
     const u = userEvent.setup();
@@ -230,7 +190,7 @@ describe("Repository scan start dialog", () => {
       ...base,
       [`GET /api/projects/${PID}`]: { body: withRepoUrl },
       [`GET /api/projects/${PID}/scope/policy`]: { body: policy() },
-      "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (Semgrep / Gitleaks / Trivy)", available: true, reason: "" }] },
+      "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (secrets / SAST / dependencies)", available: true, reason: "" }] },
     });
     renderAt(`/projects/${PID}`);
     const u = userEvent.setup();

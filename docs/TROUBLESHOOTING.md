@@ -14,13 +14,13 @@
 
 ## Scanning
 
-**A check is always "skipped"** — check the scan's **Coverage** tab for the reason. Common causes: the relevant optional tool (Nmap/sslyze/testssl.sh) isn't installed (see `docs/INTEGRATIONS.md`); the check requires prerequisites you haven't configured (e.g. IDOR checks need two identities and an ownership map); or the capability is deliberately not built into this release (`docs/LIMITATIONS.md` §2) — a permanent skip, not a bug.
+**A check is always "skipped"** — check the scan's **Coverage** tab for the reason. Common causes: an optional external tool (ZAP, Docker, Git) isn't installed (see `docs/INTEGRATIONS.md`); the check requires prerequisites you haven't configured (e.g. IDOR checks need two identities and an ownership map); or the capability is deliberately not built into this release (`docs/LIMITATIONS.md` §2) — a permanent skip, not a bug.
 
 **Target rejected as "out of scope" or "blocked"** — check the project's scope definition and the blocked-ranges list (`GET /api/scope/blocked-ranges`, or Settings). Private/internal/cloud-metadata IP ranges are blocked by default; use the internal-target override if the target is genuinely, narrowly in scope.
 
 **A scan won't start / stuck "queued"** — check whether the kill switch is engaged (header, or `GET /api/kill-switch`) and whether the job queue is full (`max_queued_jobs`). Check the project's authorization window hasn't expired.
 
-**Nmap/sslyze/testssl.sh show "not configured" or "not found"** — these are optional; the app works without them (checks degrade to a built-in fallback or report `skipped`). To use one, install it and either ensure it's on `PATH` or set an explicit path in Settings → Integrations, then click **Run self-test** to verify it actually runs — being on PATH alone is shown as "detected (unverified)," not "working," until a self-test succeeds.
+**ZAP/Docker/Git show "not configured" or "not found"** — these are optional external tools; the app works without them (port scanning, TLS checks, and repository/container-image scanning never need an external tool at all). To use one, install it and either ensure it's on `PATH` or set an explicit path in Settings → Integrations, then click **Run self-test** to verify it actually runs — being on PATH alone is shown as "detected (unverified)," not "working," until a self-test succeeds.
 
 ## Imports and reports
 

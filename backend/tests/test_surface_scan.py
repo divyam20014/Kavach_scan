@@ -32,8 +32,7 @@ def _manager(
 
 
 def _runner(**kw: Any) -> SurfaceRunner:
-    # No Nmap, fast timeouts: deterministic TCP-connect behaviour.
-    kw.setdefault("nmap", lambda: None)
+    # Fast timeouts: deterministic TCP-connect behaviour.
     kw.setdefault("connect_timeout", 1.0)
     kw.setdefault("banner_timeout", 0.5)
     return SurfaceRunner(**kw)
@@ -233,76 +232,6 @@ def test_inventory_and_changes_persist_across_restart(
     assert changes["baseline"] is False and changes["previous_scan_id"] == first.scan_id
     assert any(c["port"] == extra.port for c in changes["opened_ports"])
     assert "lab.test" in first_assets
-
-
-FAKE_NMAP = r"""
-import sys
-if "--version" in sys.argv:
-    print("Nmap version 7.95 ( https://nmap.org )")
-    sys.exit(0)
-# argv must contain -sT, -oX -, and pinned IP literals only
-assert "-sT" in sys.argv and sys.argv[sys.argv.index("-oX") + 1] == "-", sys.argv
-ports = sys.argv[sys.argv.index("-p") + 1].split(",")
-ip = sys.argv[-1]
-assert ip == "127.0.0.1", ip  # pinned IP, never a hostname
-rows = "".join(
-    f'<port protocol="tcp" portid="{p}"><state state="{"open" if p==ports[0] else "closed"}" '
-    f'reason="syn-ack"/><service name="ssh"/></port>' for p in ports)
-print(f'<?xml version="1.0"?><nmaprun version="7.95" args="nmap">'
-      f'<host><address addr="{ip}" addrtype="ipv4"/><ports>{rows}</ports></host></nmaprun>')
-"""
-
-
-def test_nmap_integration_uses_pinned_ip_and_safe_argv(
-    repo: StorageRepository, settings: RuntimeSettings, tmp_path: Any
-) -> None:
-    import sys
-
-    from app.integrations.nmap import NmapSpec
-
-    script = tmp_path / "fake_nmap.py"
-    script.write_text(FAKE_NMAP)
-    spec = NmapSpec(sys.executable, prefix=(str(script),))
-    pid = repo.create_project(surface_project([22, 80, 443])).project_id
-    done = _scan(
-        repo,
-        _manager(repo, settings, _runner(nmap=lambda: spec)),
-        pid,
-        ["lab.test"],
-        ports="22,80,443",
-        read_banners=False,
-    )
-    summary = _out(repo, pid, done.scan_id, "summary.json")
-    assert summary["tool_versions"]["nmap"].startswith("Nmap 7.95")
-    assert summary["port_method"] == "auto"
-    hosts = _out(repo, pid, done.scan_id, "hosts.json")
-    states = hosts["port_states"]["lab.test"]
-    assert states.get("127.0.0.1:22") == "open"  # first port reported open by fake nmap
-    assert states.get("127.0.0.1:80") == "closed"
-
-
-def test_malformed_nmap_output_falls_back_without_failing(
-    repo: StorageRepository, settings: RuntimeSettings, tmp_path: Any
-) -> None:
-    import sys
-
-    from app.integrations.nmap import NmapSpec
-
-    script = tmp_path / "bad_nmap.py"
-    script.write_text(
-        "import sys\nsys.exit(0) if '--version' in sys.argv else print('<<<not xml>>>')\n"
-    )
-    spec = NmapSpec(sys.executable, prefix=(str(script),))
-    pid = repo.create_project(surface_project([80])).project_id
-    done = _scan(
-        repo, _manager(repo, settings, _runner(nmap=lambda: spec)), pid, ["lab.test"], ports="80"
-    )
-    # malformed XML -> warning + TCP-connect fallback, scan still completes
-    assert done.state in (ScanState.COMPLETED, ScanState.COMPLETED_WITH_WARNINGS)
-    summary = _out(repo, pid, done.scan_id, "summary.json")
-    assert any(
-        "connect (nmap unusable" in r.get("method", "") for r in summary["hosts_checked"].values()
-    )
 
 
 def test_cancellation_stops_scan_and_keeps_partial_results(

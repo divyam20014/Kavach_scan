@@ -20,7 +20,7 @@ List only the hosts/schemes/ports you are authorized to test. Prefer explicit ho
 ## 3. Preview before you run
 
 Every scan module shows a profile preview before you confirm:
-- what will run and what will be skipped (and why — e.g. "sslyze and testssl.sh not installed");
+- what will run and what will be skipped (and why — e.g. "ZAP engine not installed; using the native engine");
 - the rate limit, concurrency, max pages/duration, and request budget that will be enforced;
 - for the API scanner, exactly which operations are in scope.
 
@@ -41,7 +41,7 @@ The scan detail page shows live progress, a stage timeline, counters, and warnin
 - Send an active exploit payload (SQLi, XSS, or otherwise) — passive indicators only (TBD-049).
 - Probe for sensitive files by guessing paths (TBD-050).
 - Perform a mutating/destructive API write, even when a check is "enabled" — schema inventory only (Module 7.5).
-- Use stealth/SYN scanning, OS fingerprinting, or NSE scripts via Nmap — TCP-connect only, a fixed safe argument list.
+- Use stealth/SYN scanning, OS fingerprinting, or vulnerability-script port scanning — the built-in port scanner is TCP-connect only, pure Python, no external tool.
 - Follow a redirect out of scope, or resolve a target to a private/metadata IP without your explicit internal-target override.
 - Send credentials you didn't explicitly configure, or log a secret value anywhere (request headers, response bodies, evidence, and logs are all redacted before storage).
 

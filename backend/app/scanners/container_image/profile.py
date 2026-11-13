@@ -1,15 +1,11 @@
-"""Container image scan profile and parameters (security/reliability/scope roadmap Phase 3,
-TBD-110). Mirrors `app/scanners/repo_scan/profile.py`'s own parameter-parsing shape, trimmed
-to Trivy only -- one engine, one operator-supplied target (an image reference), not three
-engines against a project's own repository.
+"""Container image scan profile and parameters. Mirrors `app/scanners/repo_scan/profile.py`'s
+own parameter-parsing shape, trimmed to one operator-supplied target (an image reference)
+checked by the same custom dependency scanner `repo_scan` uses.
 
-Safety posture: the image must already be present on the local Docker daemon. This module
-never triggers a registry pull -- see `app/scanners/container_image/trivy_argv.py`'s own
-`--image-src docker` flag, confirmed directly against a real Trivy 0.76.1 run (TBD-110): a
-locally-absent image fails cleanly with no fallback to a remote source, rather than this
-application deciding whether to validate or restrict a registry URL itself (an operator-
-confirmed scope decision -- Docker-mode execution and remote-pull support were both
-deliberately deferred).
+Safety posture: the image must already be present on the local Docker daemon
+(`app/scanners/container_image/image_export.py`'s own `docker create`/`docker export`,
+never a registry pull). OS-level package scanning (apt/apk/rpm) is not covered -- see
+`LIMITATIONS`.
 """
 
 from __future__ import annotations
@@ -45,19 +41,22 @@ IMAGE_REF_PATTERN = re.compile(
 # parameter name -> (type, default, description). Unknown names are rejected at submit.
 PARAMETERS: dict[str, tuple[type, Any, str]] = {
     "image": (str, "", "The already-pulled image reference to scan, e.g. 'myapp:1.2.3'"),
-    "timeout_minutes": (int, DEFAULT_TIMEOUT_MINUTES, "Bounded Trivy scan duration, minutes"),
+    "timeout_minutes": (int, DEFAULT_TIMEOUT_MINUTES, "Bounded scan duration, minutes"),
 }
 
 LIMITATIONS = [
     "The image must already be present on the local Docker daemon (`docker pull`/`docker "
     "build` it first); this scan never triggers a registry pull itself.",
-    "Trivy's vulnerability matches are based on package name/version against its own "
-    "database; a match proves a vulnerable version is present, not that the vulnerable "
-    "code path is reachable or was ever exploited.",
-    "Trivy's vulnerability database is downloaded once, explicitly, from the Integrations "
-    "page -- never automatically by a scan -- and may be out of date if not refreshed.",
-    "Only the image's OS/language packages are checked for known vulnerabilities "
-    "(`--scanners vuln`); misconfiguration and secret scanning of the image are not run.",
+    "OS-level packages (apt/apk/rpm) inside the image are NOT covered -- there is no local "
+    "OS-package vulnerability feed in this application. Only application-level dependency "
+    "manifests/lockfiles found in the image's filesystem (e.g. requirements.txt, "
+    "poetry.lock, Pipfile.lock, package-lock.json, go.mod) are scanned.",
+    "Dependency CVE matches are based on package name/version against the locally "
+    "imported CVE catalog (Settings -> CVE catalog); a match proves a vulnerable version "
+    "is present, not that the vulnerable code path is reachable or was ever exploited. "
+    "Coverage is limited to whatever catalog has been imported -- there is no bundled or "
+    "automatically downloaded vulnerability database.",
+    "Misconfiguration and secret scanning of the image are not run.",
 ]
 
 

@@ -166,8 +166,9 @@ export function SettingsPage() {
             External tools &amp; CVE catalog
           </Title>
           <Text size="sm" c="dimmed" mb="sm">
-            Nmap, sslyze/testssl.sh and the local CVE catalog are optional. Missing tools
-            degrade to built-in fallbacks or skipped checks — never a false pass.
+            Port scanning and TLS protocol checks are fully built in (no external binaries). ZAP,
+            Semgrep, Gitleaks, Trivy and the local CVE catalog remain optional external
+            integrations; missing ones degrade to skipped checks — never a false pass.
           </Text>
           <Anchor component={Link} to="/integrations">
             Open Integrations &amp; CVE catalog
@@ -278,7 +279,7 @@ export function HelpPage() {
           </List>
           <Title order={2} size="h4">What it cannot do yet</Title>
           <List size="sm">
-            <List.Item>Detect or run external tools such as Nmap, sslyze or testssl.sh binaries (Phase 11) — scans run in safe/degraded mode without them.</List.Item>
+            <List.Item>Detect or run external tools such as ZAP, Semgrep, Gitleaks or Trivy binaries (Phase 11) — scans run in safe/degraded mode without them. Port scanning and TLS protocol checks never need an external tool at all.</List.Item>
             <List.Item>Import ZAP or Burp exports directly (use the generic CSV/JSON import with a column/field map instead).</List.Item>
           </List>
           <Title order={2} size="h4">Safe use</Title>

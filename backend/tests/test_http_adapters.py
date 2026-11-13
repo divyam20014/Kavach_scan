@@ -24,7 +24,7 @@ from app.integrations.http_client import (
 )
 from app.integrations.http_service import HttpService, retry_after_seconds
 from app.integrations.process import capture_version, find_executable, run_process
-from app.integrations.tls_tools import TlsToolSpec, ToolOutputError
+from app.integrations.tls_probe import probe_protocols
 from app.scope import (
     AuthorizedTarget,
     GuardedRequester,
@@ -35,7 +35,16 @@ from app.scope import (
     normalize_target,
 )
 from app.scope.engine import Reason
-from tests.webfixtures import LabHandler, MapResolver, VictimHandler, lab_project, lab_servers
+from tests.webfixtures import (
+    LabHandler,
+    MapResolver,
+    VictimHandler,
+    lab_project,
+    lab_servers,
+    make_pki,
+    server_context,
+    start_server,
+)
 
 
 @pytest.fixture
@@ -365,49 +374,50 @@ def test_capture_version_and_temp_dir(tmp_path: Path) -> None:
     assert find_executable(["definitely-not-a-real-tool-xyz"]) is None
 
 
-# ---------------------------------------------------------------------- TLS tool parsing
-
-SSLYZE_SAMPLE = b"""{"server_scan_results": [{"scan_status": "COMPLETED", "scan_result": {
- "ssl_2_0_cipher_suites": {"status": "COMPLETED", "result": {"accepted_cipher_suites": []}},
- "ssl_3_0_cipher_suites": {"status": "COMPLETED", "result": {"accepted_cipher_suites": []}},
- "tls_1_0_cipher_suites": {"status": "COMPLETED", "result": {"accepted_cipher_suites": [
-     {"cipher_suite": {"name": "TLS_RSA_WITH_AES_128_CBC_SHA"}}]}},
- "tls_1_1_cipher_suites": {"status": "ERROR"},
- "tls_1_2_cipher_suites": {"status": "COMPLETED", "result": {"accepted_cipher_suites": [
-     {"cipher_suite": {"name": "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}}]}},
- "tls_1_3_cipher_suites": {"status": "COMPLETED", "result": {"accepted_cipher_suites": []}}
-}}]}"""
+# ---------------------------------------------------------------------- TLS protocol probing
 
 
-def test_sslyze_parsing_and_argv() -> None:
-    spec = TlsToolSpec("sslyze", "/opt/sslyze")
-    report = spec.parse(SSLYZE_SAMPLE, "sslyze 6.0.0")
-    assert report.protocols["TLS 1.0"] is True and report.protocols["TLS 1.3"] is False
-    assert "TLS 1.1" not in report.protocols  # errored: no claim either way
+def test_tls_probe_detects_the_single_protocol_a_real_server_restricts_itself_to(
+    tmp_path: Path,
+) -> None:
+    """A real local TLS 1.2-only server: the probe must report TLS 1.2 offered and every
+    other protocol (including both legacy versions) not offered -- never guessed."""
+    import ssl
+
+    pki = make_pki(tmp_path)
+    ctx = server_context(pki, "valid")
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    server = start_server(LabHandler, ctx)
+    try:
+        port = server.server_address[1]
+        report = probe_protocols("127.0.0.1", port, "lab.test", timeout=5.0)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert report.protocols.get("TLS 1.2") is True
+    assert report.protocols.get("TLS 1.3") is False
+    assert report.legacy_offered == []
+
+
+def test_tls_probe_report_legacy_offered_property() -> None:
+    from app.integrations.tls_probe import TlsProbeReport
+
+    report = TlsProbeReport(protocols={"TLS 1.0": True, "TLS 1.1": False, "TLS 1.2": True})
     assert report.legacy_offered == ["TLS 1.0"]
-    argv = spec.argv("lab.test", 443, "203.0.113.5")
-    assert argv[-1] == "lab.test:443{203.0.113.5}"  # pinned IP: the tool does not resolve
-    assert not any(a in argv for a in ("--heartbleed", "--robot", "--reneg", "--openssl_ccs"))
+    assert TlsProbeReport(protocols={"TLS 1.2": True, "TLS 1.3": True}).legacy_offered == []
 
 
-def test_testssl_parsing_and_argv() -> None:
-    spec = TlsToolSpec("testssl.sh", "/opt/testssl.sh", output_file="t.json")
-    data = (
-        b'[{"id":"SSLv3","finding":"not offered"},{"id":"TLS1","finding":"offered (deprecated)"},'
-        b'{"id":"TLS1_2","finding":"offered"}]'
-    )
-    report = spec.parse(data, "3.2")
-    assert report.legacy_offered == ["TLS 1.0"] and report.protocols["SSLv3"] is False
-    argv = spec.argv("lab.test", 8443, "203.0.113.5", json_path="/work/t.json")
-    assert argv[argv.index("--ip") + 1] == "203.0.113.5" and "--protocols" in argv
+def test_tls_probe_against_a_closed_port_never_claims_a_protocol() -> None:
+    import socket
 
-
-@pytest.mark.parametrize(
-    "raw", [b"", b"not json", b"{}", b'{"server_scan_results": []}', b"\xff\xfe"]
-)
-def test_tool_output_garbage_yields_no_claims(raw: bytes) -> None:
-    with pytest.raises(ToolOutputError):
-        TlsToolSpec("sslyze", "/x").parse(raw, "v")
+    with socket.socket() as probe_sock:
+        probe_sock.bind(("127.0.0.1", 0))
+        closed_port = probe_sock.getsockname()[1]
+    # nothing listens on closed_port now: every protocol attempt must fail to connect
+    report = probe_protocols("127.0.0.1", closed_port, "lab.test", timeout=1.0)
+    assert report.protocols == {}
+    assert report.notes
 
 
 def test_expired_window_helper() -> None:

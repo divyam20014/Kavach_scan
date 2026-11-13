@@ -1,8 +1,8 @@
-"""Container image vulnerability scanner (module `container_image`, security/reliability/
-scope roadmap Phase 3, TBD-110). Mirrors `tests/test_repo_scan_job.py`'s own pattern: every
-subprocess is mocked (no real trivy/docker binary is required to run the suite), but every
-other line of code -- argv building, process dispatch, report reading, parsing, and finding
-creation -- is real.
+"""Container image dependency scanner (module `container_image`). Every `docker`
+subprocess call is mocked (no real Docker daemon is required to run the suite) by
+monkeypatching the argv builders, the same pattern this test file already used for the
+tool it replaced; every other line of code -- process dispatch, tar scanning, manifest
+parsing, CVE matching, and finding creation -- is real.
 """
 
 from __future__ import annotations
@@ -18,35 +18,43 @@ from app.core.settings import RuntimeSettings
 from app.jobs.manager import JobManager, StartScanRequest
 from app.models.common import ScanModule, ScanState, new_id
 from app.models.project import AuthorizationRecord, ScanPolicy
+from app.scanners.container_image.image_export import (
+    ImageExportError,
+    extract_manifest_files,
+    parse_container_id,
+)
 from app.scanners.container_image.profile import IMAGE_REF_PATTERN, validate_parameters
 from app.scanners.container_image.runner import ContainerImageRunner
-from app.scanners.container_image.trivy_argv import TrivyArgvError, build_image_scan_argv
+from app.scanners.webapp.components import CveMatch, NoCveCatalog
 from app.storage.repository import StorageRepository
 from tests.conftest import make_project
 from tests.jobhelpers import terminal, wait_for
 
-_TRIVY_OUTPUT = {
-    "ArtifactName": "alpine:3.18",
-    "ArtifactType": "container_image",
-    "Results": [
-        {
-            "Target": "alpine:3.18 (alpine 3.18.12)",
-            "Vulnerabilities": [
-                {
-                    "VulnerabilityID": "CVE-2024-99999",
-                    "PkgName": "busybox",
-                    "InstalledVersion": "1.36.1-r7",
-                    "FixedVersion": "1.36.1-r8",
-                    "Status": "fixed",
-                    "Title": "busybox: a made-up vulnerability for this test fixture",
-                    "Severity": "CRITICAL",
-                    "CweIDs": ["CWE-78"],
-                    "References": ["https://nvd.nist.gov/vuln/detail/CVE-2024-99999"],
-                }
-            ],
-        }
-    ],
-}
+
+class FakeCatalog:
+    catalog_id = "local-test"
+    catalog_version = "2026.10"
+    updated_at = "2026-10-01"
+    stale = False
+
+    @property
+    def available(self) -> bool:
+        return True
+
+    def match(self, product: str, version: str) -> list[CveMatch]:
+        if product.lower() == "django" and version == "1.11.0":
+            return [
+                CveMatch(
+                    "CVE-2024-99999",
+                    "django",
+                    version,
+                    "exact",
+                    "==1.11.0",
+                    self.catalog_id,
+                    self.catalog_version,
+                )
+            ]
+        return []
 
 
 def _project(repo: StorageRepository, **policy_overrides: object):
@@ -107,66 +115,82 @@ def test_timeout_minutes_out_of_range_is_rejected() -> None:
     assert any("timeout_minutes" in e for e in errors)
 
 
-# ---------------------------------------------------------------------- argv builder
+# ---------------------------------------------------------------------- image_export helpers
 
 
-def test_build_image_scan_argv_matches_the_confirmed_working_shape(tmp_path: Path) -> None:
-    report_path = tmp_path / "report.json"
-    cache_dir = tmp_path / "cache"
-    argv = build_image_scan_argv("/usr/bin/trivy", "alpine:3.18", report_path, cache_dir)
-    assert argv == [
-        "/usr/bin/trivy",
-        "image",
-        "alpine:3.18",
-        "--image-src",
-        "docker",
-        "--scanners",
-        "vuln",
-        "--format",
-        "json",
-        "--output",
-        str(report_path),
-        "--cache-dir",
-        str(cache_dir),
-        "--disable-telemetry",
-        "--no-progress",
-        "--skip-version-check",
-        "--skip-db-update",
-        "--timeout",
-        "300s",
-    ]
+def test_parse_container_id_accepts_a_real_looking_id() -> None:
+    assert parse_container_id(b"a1b2c3d4e5f6a1b2c3d4e5f6\n") == "a1b2c3d4e5f6a1b2c3d4e5f6"
 
 
-def test_build_image_scan_argv_always_restricts_to_the_local_docker_daemon(
-    tmp_path: Path,
-) -> None:
-    argv = build_image_scan_argv(
-        "/usr/bin/trivy", "alpine:3.18", tmp_path / "r.json", tmp_path / "cache"
-    )
-    i = argv.index("--image-src")
-    assert argv[i + 1] == "docker"  # never containerd/podman/remote -- see module docstring
+def test_parse_container_id_rejects_garbage_output() -> None:
+    with pytest.raises(ImageExportError):
+        parse_container_id(b"Error: no such image\n")
 
 
-def test_build_image_scan_argv_rejects_out_of_range_timeout(tmp_path: Path) -> None:
-    with pytest.raises(TrivyArgvError, match="timeout_seconds"):
-        build_image_scan_argv(
-            "/usr/bin/trivy",
-            "alpine:3.18",
-            tmp_path / "r.json",
-            tmp_path / "cache",
-            timeout_seconds=0,
-        )
+def test_extract_manifest_files_reads_only_known_manifest_names(tmp_path: Path) -> None:
+    import tarfile
+
+    tar_path = tmp_path / "image.tar"
+    with tarfile.open(tar_path, "w") as tar:
+        for name, data in (
+            ("app/requirements.txt", b"django==1.11.0\n"),
+            ("app/random-binary.so", b"\x00\x01\x02"),
+        ):
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            import io
+
+            tar.addfile(info, io.BytesIO(data))
+    extracted, warnings = extract_manifest_files(tar_path, tmp_path / "scratch")
+    assert warnings == []
+    assert len(extracted) == 1
+    assert extracted[0].in_image_path == "app/requirements.txt"
+    assert extracted[0].local_path.read_text() == "django==1.11.0\n"
 
 
 # ---------------------------------------------------------------------- end-to-end job
 
+_CREATE_SCRIPT = "print('a' * 64)"
+_EXPORT_SCRIPT = (
+    "import sys, tarfile, io\n"
+    "path = sys.argv[1]\n"
+    "data = b'django==1.11.0\\n'\n"
+    "with tarfile.open(path, 'w') as tar:\n"
+    "    info = tarfile.TarInfo(name='app/requirements.txt')\n"
+    "    info.size = len(data)\n"
+    "    tar.addfile(info, io.BytesIO(data))\n"
+)
 
-def test_container_image_scan_creates_findings_from_a_real_trivy_report(
+
+def _patch_docker_argv(mp: pytest.MonkeyPatch, *, export_script: str = _EXPORT_SCRIPT) -> None:
+    import app.scanners.container_image.runner as runner_mod
+
+    mp.setattr(
+        runner_mod, "build_create_argv", lambda executable, image: [sys.executable, "-c", _CREATE_SCRIPT]
+    )
+    mp.setattr(
+        runner_mod,
+        "build_export_argv",
+        lambda executable, container_id, output_path: [
+            sys.executable,
+            "-c",
+            export_script,
+            str(output_path),
+        ],
+    )
+    mp.setattr(
+        runner_mod,
+        "build_remove_argv",
+        lambda executable, container_id: [sys.executable, "-c", "pass"],
+    )
+
+
+def test_container_image_scan_creates_a_finding_from_an_exported_manifest(
     repo: StorageRepository, settings: RuntimeSettings
 ) -> None:
     runner = ContainerImageRunner(
-        trivy_availability=lambda: sys.executable,
-        trivy_db_ready=lambda: True,
+        docker_availability=lambda: sys.executable,
+        cve_catalog=FakeCatalog(),
     )
     jm = _manager(repo, settings, runner)
     project = _project(repo)
@@ -179,17 +203,9 @@ def test_container_image_scan_creates_findings_from_a_real_trivy_report(
             confirmed=True,
         ),
     )
-    # Pre-seed Trivy's report at the exact path the runner reads back (file-based output).
-    report_dir = repo.scan_work_subdir(project.project_id, scan.scan_id, "trivy_report")
-    (report_dir / "report.json").write_bytes(json.dumps(_TRIVY_OUTPUT).encode())
-
-    import app.scanners.container_image.runner as runner_mod
-
-    def fake_argv(executable, image, report_path, cache_dir, **kw):  # noqa: ANN001, ANN201
-        return [sys.executable, "-c", "pass"]
 
     mp = pytest.MonkeyPatch()
-    mp.setattr(runner_mod, "build_image_scan_argv", fake_argv)
+    _patch_docker_argv(mp)
     try:
         jm.start()
         try:
@@ -203,21 +219,22 @@ def test_container_image_scan_creates_findings_from_a_real_trivy_report(
     findings = repo.list_findings(project.project_id, limit=50).items
     assert len(findings) == 1
     finding = findings[0]
-    assert finding.category == "container_image_trivy"
+    assert finding.category == "container_image_dependency"
     assert finding.rule_id == "CVE-2024-99999"
-    assert finding.severity == "critical"
-    assert finding.component == "busybox@1.36.1-r7"
+    assert finding.component == "django@1.11.0"
     assert "alpine:3.18" in finding.technical_detail
     summary = json.loads(
         repo.read_scan_output(project.project_id, scan.scan_id, "container_image_summary.json")
     )
-    assert summary["image"] == "alpine:3.18" and summary["findings_created"] == 1
+    assert summary["image"] == "alpine:3.18"
+    assert summary["findings_created"] == 1
+    assert summary["os_packages_covered"] is False
 
 
-def test_container_image_scan_rejected_when_trivy_not_available(
+def test_container_image_scan_rejected_when_docker_not_available(
     repo: StorageRepository, settings: RuntimeSettings
 ) -> None:
-    runner = ContainerImageRunner(trivy_availability=lambda: "", trivy_db_ready=lambda: True)
+    runner = ContainerImageRunner(docker_availability=lambda: "", cve_catalog=NoCveCatalog())
     jm = _manager(repo, settings, runner)
     project = _project(repo)
     from app.core.errors import ValidationFailedError
@@ -234,36 +251,12 @@ def test_container_image_scan_rejected_when_trivy_not_available(
         )
 
 
-def test_container_image_scan_rejected_when_trivy_db_not_downloaded(
+def test_container_image_scan_fails_cleanly_when_the_image_is_not_present_locally(
     repo: StorageRepository, settings: RuntimeSettings
 ) -> None:
     runner = ContainerImageRunner(
-        trivy_availability=lambda: sys.executable,
-        trivy_db_ready=lambda: False,  # never downloaded
-    )
-    jm = _manager(repo, settings, runner)
-    project = _project(repo)
-    from app.core.errors import ValidationFailedError
-
-    with pytest.raises(ValidationFailedError) as exc_info:
-        jm.submit(
-            project.project_id,
-            StartScanRequest(
-                module=ScanModule.CONTAINER_IMAGE,
-                targets=["container-image-scan"],
-                parameters={"image": "alpine:3.18"},
-                confirmed=True,
-            ),
-        )
-    assert any("database has not been downloaded" in d.message for d in exc_info.value.details)
-
-
-def test_container_image_scan_fails_cleanly_when_trivy_exits_non_zero(
-    repo: StorageRepository, settings: RuntimeSettings
-) -> None:
-    runner = ContainerImageRunner(
-        trivy_availability=lambda: sys.executable,
-        trivy_db_ready=lambda: True,
+        docker_availability=lambda: sys.executable,
+        cve_catalog=NoCveCatalog(),
     )
     jm = _manager(repo, settings, runner)
     project = _project(repo)
@@ -272,19 +265,19 @@ def test_container_image_scan_fails_cleanly_when_trivy_exits_non_zero(
         StartScanRequest(
             module=ScanModule.CONTAINER_IMAGE,
             targets=["container-image-scan"],
-            # No pre-seeded report; the image genuinely doesn't exist locally in this test.
             parameters={"image": "this-image-does-not-exist-locally:999"},
             confirmed=True,
         ),
     )
 
+    mp = pytest.MonkeyPatch()
     import app.scanners.container_image.runner as runner_mod
 
-    def fake_argv(executable, image, report_path, cache_dir, **kw):  # noqa: ANN001, ANN201
-        return [sys.executable, "-c", "import sys; sys.exit(1)"]
-
-    mp = pytest.MonkeyPatch()
-    mp.setattr(runner_mod, "build_image_scan_argv", fake_argv)
+    mp.setattr(
+        runner_mod,
+        "build_create_argv",
+        lambda executable, image: [sys.executable, "-c", "import sys; sys.exit(1)"],
+    )
     try:
         jm.start()
         try:
@@ -296,3 +289,43 @@ def test_container_image_scan_fails_cleanly_when_trivy_exits_non_zero(
 
     assert done.state == ScanState.FAILED
     assert repo.list_findings(project.project_id, limit=50).items == []
+
+
+def test_container_image_scan_with_no_catalog_still_reports_packages_found(
+    repo: StorageRepository, settings: RuntimeSettings
+) -> None:
+    runner = ContainerImageRunner(
+        docker_availability=lambda: sys.executable,
+        cve_catalog=NoCveCatalog(),
+    )
+    jm = _manager(repo, settings, runner)
+    project = _project(repo)
+    scan, _created = jm.submit(
+        project.project_id,
+        StartScanRequest(
+            module=ScanModule.CONTAINER_IMAGE,
+            targets=["container-image-scan"],
+            parameters={"image": "alpine:3.18"},
+            confirmed=True,
+        ),
+    )
+
+    mp = pytest.MonkeyPatch()
+    _patch_docker_argv(mp)
+    try:
+        jm.start()
+        try:
+            done = wait_for(repo, project.project_id, scan.scan_id, terminal, timeout=30)
+        finally:
+            jm.stop()
+    finally:
+        mp.undo()
+
+    # No catalog imported -> a disclosed warning, not a silent pass; the job still
+    # completes (with the warning surfaced), it does not fail.
+    assert done.state == ScanState.COMPLETED_WITH_WARNINGS
+    summary = json.loads(
+        repo.read_scan_output(project.project_id, scan.scan_id, "container_image_summary.json")
+    )
+    assert summary["packages_found"] == 1
+    assert summary["findings_created"] == 0

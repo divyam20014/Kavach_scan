@@ -130,8 +130,8 @@ MODULE_LABELS = {
     ScanModule.WEB_APP: "Web application scanner (Option A)",
     ScanModule.ATTACK_SURFACE: "Attack surface mapper (Option B)",
     ScanModule.API_SECURITY: "API security testing (Option C)",
-    ScanModule.REPO_SCAN: "Repository scanner (Semgrep / Gitleaks / Trivy)",
-    ScanModule.CONTAINER_IMAGE: "Container image scanner (Trivy)",
+    ScanModule.REPO_SCAN: "Repository scanner (secrets / SAST / dependencies)",
+    ScanModule.CONTAINER_IMAGE: "Container image scanner (dependencies)",
     ScanModule.SELF_TEST: "Job system self-test (no network traffic)",
 }
 MODULE_PHASE = {
@@ -752,6 +752,7 @@ def default_runners(
     from app.scanners.repo_scan.availability import find_tool
     from app.scanners.repo_scan.runner import RepoScanRunner
     from app.scanners.surface.runner import SurfaceRunner
+    from app.scanners.webapp.components import NoCveCatalog
     from app.scanners.webapp.runner import WebAppRunner
 
     cve_catalog = StoredCveCatalog(repo) if repo is not None else None
@@ -763,31 +764,6 @@ def default_runners(
             return check_availability("")
         return check_availability(repo.get_settings().integrations.zap_path)
 
-    def semgrep_availability() -> str:
-        if repo is None:
-            return find_tool("", ["semgrep"])
-        return find_tool(repo.get_settings().integrations.semgrep_path, ["semgrep"])
-
-    def gitleaks_availability() -> str:
-        if repo is None:
-            return find_tool("", ["gitleaks"])
-        return find_tool(repo.get_settings().integrations.gitleaks_path, ["gitleaks"])
-
-    def trivy_availability() -> str:
-        if repo is None:
-            return find_tool("", ["trivy"])
-        return find_tool(repo.get_settings().integrations.trivy_path, ["trivy"])
-
-    def trivy_db_ready() -> bool:
-        if repo is None:
-            return False
-        return repo.get_trivy_db_status() is not None
-
-    def trivy_checks_ready() -> bool:
-        if repo is None:
-            return False
-        return repo.get_trivy_checks_status() is not None
-
     def docker_availability() -> str:
         if repo is None:
             return find_tool("", ["docker"])
@@ -798,11 +774,6 @@ def default_runners(
             return find_tool("", ["git"])
         return find_tool(repo.get_settings().integrations.git_path, ["git"])
 
-    def docker_image_ready(engine: str) -> bool:
-        if repo is None:
-            return False
-        return repo.get_docker_image_status(engine) is not None
-
     runners: dict[ScanModule, Runner] = {
         ScanModule.WEB_APP: WebAppRunner(
             cve_catalog=cve_catalog, zap_availability=zap_availability
@@ -810,18 +781,12 @@ def default_runners(
         ScanModule.ATTACK_SURFACE: SurfaceRunner(),
         ScanModule.API_SECURITY: ApiSecRunner(),
         ScanModule.REPO_SCAN: RepoScanRunner(
-            semgrep_availability=semgrep_availability,
-            gitleaks_availability=gitleaks_availability,
-            trivy_availability=trivy_availability,
-            trivy_db_ready=trivy_db_ready,
-            trivy_checks_ready=trivy_checks_ready,
-            docker_availability=docker_availability,
-            docker_image_ready=docker_image_ready,
             git_availability=git_availability,
+            cve_catalog=cve_catalog or NoCveCatalog(),
         ),
         ScanModule.CONTAINER_IMAGE: ContainerImageRunner(
-            trivy_availability=trivy_availability,
-            trivy_db_ready=trivy_db_ready,
+            docker_availability=docker_availability,
+            cve_catalog=cve_catalog or NoCveCatalog(),
         ),
     }
     if settings.enable_selftest_jobs:

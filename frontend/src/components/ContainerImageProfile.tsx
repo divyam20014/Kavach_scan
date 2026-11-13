@@ -50,7 +50,8 @@ export function ContainerImageOptionsPanel({
         />
       </AdvancedOptions>
       <Text size="sm" c="dimmed">
-        Trivy's vulnerability database must have been downloaded once from Integrations before this scan can run.
+        Checks only application-level dependency manifests found in the image (e.g. requirements.txt, package-lock.json)
+        against the local CVE catalog. OS-level packages (apt/apk/rpm) are not covered.
       </Text>
     </Stack>
   );

@@ -352,7 +352,7 @@ def test_cve_catalog_matches_a_real_component_in_a_full_offline_scan(
         jm = JobManager(
             repo,
             settings,
-            runners={ScanModule.WEB_APP: WebAppRunner(tls_tools=lambda: [], cve_catalog=catalog)},
+            runners={ScanModule.WEB_APP: WebAppRunner(cve_catalog=catalog)},
             resolver_factory=MapResolver,
         )
         scan, _ = jm.submit(

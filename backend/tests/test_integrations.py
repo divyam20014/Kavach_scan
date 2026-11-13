@@ -20,9 +20,6 @@ from app.storage.repository import StorageRepository
 
 def _set_tool_path(repo: StorageRepository, tool_id: str, path: str) -> None:
     field = {
-        "nmap": "nmap_path",
-        "sslyze": "sslyze_path",
-        "testssl.sh": "testssl_path",
         "zap": "zap_path",
         "semgrep": "semgrep_path",
         "gitleaks": "gitleaks_path",
@@ -48,8 +45,6 @@ def test_list_integration_statuses_reports_not_configured_when_nothing_is_set(
     repo: StorageRepository,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(integrations_mod, "detect_nmap", lambda: None)
-    monkeypatch.setattr(integrations_mod, "detect_tls_tools", lambda: [])
     # Real machines this test runs on may genuinely have ZAP installed in one of the
     # candidate directories (as this one does) — stub it so the test is deterministic
     # regardless of what else is installed on the box running it.
@@ -65,25 +60,25 @@ def test_list_integration_statuses_reports_not_configured_when_nothing_is_set(
 def test_list_integration_statuses_reports_not_found_for_a_configured_missing_path(
     repo: StorageRepository,
 ) -> None:
-    _set_tool_path(repo, "nmap", str(Path("does", "not", "exist", "nmap.exe").absolute()))
+    _set_tool_path(repo, "git", str(Path("does", "not", "exist", "git.exe").absolute()))
     statuses = {s.id: s for s in list_integration_statuses(repo)}
-    assert statuses["nmap"].status == "not_found"
-    assert statuses["nmap"].configured_path
+    assert statuses["git"].status == "not_found"
+    assert statuses["git"].configured_path
 
 
 def test_list_integration_statuses_reports_detected_for_a_real_configured_path(
     repo: StorageRepository,
 ) -> None:
-    _set_tool_path(repo, "nmap", sys.executable)
+    _set_tool_path(repo, "git", sys.executable)
     statuses = {s.id: s for s in list_integration_statuses(repo)}
-    assert statuses["nmap"].status == "detected"
-    assert statuses["nmap"].version == ""  # still unverified: no self-test ran
+    assert statuses["git"].status == "detected"
+    assert statuses["git"].version == ""  # still unverified: no self-test ran
 
 
 def test_list_never_shows_a_merely_detected_tool_as_verified(repo: StorageRepository) -> None:
-    _set_tool_path(repo, "sslyze", sys.executable)
+    _set_tool_path(repo, "docker", sys.executable)
     statuses = {s.id: s for s in list_integration_statuses(repo)}
-    assert statuses["sslyze"].status != "verified"
+    assert statuses["docker"].status != "verified"
 
 
 # ---------------------------------------------------------------- self-test
@@ -95,85 +90,19 @@ def test_selftest_rejects_an_unknown_tool(repo: StorageRepository) -> None:
 
 
 def test_selftest_missing_binary_reports_not_configured_not_an_error(
-    repo: StorageRepository,
+    repo: StorageRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    result = run_selftest(repo, "nmap")
+    # Patched so this does not depend on whether git happens to be on the test machine's PATH.
+    monkeypatch.setattr(integrations_mod, "find_executable", lambda names: None)
+    result = run_selftest(repo, "git")
     assert result.status == "not_configured"
     assert result.version == ""
     assert result.last_error == ""  # missing is not an "error" state; it's a clear skip
 
 
 def test_selftest_succeeds_against_a_real_executable(repo: StorageRepository) -> None:
-    _set_tool_path(repo, "nmap", sys.executable)
-    result = run_selftest(repo, "nmap")
-    assert result.status == "verified"
-    assert result.version  # python's own --version banner, used as a generic smoke test
-    assert result.last_error == ""
-
-
-def test_semgrep_detected_via_plain_path_lookup_not_candidate_directories(
-    repo: StorageRepository, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Unlike ZAP, Semgrep registers a normal PATH executable (a pip console-script entry
-    point) -- detection is a plain `find_executable` call, never the candidate-directory
-    search ZAP needs."""
-    monkeypatch.setattr(integrations_mod, "find_executable", lambda names: "/usr/bin/semgrep")
-    statuses = {s.id: s for s in list_integration_statuses(repo)}
-    assert statuses["semgrep"].status == "detected"
-    assert statuses["semgrep"].detected_path == "/usr/bin/semgrep"
-
-
-def test_semgrep_selftest_succeeds_against_a_real_executable(repo: StorageRepository) -> None:
-    _set_tool_path(repo, "semgrep", sys.executable)
-    result = run_selftest(repo, "semgrep")
-    assert result.status == "verified"
-    assert result.version  # python's own --version banner, used as a generic smoke test
-    assert result.last_error == ""
-
-
-def test_gitleaks_detected_via_plain_path_lookup_not_candidate_directories(
-    repo: StorageRepository, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Gitleaks ships as a single static binary an operator places on PATH themselves (no
-    pip console-script, no ZAP-style jar-hunting) -- detection is a plain `find_executable`
-    call, same as Semgrep's."""
-    monkeypatch.setattr(integrations_mod, "find_executable", lambda names: "/usr/bin/gitleaks")
-    statuses = {s.id: s for s in list_integration_statuses(repo)}
-    assert statuses["gitleaks"].status == "detected"
-    assert statuses["gitleaks"].detected_path == "/usr/bin/gitleaks"
-
-
-def test_gitleaks_selftest_succeeds_against_a_real_executable(
-    repo: StorageRepository, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Gitleaks has no `--version` flag -- it prints a bare version string (confirmed
-    directly: `gitleaks version` -> "8.30.1") via its own `version` subcommand, not a flag."""
-    script = _write_script(tmp_path, "print('8.30.1')\n")
-    _set_tool_path(repo, "gitleaks", sys.executable)
-    monkeypatch.setattr(
-        integrations_mod, "_version_args", lambda tool_id, executable: [str(script)]
-    )
-    result = run_selftest(repo, "gitleaks")
-    assert result.status == "verified"
-    assert result.version
-    assert result.last_error == ""
-
-
-def test_trivy_detected_via_plain_path_lookup_not_candidate_directories(
-    repo: StorageRepository, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Trivy ships as a single static binary an operator places on PATH themselves (no
-    pip console-script, no ZAP-style jar-hunting) -- detection is a plain `find_executable`
-    call, same as Semgrep's and Gitleaks'."""
-    monkeypatch.setattr(integrations_mod, "find_executable", lambda names: "/usr/bin/trivy")
-    statuses = {s.id: s for s in list_integration_statuses(repo)}
-    assert statuses["trivy"].status == "detected"
-    assert statuses["trivy"].detected_path == "/usr/bin/trivy"
-
-
-def test_trivy_selftest_succeeds_against_a_real_executable(repo: StorageRepository) -> None:
-    _set_tool_path(repo, "trivy", sys.executable)
-    result = run_selftest(repo, "trivy")
+    _set_tool_path(repo, "git", sys.executable)
+    result = run_selftest(repo, "git")
     assert result.status == "verified"
     assert result.version  # python's own --version banner, used as a generic smoke test
     assert result.last_error == ""
@@ -183,7 +112,7 @@ def test_docker_detected_via_plain_path_lookup_not_candidate_directories(
     repo: StorageRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The Docker CLI is a normal PATH executable -- detection is a plain `find_executable`
-    call, same as Semgrep/Gitleaks/Trivy's."""
+    call, same as Git's own."""
     monkeypatch.setattr(integrations_mod, "find_executable", lambda names: "/usr/bin/docker")
     statuses = {s.id: s for s in list_integration_statuses(repo)}
     assert statuses["docker"].status == "detected"
@@ -199,9 +128,7 @@ def test_docker_selftest_succeeds_when_the_daemon_is_reachable(
     that exact command, not just `docker --version`, is used as the self-test."""
     script = _write_script(tmp_path, "print('28.3.3')\n")
     _set_tool_path(repo, "docker", sys.executable)
-    monkeypatch.setattr(
-        integrations_mod, "_version_args", lambda tool_id, executable: [str(script)]
-    )
+    monkeypatch.setattr(integrations_mod, "_version_args", lambda tool_id: [str(script)])
     result = run_selftest(repo, "docker")
     assert result.status == "verified"
     assert result.version
@@ -223,9 +150,7 @@ def test_docker_selftest_fails_cleanly_when_the_daemon_is_unreachable(
         "sys.exit(1)\n",
     )
     _set_tool_path(repo, "docker", sys.executable)
-    monkeypatch.setattr(
-        integrations_mod, "_version_args", lambda tool_id, executable: [str(script)]
-    )
+    monkeypatch.setattr(integrations_mod, "_version_args", lambda tool_id: [str(script)])
     result = run_selftest(repo, "docker")
     assert result.status == "error"
     assert result.version == ""
@@ -260,11 +185,11 @@ def test_selftest_reports_an_error_for_a_tool_that_produces_no_version_output(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     script = _write_script(tmp_path, "pass\n")  # exits silently, no output at all
-    _set_tool_path(repo, "nmap", sys.executable)
+    _set_tool_path(repo, "git", sys.executable)
     monkeypatch.setattr(
-        integrations_mod, "_version_args", lambda tool_id, executable: [str(script)]
+        integrations_mod, "_version_args", lambda tool_id: [str(script)]
     )
-    result = run_selftest(repo, "nmap")
+    result = run_selftest(repo, "git")
     assert result.status == "error"
     assert "no readable version output" in result.last_error
 
@@ -282,11 +207,11 @@ def test_selftest_never_reports_verified_for_an_invalid_executable_that_exits_no
         tmp_path,
         "import sys\nprint('Error: unrecognized option --version', file=sys.stderr)\nsys.exit(2)\n",
     )
-    _set_tool_path(repo, "nmap", sys.executable)
+    _set_tool_path(repo, "git", sys.executable)
     monkeypatch.setattr(
-        integrations_mod, "_version_args", lambda tool_id, executable: [str(script)]
+        integrations_mod, "_version_args", lambda tool_id: [str(script)]
     )
-    result = run_selftest(repo, "nmap")
+    result = run_selftest(repo, "git")
     assert result.status == "error"
     assert result.version == ""
     assert "exited with status 2" in result.last_error
@@ -301,10 +226,10 @@ def test_selftest_reports_a_clean_error_for_an_invalid_executable(
     executable (wrong format, no execute permission). The OS rejects launching it before a
     process ever starts, surfaced by `subprocess.Popen` as a plain `OSError` — this must
     become a clean self-test error, never an unhandled exception / 500."""
-    bogus = tmp_path / "fake_nmap.exe"
+    bogus = tmp_path / "fake_git.exe"
     bogus.write_text("this is not a real executable\n")
-    _set_tool_path(repo, "nmap", str(bogus))
-    result = run_selftest(repo, "nmap")
+    _set_tool_path(repo, "git", str(bogus))
+    result = run_selftest(repo, "git")
     assert result.status == "error"
     assert result.last_error
     assert result.version == ""
@@ -316,12 +241,12 @@ def test_selftest_times_out_on_a_hanging_tool(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     script = _write_script(tmp_path, "import time\ntime.sleep(30)\n")
-    _set_tool_path(repo, "nmap", sys.executable)
+    _set_tool_path(repo, "git", sys.executable)
     monkeypatch.setattr(
-        integrations_mod, "_version_args", lambda tool_id, executable: [str(script)]
+        integrations_mod, "_version_args", lambda tool_id: [str(script)]
     )
     monkeypatch.setattr(integrations_mod, "_SELFTEST_TIMEOUT_SECONDS", 0.5)
-    result = run_selftest(repo, "nmap")
+    result = run_selftest(repo, "git")
     assert result.status == "error"
     assert "did not respond" in result.last_error
 
@@ -336,11 +261,11 @@ def test_selftest_handles_binary_garbage_output_without_crashing(
         tmp_path,
         "import sys\nsys.stdout.buffer.write(bytes([0xff, 0xfe, 0x00, 0x01, 0x02]))\n",
     )
-    _set_tool_path(repo, "nmap", sys.executable)
+    _set_tool_path(repo, "git", sys.executable)
     monkeypatch.setattr(
-        integrations_mod, "_version_args", lambda tool_id, executable: [str(script)]
+        integrations_mod, "_version_args", lambda tool_id: [str(script)]
     )
-    result = run_selftest(repo, "nmap")
+    result = run_selftest(repo, "git")
     assert result.status in ("verified", "error")  # must not raise
 
 
@@ -353,21 +278,24 @@ def test_selftest_handles_oversized_output_without_hanging_or_crashing(
         tmp_path,
         'print("Fake Tool 9.9.9")\nimport sys\nsys.stdout.write("x" * (64 * 1024 * 1024))\n',
     )
-    _set_tool_path(repo, "nmap", sys.executable)
+    _set_tool_path(repo, "git", sys.executable)
     monkeypatch.setattr(
-        integrations_mod, "_version_args", lambda tool_id, executable: [str(script)]
+        integrations_mod, "_version_args", lambda tool_id: [str(script)]
     )
-    result = run_selftest(repo, "nmap")
+    result = run_selftest(repo, "git")
     assert result.status == "verified"
     assert result.version == "Fake Tool 9.9.9"  # first line captured despite megabytes after it
 
 
 def test_selftest_result_is_reflected_immediately_without_restart(
-    repo: StorageRepository,
+    repo: StorageRepository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    assert run_selftest(repo, "nmap").status == "not_configured"
-    _set_tool_path(repo, "nmap", sys.executable)
-    assert run_selftest(repo, "nmap").status == "verified"
+    # Patched rather than relying on git being absent/present on the machine running this
+    # test: the point under test is the immediate-reflection behavior, not real detection.
+    monkeypatch.setattr(integrations_mod, "find_executable", lambda names: None)
+    assert run_selftest(repo, "git").status == "not_configured"
+    _set_tool_path(repo, "git", sys.executable)
+    assert run_selftest(repo, "git").status == "verified"
 
 
 # ---------------------------------------------------------------- ZAP self-test wiring
@@ -510,14 +438,14 @@ def test_last_used_reflects_a_real_scan_without_any_runner_code_change(
             scan_id=new_id("scan"),
             project_id=pid,
             module=ScanModule.ATTACK_SURFACE,
-            tool_versions={"nmap": "Nmap 7.93"},
+            tool_versions={"git": "git version 2.43.0"},
             queued_at=utc_now(),
         )
     )
     statuses = {s.id: s for s in list_integration_statuses(repo)}
-    assert statuses["nmap"].last_used is not None
-    assert statuses["nmap"].last_used.scan_id == scan.scan_id
-    assert statuses["nmap"].last_used.version == "Nmap 7.93"
+    assert statuses["git"].last_used is not None
+    assert statuses["git"].last_used.scan_id == scan.scan_id
+    assert statuses["git"].last_used.version == "git version 2.43.0"
 
 
 # ---------------------------------------------------------------- settings validation
@@ -525,11 +453,11 @@ def test_last_used_reflects_a_real_scan_without_any_runner_code_change(
 
 def test_tool_path_setting_rejects_a_relative_path() -> None:
     with pytest.raises(Exception, match="absolute"):
-        IntegrationsSettings(nmap_path="relative/path/nmap")
+        IntegrationsSettings(git_path="relative/path/git")
 
 
 def test_tool_path_setting_accepts_empty_string_for_auto_detect() -> None:
-    assert IntegrationsSettings(nmap_path="").nmap_path == ""
+    assert IntegrationsSettings(git_path="").git_path == ""
 
 
 def test_credential_alias_rejects_a_raw_looking_secret() -> None:
@@ -557,8 +485,8 @@ def test_credential_alias_accepts_env_and_keychain_references() -> None:
 
 def test_app_settings_round_trips_integrations_through_storage(repo: StorageRepository) -> None:
     settings = repo.get_settings()
-    settings.integrations = IntegrationsSettings(nmap_path=sys.executable)
+    settings.integrations = IntegrationsSettings(git_path=sys.executable)
     saved = repo.save_settings(settings)
-    assert saved.integrations.nmap_path == sys.executable
+    assert saved.integrations.git_path == sys.executable
     reloaded = repo.get_settings()
-    assert reloaded.integrations.nmap_path == sys.executable
+    assert reloaded.integrations.git_path == sys.executable

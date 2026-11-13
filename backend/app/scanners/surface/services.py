@@ -47,8 +47,14 @@ _SIGNATURES: list[tuple[re.Pattern[str], str, str]] = [
     (re.compile(r"^220[ -].*FTP", re.I), "ftp", ""),
     (re.compile(r"^\+OK"), "pop3", ""),
     (re.compile(r"^\* OK.*IMAP", re.I), "imap", ""),
+    (re.compile(r"^HTTP/\d.*Microsoft-IIS/([\d.]+)", re.I), "http", "Microsoft-IIS"),
+    (re.compile(r"^HTTP/\d.*nginx/([\d.]+)", re.I), "http", "nginx"),
+    (re.compile(r"^HTTP/\d.*Apache/([\d.]+)", re.I), "http", "Apache httpd"),
     (re.compile(r"^HTTP/\d"), "http", ""),
     (re.compile(r"(\d+\.\d+\.\d+)[-\w]*.*mysql_native_password", re.I), "mysql", "MySQL/MariaDB"),
+    (re.compile(r"^-ERR unknown command.*\bredis", re.I), "redis", "Redis"),
+    (re.compile(r"^\+PONG"), "redis", "Redis"),
+    (re.compile(r"FATAL:.*password authentication failed", re.I), "postgresql", "PostgreSQL"),
 ]
 
 

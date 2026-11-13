@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,13 +15,7 @@ from app.storage.repository import StorageRepository
 def test_get_settings_returns_defaults(client: TestClient) -> None:
     body = client.get("/api/settings").json()
     assert body["integrations"] == {
-        "nmap_path": "",
-        "sslyze_path": "",
-        "testssl_path": "",
         "zap_path": "",
-        "semgrep_path": "",
-        "gitleaks_path": "",
-        "trivy_path": "",
         "docker_path": "",
         "git_path": "",
         "online_lookup_credential_alias": "",
@@ -32,9 +25,9 @@ def test_get_settings_returns_defaults(client: TestClient) -> None:
 def test_patch_settings_updates_a_tool_path_and_audits_tool_config_changed(
     client: TestClient,
 ) -> None:
-    resp = client.patch("/api/settings", json={"integrations": {"nmap_path": sys.executable}})
+    resp = client.patch("/api/settings", json={"integrations": {"zap_path": sys.executable}})
     assert resp.status_code == 200
-    assert resp.json()["integrations"]["nmap_path"] == sys.executable
+    assert resp.json()["integrations"]["zap_path"] == sys.executable
     audit = client.get("/api/audit").json()
     assert any(e["action"] == "tool_config_changed" for e in audit["items"])
 
@@ -42,20 +35,16 @@ def test_patch_settings_updates_a_tool_path_and_audits_tool_config_changed(
 def test_patch_settings_accepts_every_tool_path_field_the_integrations_page_sends(
     client: TestClient,
 ) -> None:
-    """Regression (TBD-087): `IntegrationsSettingsUpdate` had never been extended with
-    `zap_path`/`semgrep_path`/`gitleaks_path` after they were added to the settings model
-    (TBD-079/084/085) -- since the DTO is `extra='forbid'`, sending any of them (exactly
-    what the Integrations page's own Save button always does, TBD-081/082) made the WHOLE
-    settings PATCH fail with 422, not just that one field being silently ignored."""
+    """Regression (TBD-087): `IntegrationsSettingsUpdate` had never been extended with every
+    field after it was added to the settings model -- since the DTO is `extra='forbid'`,
+    sending any missing field (exactly what the Integrations page's own Save button always
+    does) made the WHOLE settings PATCH fail with 422, not just that one field being
+    silently ignored."""
     resp = client.patch(
         "/api/settings",
         json={
             "integrations": {
-                "nmap_path": sys.executable,
                 "zap_path": sys.executable,
-                "semgrep_path": sys.executable,
-                "gitleaks_path": sys.executable,
-                "trivy_path": sys.executable,
                 "docker_path": sys.executable,
                 "git_path": sys.executable,
             }
@@ -64,15 +53,12 @@ def test_patch_settings_accepts_every_tool_path_field_the_integrations_page_send
     assert resp.status_code == 200
     integ = resp.json()["integrations"]
     assert integ["zap_path"] == sys.executable
-    assert integ["semgrep_path"] == sys.executable
-    assert integ["gitleaks_path"] == sys.executable
-    assert integ["trivy_path"] == sys.executable
     assert integ["docker_path"] == sys.executable
     assert integ["git_path"] == sys.executable
 
 
 def test_patch_settings_rejects_a_relative_tool_path(client: TestClient) -> None:
-    resp = client.patch("/api/settings", json={"integrations": {"nmap_path": "relative/nmap"}})
+    resp = client.patch("/api/settings", json={"integrations": {"zap_path": "relative/zap"}})
     assert resp.status_code == 422
 
 
@@ -120,17 +106,17 @@ def test_patch_settings_honors_expected_revision_conflict(client: TestClient) ->
 def test_integrations_list_never_shows_green_success_for_an_unverified_tool(
     client: TestClient,
 ) -> None:
-    client.patch("/api/settings", json={"integrations": {"nmap_path": sys.executable}})
+    client.patch("/api/settings", json={"integrations": {"docker_path": sys.executable}})
     statuses = {s["id"]: s for s in client.get("/api/integrations").json()}
-    assert statuses["nmap"]["status"] == "detected"
-    assert statuses["nmap"]["status"] != "verified"
+    assert statuses["docker"]["status"] == "detected"
+    assert statuses["docker"]["status"] != "verified"
 
 
 def test_integration_selftest_verifies_a_real_executable_and_audits_it(
     client: TestClient,
 ) -> None:
-    client.patch("/api/settings", json={"integrations": {"sslyze_path": sys.executable}})
-    resp = client.post("/api/integrations/sslyze/selftest")
+    client.patch("/api/settings", json={"integrations": {"git_path": sys.executable}})
+    resp = client.post("/api/integrations/git/selftest")
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "verified"
@@ -144,355 +130,19 @@ def test_integration_selftest_unknown_tool_is_404(client: TestClient) -> None:
     assert resp.status_code == 404
 
 
-def test_integration_selftest_missing_binary_is_not_a_false_pass(client: TestClient) -> None:
-    resp = client.post("/api/integrations/testssl.sh/selftest")
+def test_integration_selftest_missing_binary_is_not_a_false_pass(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import app.services.integrations as integrations_mod
+
+    # Patched so this does not depend on whether ZAP happens to be installed on the test
+    # machine in one of the common candidate directories `detect_zap` checks.
+    monkeypatch.setattr(integrations_mod, "detect_zap", lambda configured="": None)
+    resp = client.post("/api/integrations/zap/selftest")
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] in ("not_configured", "not_found")
     assert body["version"] == ""
-
-
-# ---------------------------------------------------------------- Trivy vulnerability database
-
-
-def test_trivy_db_status_is_none_before_any_download(client: TestClient) -> None:
-    resp = client.get("/api/integrations/trivy/db-status")
-    assert resp.status_code == 200
-    assert resp.json() is None
-
-
-def test_download_trivy_db_cleanly_errors_when_trivy_is_not_available(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import app.api.settings as settings_api
-
-    monkeypatch.setattr(settings_api, "find_tool", lambda configured, names: "")
-    resp = client.post("/api/integrations/trivy/download-db")
-    assert resp.status_code == 422
-    assert client.get("/api/integrations/trivy/db-status").json() is None
-
-
-def test_download_trivy_db_falls_back_to_the_pulled_docker_image_when_no_native_trivy(
-    client: TestClient, repo: StorageRepository, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Regression: an operator who only ever pulled Trivy's Docker image (never installed
-    it natively) previously had no way to trigger this download at all -- the route only
-    ever looked for a native `trivy` executable. Confirmed directly against a second real
-    Docker invocation (TBD-095) that `fs . --download-db-only --cache-dir <dir>` genuinely
-    downloads the database into the mounted cache; the real network fetch itself is mocked
-    here to a no-op for the automated suite."""
-    import app.api.settings as settings_api
-    from app.models.docker_image import DockerImageStatusRecord
-
-    client.patch("/api/settings", json={"integrations": {"docker_path": sys.executable}})
-    # No native trivy_path set, no docker image pulled yet: still cleanly rejected.
-    resp = client.post("/api/integrations/trivy/download-db")
-    assert resp.status_code == 422
-
-    repo.save_docker_image_status(
-        "trivy", DockerImageStatusRecord(image="aquasec/trivy:0.76.1", verified_version="0.76.1")
-    )
-    monkeypatch.setattr(
-        settings_api,
-        "build_trivy_db_download_docker_argv",
-        lambda executable, image, cache_dir: [executable, "-c", "pass"],
-    )
-    monkeypatch.setattr(
-        settings_api,
-        "build_verify_argv",
-        lambda executable, engine: [executable, "-c", "print('0.76.1')"],
-    )
-    resp = client.post("/api/integrations/trivy/download-db")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["trivy_version"] == "0.76.1"
-
-    status = client.get("/api/integrations/trivy/db-status").json()
-    assert status["trivy_version"] == "0.76.1"
-
-
-def test_download_trivy_db_runs_the_real_argv_and_saves_status(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The *download* argv is mocked to a true no-op (no real 1.6 GB fetch in the automated
-    suite, see TBD-086/087's own live verification for the real invocation); the follow-up
-    `--version` call is real (`python --version`, harmless) to prove the real version-
-    parsing/status-saving path end to end."""
-    import app.api.settings as settings_api
-
-    client.patch("/api/settings", json={"integrations": {"trivy_path": sys.executable}})
-    monkeypatch.setattr(
-        settings_api,
-        "build_download_db_argv",
-        lambda executable, cache_dir: [executable, "-c", "pass"],
-    )
-    resp = client.post("/api/integrations/trivy/download-db")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["trivy_version"]
-    assert body["downloaded_at"]
-
-    status = client.get("/api/integrations/trivy/db-status").json()
-    assert status["trivy_version"] == body["trivy_version"]
-
-    audit = client.get("/api/audit").json()
-    assert any(e["action"] == "trivy_db_downloaded" for e in audit["items"])
-
-
-def test_download_trivy_db_reports_a_clean_error_on_nonzero_exit(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import app.api.settings as settings_api
-
-    client.patch("/api/settings", json={"integrations": {"trivy_path": sys.executable}})
-    monkeypatch.setattr(
-        settings_api,
-        "build_download_db_argv",
-        lambda executable, cache_dir: [executable, "-c", "import sys; sys.exit(1)"],
-    )
-    resp = client.post("/api/integrations/trivy/download-db")
-    assert resp.status_code == 422
-    assert client.get("/api/integrations/trivy/db-status").json() is None
-
-
-def test_docker_image_status_is_none_before_any_pull(client: TestClient) -> None:
-    resp = client.get("/api/integrations/docker/semgrep/image-status")
-    assert resp.status_code == 200
-    assert resp.json() is None
-
-
-def test_docker_image_status_rejects_an_unknown_engine(client: TestClient) -> None:
-    resp = client.get("/api/integrations/docker/nuclei/image-status")
-    assert resp.status_code == 404
-
-
-def test_pull_docker_image_cleanly_errors_when_docker_is_not_available(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import app.api.settings as settings_api
-
-    monkeypatch.setattr(settings_api, "find_tool", lambda configured, names: "")
-    resp = client.post("/api/integrations/docker/semgrep/pull-image")
-    assert resp.status_code == 422
-    assert client.get("/api/integrations/docker/semgrep/image-status").json() is None
-
-
-def test_pull_docker_image_rejects_an_unknown_engine(client: TestClient) -> None:
-    resp = client.post("/api/integrations/docker/nuclei/pull-image")
-    assert resp.status_code == 404
-
-
-def test_pull_docker_image_runs_the_real_argv_and_saves_status(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The *pull* and *verify* argvs are mocked to true no-ops (no real network fetch of a
-    400+ MB image in the automated suite; see TBD-091's own live verification for the real
-    invocations). The `docker image inspect` call is left real (against `sys.executable`,
-    which cannot understand it) to prove the route degrades safely -- `size_bytes`/`digest`
-    default to 0/"" rather than ever failing the whole request over cosmetic metadata."""
-    import app.api.settings as settings_api
-
-    client.patch("/api/settings", json={"integrations": {"docker_path": sys.executable}})
-    monkeypatch.setattr(
-        settings_api, "build_pull_argv", lambda executable, engine: [executable, "-c", "pass"]
-    )
-    monkeypatch.setattr(
-        settings_api,
-        "build_verify_argv",
-        lambda executable, engine: [executable, "-c", "print('1.182.1')"],
-    )
-    resp = client.post("/api/integrations/docker/semgrep/pull-image")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["verified_version"] == "1.182.1"
-    assert body["image"] == "semgrep/semgrep:1.182.1"
-    assert body["size_bytes"] == 0  # the real `docker image inspect` call failed harmlessly
-
-    status = client.get("/api/integrations/docker/semgrep/image-status").json()
-    assert status["verified_version"] == "1.182.1"
-
-    audit = client.get("/api/audit").json()
-    assert any(e["action"] == "docker_image_pulled" for e in audit["items"])
-
-
-def test_pull_docker_image_reports_a_clean_error_on_nonzero_pull_exit(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import app.api.settings as settings_api
-
-    client.patch("/api/settings", json={"integrations": {"docker_path": sys.executable}})
-    monkeypatch.setattr(
-        settings_api,
-        "build_pull_argv",
-        lambda executable, engine: [executable, "-c", "import sys; sys.exit(1)"],
-    )
-    resp = client.post("/api/integrations/docker/semgrep/pull-image")
-    assert resp.status_code == 422
-    assert client.get("/api/integrations/docker/semgrep/image-status").json() is None
-
-
-def test_pull_docker_image_reports_a_clean_error_when_verification_fails(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A pull can succeed while the image still does not run correctly in this environment
-    (e.g. a platform mismatch) -- this must never be recorded as a ready image."""
-    import app.api.settings as settings_api
-
-    client.patch("/api/settings", json={"integrations": {"docker_path": sys.executable}})
-    monkeypatch.setattr(
-        settings_api, "build_pull_argv", lambda executable, engine: [executable, "-c", "pass"]
-    )
-    monkeypatch.setattr(
-        settings_api,
-        "build_verify_argv",
-        lambda executable, engine: [executable, "-c", "import sys; sys.exit(1)"],
-    )
-    resp = client.post("/api/integrations/docker/semgrep/pull-image")
-    assert resp.status_code == 422
-    assert client.get("/api/integrations/docker/semgrep/image-status").json() is None
-
-
-def test_remove_docker_image_status_clears_it(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import app.api.settings as settings_api
-
-    client.patch("/api/settings", json={"integrations": {"docker_path": sys.executable}})
-    monkeypatch.setattr(
-        settings_api, "build_pull_argv", lambda executable, engine: [executable, "-c", "pass"]
-    )
-    monkeypatch.setattr(
-        settings_api,
-        "build_verify_argv",
-        lambda executable, engine: [executable, "-c", "print('1.182.1')"],
-    )
-    client.post("/api/integrations/docker/semgrep/pull-image")
-    assert client.get("/api/integrations/docker/semgrep/image-status").json() is not None
-    resp = client.delete("/api/integrations/docker/semgrep/image-status")
-    assert resp.status_code == 204
-    assert client.get("/api/integrations/docker/semgrep/image-status").json() is None
-
-
-def test_remove_docker_image_status_rejects_an_unknown_engine(client: TestClient) -> None:
-    resp = client.delete("/api/integrations/docker/nuclei/image-status")
-    assert resp.status_code == 404
-
-
-def test_remove_trivy_db_status_clears_it(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import app.api.settings as settings_api
-
-    client.patch("/api/settings", json={"integrations": {"trivy_path": sys.executable}})
-    monkeypatch.setattr(
-        settings_api,
-        "build_download_db_argv",
-        lambda executable, cache_dir: [executable, "-c", "pass"],
-    )
-    client.post("/api/integrations/trivy/download-db")
-    assert client.get("/api/integrations/trivy/db-status").json() is not None
-    resp = client.delete("/api/integrations/trivy/db-status")
-    assert resp.status_code == 204
-    assert client.get("/api/integrations/trivy/db-status").json() is None
-
-
-# ---------------------------------------------------------------- Trivy IaC checks bundle
-
-
-def _fake_checks_argv_that_populates_the_cache(executable: str, cache_dir: Path) -> list[str]:
-    code = (
-        "import pathlib, sys\n"
-        "p = pathlib.Path(sys.argv[1]) / 'policy' / 'content'\n"
-        "p.mkdir(parents=True, exist_ok=True)\n"
-        "(p / 'marker').write_text('x')\n"
-    )
-    return [executable, "-c", code, str(cache_dir)]
-
-
-def test_trivy_checks_status_is_none_before_any_download(client: TestClient) -> None:
-    resp = client.get("/api/integrations/trivy/checks-status")
-    assert resp.status_code == 200
-    assert resp.json() is None
-
-
-def test_download_trivy_checks_cleanly_errors_when_trivy_is_not_available(
-    client: TestClient,
-) -> None:
-    resp = client.post("/api/integrations/trivy/download-checks")
-    assert resp.status_code == 422
-
-
-def test_download_trivy_checks_runs_the_real_argv_and_saves_status(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import app.api.settings as settings_api
-
-    client.patch("/api/settings", json={"integrations": {"trivy_path": sys.executable}})
-    monkeypatch.setattr(
-        settings_api, "build_download_checks_argv", _fake_checks_argv_that_populates_the_cache
-    )
-    resp = client.post("/api/integrations/trivy/download-checks")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["trivy_version"]
-    assert body["downloaded_at"]
-
-    status = client.get("/api/integrations/trivy/checks-status").json()
-    assert status["trivy_version"] == body["trivy_version"]
-
-    audit = client.get("/api/audit").json()
-    assert any(e["action"] == "trivy_checks_downloaded" for e in audit["items"])
-
-
-def test_download_trivy_checks_rejects_a_silent_fallback_to_embedded_checks(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Confirmed directly (TBD-111): Trivy's own checks-bundle download can exit 0 while
-    silently falling back to embedded checks on a network failure -- this must never be
-    recorded as a successful download just because the process exited cleanly."""
-    import app.api.settings as settings_api
-
-    client.patch("/api/settings", json={"integrations": {"trivy_path": sys.executable}})
-    monkeypatch.setattr(
-        settings_api,
-        "build_download_checks_argv",
-        lambda executable, cache_dir: [executable, "-c", "pass"],  # exits 0, creates nothing
-    )
-    resp = client.post("/api/integrations/trivy/download-checks")
-    assert resp.status_code == 422
-    assert client.get("/api/integrations/trivy/checks-status").json() is None
-
-
-def test_download_trivy_checks_reports_a_clean_error_on_nonzero_exit(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import app.api.settings as settings_api
-
-    client.patch("/api/settings", json={"integrations": {"trivy_path": sys.executable}})
-    monkeypatch.setattr(
-        settings_api,
-        "build_download_checks_argv",
-        lambda executable, cache_dir: [executable, "-c", "import sys; sys.exit(1)"],
-    )
-    resp = client.post("/api/integrations/trivy/download-checks")
-    assert resp.status_code == 422
-    assert client.get("/api/integrations/trivy/checks-status").json() is None
-
-
-def test_remove_trivy_checks_status_clears_it(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import app.api.settings as settings_api
-
-    client.patch("/api/settings", json={"integrations": {"trivy_path": sys.executable}})
-    monkeypatch.setattr(
-        settings_api, "build_download_checks_argv", _fake_checks_argv_that_populates_the_cache
-    )
-    client.post("/api/integrations/trivy/download-checks")
-    assert client.get("/api/integrations/trivy/checks-status").json() is not None
-    resp = client.delete("/api/integrations/trivy/checks-status")
-    assert resp.status_code == 204
-    assert client.get("/api/integrations/trivy/checks-status").json() is None
 
 
 # ---------------------------------------------------------------- CVE catalog

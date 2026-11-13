@@ -1,6 +1,6 @@
 # Attack Surface Mapper — Module 6 (Option B)
 
-> Code: `backend/app/scanners/surface/` and the adapters `app/integrations/{dns,tcp,nmap,passive_sources}.py`. Rule catalog: `vapt-surface-rules` 1.0.0 in `app/scanners/surface/rules.py`, registered into the shared rule registry alongside the web rules.
+> Code: `backend/app/scanners/surface/` and the adapters `app/integrations/{dns,tcp,passive_sources}.py`. Rule catalog: `vapt-surface-rules` 1.0.0 in `app/scanners/surface/rules.py`, registered into the shared rule registry alongside the web rules.
 
 ## Pipeline
 
@@ -24,10 +24,8 @@ A/AAAA and CNAME via the OS resolver (`app/integrations/dns.py::system_records`)
 
 ## 4. Port checks
 
-- Explicit, conservative default list (TBD-055, widened to ~70 common ports in TBD-077): see `app/scanners/surface/profile.py::DEFAULT_PORTS` for the exact, documented-in-code list (web, remote-admin, mail, file-sharing, DB, cache, and message-queue ports). The operator may override with an explicit list (no ranges; ≤ 1000 ports — raised from 100 in TBD-077 so an operator can run an Nmap-"top ports"-scale scan). Only ports that are **both requested and allowed by the project scope** are tested; every requested-but-untested port is reported with the reason (`ports_not_tested`, `SURF-COV-001`).
-- **TCP connect** (`app/integrations/tcp.py`): full connect to a pinned IP only, no raw/SYN sockets. Nothing is sent; the service's own greeting is read passively, capped and closed.
-- **Nmap** (optional, `app/integrations/nmap.py`): used when installed and `port_method` is `auto`/`nmap`. Fixed safe argv only — `-sT -Pn -n --unprivileged --max-retries {0,1} --host-timeout ≤300s --max-rate ≤50 -p <explicit list, ≤1000 ports> -oX -` and guard-pinned IP literals. `validate_argv` rejects anything else (`-sS/-sU/-A/-O/-sV/--script/-sC/-p-/-T4/-T5/-D/-f/...`) — `-sV` (service/version detection) and `--script`/`-sC` (NSE scripts) stay blocked even though some NSE scripts are non-intrusive: they mostly duplicate this app's own Python-based HTTP/TLS/banner fingerprinting, so the denylist was not relaxed for them (TBD-077). No shell. XML parsing rejects DTD/entity declarations and enforces a size cap; malformed/absent/failed Nmap falls back to TCP connect with a warning, never a failure.
-- **Diagnostics**: the profile shows whether Nmap was found; the summary records the method and tool version.
+- Explicit, conservative default list (TBD-055, widened to ~70 common ports in TBD-077): see `app/scanners/surface/profile.py::DEFAULT_PORTS` for the exact, documented-in-code list (web, remote-admin, mail, file-sharing, DB, cache, and message-queue ports). The operator may override with an explicit list (no ranges; ≤ 1000 ports). Only ports that are **both requested and allowed by the project scope** are tested; every requested-but-untested port is reported with the reason (`ports_not_tested`, `SURF-COV-001`).
+- **TCP connect** (`app/integrations/tcp.py`): the only port-scanning method — a pure-Python, fully built-in full connect to a pinned IP only, no raw/SYN sockets, no external tool. Nothing is sent; the service's own greeting is read passively, capped and closed. No stealth/SYN scans, UDP, full-range scans, OS fingerprinting, or vulnerability-script scanning of any kind.
 
 ## 5. Services / banners
 
@@ -51,7 +49,7 @@ Findings (`SURF-SVC-001/002/003` reachable database/admin/cleartext service, `SU
 
 ## API
 
-- `GET /api/projects/{id}/surface-scan-profile` — preview (ports tested/untested, sources, Nmap availability, target problems).
+- `GET /api/projects/{id}/surface-scan-profile` — preview (ports tested/untested, sources, target problems).
 - `GET /api/projects/{id}/surface` — asset graph/table with filters (type, status, search), transparent priority, parent/related edges.
 - `PATCH /api/projects/{id}/assets/{asset}` — set/clear operator criticality (audited).
 - `POST /api/projects/{id}/assets/{asset}/approve` — add a pending-approval discovered host to scope (confirmed, audited).

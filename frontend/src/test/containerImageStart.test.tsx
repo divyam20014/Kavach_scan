@@ -38,7 +38,7 @@ describe("Container image scan start dialog", () => {
       ...base,
       [`GET /api/projects/${PID}`]: { body: overview() },
       [`GET /api/projects/${PID}/scope/policy`]: { body: policy() },
-      "GET /api/jobs/modules": { body: [{ module: "container_image", label: "Container image scanner (Trivy)", available: true, reason: "" }] },
+      "GET /api/jobs/modules": { body: [{ module: "container_image", label: "Container image scanner (dependencies)", available: true, reason: "" }] },
       [`POST /api/projects/${PID}/scans`]: { status: 202, body: scanRecord },
       [`GET /api/projects/${PID}/scans/${SID}`]: { body: { scan: scanRecord, active: false, terminal: false, elapsed_seconds: null } },
     });
@@ -73,7 +73,7 @@ describe("Container image scan start dialog", () => {
       ...base,
       [`GET /api/projects/${PID}`]: { body: overview() },
       [`GET /api/projects/${PID}/scope/policy`]: { body: policy() },
-      "GET /api/jobs/modules": { body: [{ module: "container_image", label: "Container image scanner (Trivy)", available: true, reason: "" }] },
+      "GET /api/jobs/modules": { body: [{ module: "container_image", label: "Container image scanner (dependencies)", available: true, reason: "" }] },
     });
     renderAt(`/projects/${PID}`);
     const u = userEvent.setup();

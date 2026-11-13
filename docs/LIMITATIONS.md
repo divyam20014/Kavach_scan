@@ -27,13 +27,14 @@
 ## 3. Scope of each scanning module
 
 - **Web application scanner (Option A):** a bounded, same-origin crawl (no JavaScript execution, no authenticated/logged-in crawling), passive header/cookie/TLS/version checks, and passive injection *indicators* only (never active probes). See `docs/WEB_RULES.md`.
-- **Attack surface mapper (Option B):** discovery via manual input, imports, and optional passive sources (crt.sh, off by default) plus a bounded TCP-connect port check (optional Nmap, TCP-connect scan type only — never SYN/stealth scans). Discovering a host is never treated as permission to scan it. See `docs/SURFACE_MAPPER.md`.
+- **Attack surface mapper (Option B):** discovery via manual input, imports, and optional passive sources (crt.sh, off by default) plus a bounded, fully built-in TCP-connect port check (pure Python, no external tool — never SYN/stealth scans). Discovering a host is never treated as permission to scan it. See `docs/SURFACE_MAPPER.md`.
 - **API security scanner (Option C):** offline OpenAPI/Swagger inventory plus bounded, read-mostly baseline checks (IDOR/BOLA requires two real test identities and an explicit ownership map the operator provides; it is never run on a guess). See `docs/API_SCANNER.md`.
+- **Repository / container image scanners:** fully built-in secret pattern matching, static-analysis/infrastructure-as-code rules, and dependency-manifest CVE matching against the locally imported CVE catalog (no external tool, no bundled vulnerability database, no OS-package coverage for container images).
 - **Import/dedupe/report (Option D):** normalizes external scanner output (Nmap, Nessus, Nuclei, SARIF, generic CSV/JSON, best-effort PDF text) and never claims to have run a check it did not run itself.
 
 ## 4. External tool dependence
 
-Nmap, sslyze, and testssl.sh are **optional and never bundled**. If a tool is not installed, the related checks are reported as `skipped`, with the reason — never as a false pass. The Integrations page (`docs/INTEGRATIONS.md`) shows real detection/verification status; a tool merely found on PATH is shown "detected (unverified)," never the same green state as a tool a self-test actually ran successfully.
+Port scanning and TLS protocol checks are fully built in (no external tool, never an optional dependency). OWASP ZAP, Docker and Git remain **optional and never bundled** external tools. If one is not installed, the related checks are reported as `skipped`, with the reason — never as a false pass. The Integrations page (`docs/INTEGRATIONS.md`) shows real detection/verification status; a tool merely found on PATH is shown "detected (unverified)," never the same green state as a tool a self-test actually ran successfully.
 
 ## 5. CVE matching is a catalog match, not a confirmed vulnerability
 
@@ -46,7 +47,7 @@ The findings list (`GET /api/findings`) scales linearly with the number of findi
 ## 7. Platform notes
 
 - Developed and tested primarily on Windows 11 with Python 3.13 and Node 22. The backend targets Python 3.12+ and is written to be POSIX-portable (see `docs/DEVELOPMENT.md`), but Linux/macOS have not been run through the full documented procedure in this environment — see `docs/RELEASE_CHECKLIST.md` for what was and was not verified.
-- testssl.sh is a bash script; on Windows it only works under WSL. sslyze (pure Python) and Nmap work natively on all three platforms.
+- Port scanning and TLS protocol checks are pure Python and work identically on all three platforms, with no external tool to install at all.
 - POSIX file permission enforcement (owner-only 0600/0700 on stored files) is not meaningful on Windows and is skipped there (one test, `test_posix_permissions_are_owner_only`, is explicitly skipped — not silently ignored).
 
 ## 8. Where to find more detail

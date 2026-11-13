@@ -5,7 +5,6 @@ import { AdvancedOptions } from "./AdvancedOptions";
 export interface SurfaceOptions {
   hosts: string;
   ports: string;
-  port_method: "auto" | "connect" | "nmap";
   max_hosts: number | "";
   passive_crtsh: boolean;
   probe_web: boolean;
@@ -16,7 +15,6 @@ export interface SurfaceOptions {
 export const DEFAULT_SURFACE_OPTIONS: SurfaceOptions = {
   hosts: "",
   ports: "",
-  port_method: "auto",
   max_hosts: "",
   passive_crtsh: false,
   probe_web: true,
@@ -28,7 +26,6 @@ export function surfaceParams(o: SurfaceOptions): ScanParams {
   const p: ScanParams = {};
   if (o.hosts.trim()) p.hosts = o.hosts.trim();
   if (o.ports.trim()) p.ports = o.ports.trim();
-  if (o.port_method !== "auto") p.port_method = o.port_method;
   if (o.max_hosts !== "") p.max_hosts = o.max_hosts;
   if (o.passive_crtsh) p.passive_crtsh = true;
   if (!o.probe_web) p.probe_web = false;
@@ -65,7 +62,7 @@ export function SurfaceScanOptions({ value, onChange }: { value: SurfaceOptions;
 }
 
 export function SurfaceProfileSummary({ preview }: { preview: SurfaceProfilePreview }) {
-  const { profile, problems, target_problems, nmap } = preview;
+  const { profile, problems, target_problems } = preview;
   const p = profile.ports;
   return (
     <Stack gap="xs" aria-label="Surface scan profile">
@@ -76,7 +73,7 @@ export function SurfaceProfileSummary({ preview }: { preview: SurfaceProfilePrev
       )}
       <Group gap="xs">
         <Badge variant="light">Ports: {p.tested.length} tested</Badge>
-        <Badge variant="outline">Method: {profile.port_method}{profile.port_method !== "connect" && (nmap ? " (Nmap found)" : " (Nmap absent → TCP connect)")}</Badge>
+        <Badge variant="outline">Method: TCP connect</Badge>
         <Badge variant="outline">Max hosts: {profile.max_hosts}</Badge>
         <Badge variant="outline">DNS: A/AAAA/CNAME</Badge>
         {profile.roots.length > 0 && <Badge variant="outline">{profile.roots.length} root/target(s)</Badge>}

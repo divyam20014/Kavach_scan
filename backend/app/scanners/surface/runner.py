@@ -2,14 +2,14 @@
 
 Stages: profile → candidates (targets, manual/imported list, optional passive sources)
 → classification → DNS (A/AAAA/CNAME) + IP policy → port checks (in-scope hosts only;
-Nmap or TCP connect) → passive banners → web origins (reusing Module 5) → inventory,
-findings, coverage, snapshot + change comparison → summary.
+pure-Python TCP connect scan) → passive banners → web origins (reusing Module 5) →
+inventory, findings, coverage, snapshot + change comparison → summary.
 
 Safety properties:
 - a candidate is only *classified and resolved* unless the scope policy admits it
   (`in_scope`); pending/out-of-scope/excluded candidates are never port-checked or probed;
 - every connection is authorized by `ScopeGuard.authorize_connect` (host, port, every
-  resolved IP, pinning); Nmap receives only pinned IP literals and allowlisted flags;
+  resolved IP, pinning) before a socket is ever opened;
 - only ports that are both requested and allowed by the project scope are tested, and the
   report lists every requested port that was not tested, with the reason;
 - cancellation, kill switch, authorization lapse, budget and duration limits stop the run;
@@ -28,14 +28,6 @@ from typing import Any
 from app.core.redaction import redact
 from app.integrations.http_client import HttpClientConfig, default_transport_factory
 from app.integrations.http_service import HttpService
-from app.integrations.nmap import (
-    NmapOutputError,
-    NmapPolicyError,
-    NmapSpec,
-    detect_nmap,
-    parse_version,
-    parse_xml,
-)
 from app.integrations.passive_sources import MAX_ROOTS_PER_SCAN, CrtShSource
 from app.integrations.tcp import probe_port
 from app.jobs.context import JobContext, JobStop, RunResult
@@ -69,7 +61,6 @@ from app.scope.guard import ScopeBlocked, Transport
 TransportFactory = Callable[[HttpClientConfig], Transport]
 MAX_IPS_PER_HOST = 4
 MAX_RESOLVE = 2000
-NMAP_TIMEOUT = 600.0
 _VERSIONISH = re.compile(r"\d+\.\d+")
 
 
@@ -136,14 +127,12 @@ class SurfaceRunner:
         self,
         *,
         transport_factory: TransportFactory = default_transport_factory,
-        nmap: Callable[[], NmapSpec | None] = detect_nmap,
         crtsh_factory: Callable[[Any, Callable[[float], None]], CrtShSource] | None = None,
         cve_catalog: CveCatalog | None = None,
         connect_timeout: float = 3.0,
         banner_timeout: float = 1.5,
     ) -> None:
         self.transport_factory = transport_factory
-        self.nmap = nmap
         self.crtsh_factory = crtsh_factory or (
             lambda resolver, sleep: CrtShSource(resolver, sleep=sleep)
         )
@@ -165,22 +154,19 @@ class SurfaceRunner:
 
     def run(self, ctx: JobContext) -> RunResult:
         params = dict(ctx.scan.parameters)
-        nmap_spec = self.nmap()
         roots = list(ctx.scan.authorized_targets)
-        profile = build_profile(
-            params, roots, ctx.guard.policy, nmap_available=nmap_spec is not None
-        )
+        profile = build_profile(params, roots, ctx.guard.policy)
         ctx.write_output("profile.json", _json(profile.model_dump(mode="json")))
         ctx.emit(
             "profile",
-            f"surface profile: {len(roots)} target(s), ports {profile.ports.tested}, "
-            f"method {profile.port_method}",
+            f"surface profile: {len(roots)} target(s), ports {profile.ports.tested} "
+            "(TCP connect)",
         )
         state = _State()
         inventory = Inventory(ctx.repo, ctx.project_id, ctx.scan_id)
         stop: JobStop | None = None
         try:
-            self._scan(ctx, profile, state, inventory, nmap_spec)
+            self._scan(ctx, profile, state, inventory)
         except JobStop as exc:
             stop = exc
             ctx.emit(
@@ -197,7 +183,6 @@ class SurfaceRunner:
         profile: SurfaceScanProfile,
         state: _State,
         inventory: Inventory,
-        nmap_spec: NmapSpec | None,
     ) -> None:
         params = dict(ctx.scan.parameters)
         # ---------------- candidates
@@ -322,22 +307,9 @@ class SurfaceRunner:
         for host in eligible[profile.max_hosts :]:
             state.hosts_not_checked[host] = f"host budget reached (max_hosts={profile.max_hosts})"
         eligible = eligible[: profile.max_hosts]
-        use_nmap = nmap_spec is not None and profile.port_method in ("auto", "nmap")
-        if use_nmap and nmap_spec is not None:
-            raw = ctx.run_process(
-                nmap_spec.version_argv(),
-                allowed_executables=[nmap_spec.executable],
-                timeout=30,
-                max_output_bytes=16 * 1024,
-            )
-            state.tool_versions["nmap"] = parse_version(raw.stdout) or "unknown"
-        elif profile.port_method == "nmap":
-            ctx.warn(
-                "Nmap was requested but is not installed; TCP connect checks were used instead"
-            )
         for index, host in enumerate(eligible):
             ctx.set_percent(30 + 35 * index / max(1, len(eligible)))
-            self._ports(ctx, host, profile, state, inventory, nmap_spec if use_nmap else None)
+            self._ports(ctx, host, profile, state, inventory)
 
         # ---------------- web origins
         ctx.stage("web origins", 68)
@@ -464,7 +436,6 @@ class SurfaceRunner:
         profile: SurfaceScanProfile,
         state: _State,
         inventory: Inventory,
-        nmap_spec: NmapSpec | None,
     ) -> None:
         ports = profile.ports.tested
         try:
@@ -481,50 +452,8 @@ class SurfaceRunner:
             "open": [],
         }
         states: dict[tuple[str, int], str] = {}
-        if nmap_spec is not None:
-            try:
-                ctx.guard.authorize_subprocess_targets([host], ports)
-                argv = nmap_spec.argv(
-                    ips, ports, max_rate=max(1, int(ctx.policy.requests_per_second))
-                )
-                proc = ctx.run_process(
-                    argv,
-                    allowed_executables=[nmap_spec.executable],
-                    timeout=NMAP_TIMEOUT,
-                    max_output_bytes=8 * 1024 * 1024,
-                )
-                if proc.timed_out or proc.stdout_truncated:
-                    # A timed-out or over-cap run may emit parseable-but-partial XML; never
-                    # trust it (it could report a host as having no further open ports).
-                    raise NmapOutputError(
-                        "timed out" if proc.timed_out else "output exceeded the size cap"
-                    )
-                parsed = parse_xml(proc.stdout)
-                for ip, entries in parsed.hosts.items():
-                    if ip in ips:
-                        for entry in entries:
-                            if entry.port in ports:
-                                states[(ip, entry.port)] = entry.state
-                record["method"] = "nmap"
-                ctx.incr("nmap_runs")
-                for ip in ips:  # nmap omits ports it did not report: mark them honestly
-                    for port in ports:
-                        states.setdefault((ip, port), "not reported by nmap")
-            except (NmapPolicyError, NmapOutputError, ScopeBlocked) as exc:
-                record["method"] = f"connect (nmap unusable: {str(exc)[:120]})"
-                ctx.warn(
-                    f"{host}: Nmap result unusable ({str(exc)[:160]}); falling back to TCP connect"
-                )
-                states = {}
         banners: dict[tuple[str, int], str] = {}
         for port in ports:
-            nmap_ok = record["method"] == "nmap"
-            need_connect = not nmap_ok or (
-                profile.read_banners
-                and any(states.get((ip, port), "").startswith("open") for ip in ips)
-            )
-            if not need_connect:
-                continue
             try:
                 authorized = ctx.guard.authorize_connect(host, port)
             except ScopeBlocked as blocked:
@@ -532,8 +461,6 @@ class SurfaceRunner:
                     states[(ip, port)] = f"not tested: {blocked.decision.message}"[:120]
                 continue
             for ip in [i for i in ips if i in authorized.pinned_ips]:
-                if nmap_ok and not states.get((ip, port), "").startswith("open"):
-                    continue  # nmap said closed/filtered: no extra connection
                 ctx.acquire_request(host)
                 with ctx.slot():
                     probe = probe_port(
@@ -545,8 +472,7 @@ class SurfaceRunner:
                         read_banner=profile.read_banners,
                     )
                 ctx.incr("ports_probed")
-                if not nmap_ok:
-                    states[(ip, port)] = probe.state
+                states[(ip, port)] = probe.state
                 if probe.state == "open" and probe.banner:
                     banners[(ip, port)] = sanitize_banner(probe.banner)
         record["states"] = {f"{ip}:{port}": s for (ip, port), s in sorted(states.items())}
@@ -881,7 +807,7 @@ class SurfaceRunner:
                 "blocked_addresses": sum(len(d.get("blocked", {})) for d in state.dns.values()),
                 "method": profile.dns,
             },
-            "port_method": profile.port_method,
+            "port_method": "connect",
             "ports_requested": profile.ports.requested,
             "ports_tested": profile.ports.tested,
             "ports_not_tested": profile.ports.not_tested,

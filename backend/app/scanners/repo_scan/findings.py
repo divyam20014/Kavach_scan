@@ -1,11 +1,11 @@
-"""Turn parsed Semgrep/Gitleaks/Trivy results into canonical findings (roadmap Phase 2,
-TBD-087). Mirrors `app/scanners/zap_dast/findings.py`'s own shape (one writer, dedup by a
-locally-computed fingerprint, re-observe on a second scan) adapted for three different
-external tool shapes instead of one.
+"""Turn parsed secrets/SAST/dependency-CVE results into canonical findings. Mirrors
+`app/scanners/zap_dast/findings.py`'s own shape (one writer, dedup by a locally-computed
+fingerprint, re-observe on a second scan) adapted for three custom, pure-Python engines
+instead of three external tools.
 
-No `Asset` records are created here (unlike `ZapFindingWriter`): a file path or a
-package name/version is not a network-reachable asset the way a URL is, and this
-project's `Asset` model is URL/host-shaped (`app/models/asset.py`).
+No `Asset` records are created here: a file path or a package name/version is not a
+network-reachable asset the way a URL is, and this project's `Asset` model is URL/host-
+shaped (`app/models/asset.py`).
 """
 
 from __future__ import annotations
@@ -17,19 +17,20 @@ from collections.abc import Iterator
 from app.core.redaction import redact_text
 from app.models.common import Confidence, Severity, new_id
 from app.models.finding import DedupEvent, Finding, FindingSource, StandardMapping
-from app.scanners.repo_scan.gitleaks_adapter import GitleaksFinding
-from app.scanners.repo_scan.semgrep_adapter import SemgrepFinding
-from app.scanners.repo_scan.trivy_adapter import (
-    TrivyFinding,
-    TrivyLicenseFinding,
-    TrivyMisconfigFinding,
-)
+from app.scanners.repo_scan.dependency_scanner import DependencyFinding
+from app.scanners.repo_scan.sast_scanner import SastFinding
+from app.scanners.repo_scan.secrets_scanner import SecretFinding
 from app.standards.cwe import CWE_CATALOG_VERSION, cwe_title
 from app.storage.repository import StorageRepository
 
 log = logging.getLogger("app.scanners.repo_scan")
 PAGE = 200
 MAX_EXISTING = 20_000
+
+#: provenance labels in place of an external tool name/version -- there is none.
+SECRETS_ENGINE = "built-in secret scanner"
+SAST_ENGINE = "built-in SAST/IaC scanner"
+DEPENDENCIES_ENGINE = "built-in dependency scanner"
 
 
 def _iter_findings(repo: StorageRepository, project_id: str) -> Iterator[Finding]:
@@ -139,151 +140,92 @@ class RepoScanFindingWriter:
         self.created.append(finding_id)
         return finding_id
 
-    def write_semgrep(self, f: SemgrepFinding, *, tool_version: str) -> str:
-        raw = f"{self.project_id}|semgrep-{f.check_id}|{f.path}|{f.start_line}"
+    def write_secret(self, f: SecretFinding) -> str:
+        raw = f"{self.project_id}|secret-{f.fingerprint_key}"
         fp = hashlib.sha256(raw.encode("utf-8")).hexdigest()
         source = FindingSource(
-            tool="Semgrep",
-            tool_version=tool_version,
-            rule_id=f.check_id,
-            scan_id=self.scan_id,
-            original_severity=f.severity_raw,
-            original_confidence=f.confidence_raw,
-        )
-        return self._write(
-            fp=fp,
-            source=source,
-            title=f.check_id.rsplit(".", 1)[-1].replace("-", " "),
-            summary=f.message,
-            technical_detail=f"{f.message}\n\nLocation: {f.path}:{f.start_line}-{f.end_line}",
-            category="repo_scan_semgrep",
-            component=f"{f.path}:{f.start_line}",
-            severity=f.severity,
-            confidence=f.confidence,
-            cwe_ids=f.cwe_ids,
-            mappings=_cwe_mappings(f.cwe_ids, "Weakness category reported directly by Semgrep"),
-            references=f.references + ([f.source_url] if f.source_url else []),
-            rule_id=f.check_id,
-        )
-
-    def write_gitleaks(self, f: GitleaksFinding, *, tool_version: str) -> str:
-        raw = f"{self.project_id}|gitleaks-{f.fingerprint_key}"
-        fp = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-        source = FindingSource(
-            tool="Gitleaks",
-            tool_version=tool_version,
+            tool=SECRETS_ENGINE,
+            tool_version="",
             rule_id=f.rule_id,
             scan_id=self.scan_id,
         )
         return self._write(
             fp=fp,
             source=source,
-            title=f"Potential secret: {f.rule_id.replace('-', ' ')}",
+            title=f"Potential secret: {f.description}",
             summary=f.description,
-            # Deliberately never includes the matched secret text itself -- `GitleaksFinding`
-            # has no field for it at all (see app/scanners/repo_scan/gitleaks_adapter.py).
-            technical_detail=f"{f.description}\n\nLocation: {f.path}:{f.start_line}",
-            category="repo_scan_gitleaks",
+            # Deliberately never includes the matched secret text itself -- `SecretFinding`
+            # has no field for it at all, only a redacted excerpt.
+            technical_detail=(
+                f"{f.description}\n\nLocation: {f.path}:{f.start_line}\n"
+                f"Matched excerpt (redacted): {f.redacted_excerpt}"
+            ),
+            category="repo_scan_secrets",
             component=f"{f.path}:{f.start_line}",
             severity=f.severity,
             confidence=f.confidence,
-            cwe_ids=[],
-            mappings=[],
+            cwe_ids=[798],
+            mappings=_cwe_mappings([798], "Hardcoded credential detected by pattern match"),
             references=[],
             rule_id=f.rule_id,
         )
 
-    def write_trivy(self, f: TrivyFinding, *, tool_version: str) -> str:
-        raw = f"{self.project_id}|trivy-{f.fingerprint_key}"
+    def write_sast(self, f: SastFinding) -> str:
+        raw = f"{self.project_id}|sast-{f.fingerprint_key}"
         fp = hashlib.sha256(raw.encode("utf-8")).hexdigest()
         source = FindingSource(
-            tool="Trivy",
-            tool_version=tool_version,
-            rule_id=f.vulnerability_id,
+            tool=SAST_ENGINE,
+            tool_version="",
+            rule_id=f.rule_id,
             scan_id=self.scan_id,
-            original_severity=f.severity_raw,
         )
-        remediation = (
-            f"Upgrade {f.pkg_name} to {f.fixed_version}" if f.fixed_version else "No fix available"
-        )
+        location = f"{f.path}" + (f":{f.start_line}" if f.start_line else "")
         return self._write(
             fp=fp,
             source=source,
-            title=f.title or f.vulnerability_id,
-            summary=f"{f.vulnerability_id}: {f.pkg_name} {f.installed_version} ({f.status})",
-            technical_detail=f"{f.title}\n\nPackage: {f.pkg_name} {f.installed_version}\n"
-            f"Fixed in: {f.fixed_version or 'no fix available'}\nFile: {f.target}",
-            category="repo_scan_trivy",
-            component=f"{f.pkg_name}@{f.installed_version}",
+            title=f.title,
+            summary=f.message,
+            technical_detail=f"{f.message}\n\nLocation: {location}",
+            category="repo_scan_sast",
+            component=location[:200],
             severity=f.severity,
             confidence=f.confidence,
             cwe_ids=f.cwe_ids,
-            mappings=_cwe_mappings(f.cwe_ids, "Weakness category reported directly by Trivy"),
-            references=f.references,
-            rule_id=f.vulnerability_id,
-            remediation=remediation,
+            mappings=_cwe_mappings(f.cwe_ids, "Weakness category mapped by the built-in rule"),
+            references=[],
+            rule_id=f.rule_id,
+            remediation=f.remediation,
         )
 
-    def write_trivy_misconfig(self, f: TrivyMisconfigFinding, *, tool_version: str) -> str:
-        raw = f"{self.project_id}|trivy-iac-{f.fingerprint_key}"
+    def write_dependency_cve(self, f: DependencyFinding) -> str:
+        raw = f"{self.project_id}|dependency-{f.fingerprint_key}"
         fp = hashlib.sha256(raw.encode("utf-8")).hexdigest()
         source = FindingSource(
-            tool="Trivy",
-            tool_version=tool_version,
-            rule_id=f.check_id,
+            tool=DEPENDENCIES_ENGINE,
+            tool_version="",
+            rule_id=f.cve_id,
             scan_id=self.scan_id,
-            original_severity=f.severity_raw,
         )
-        location = f"{f.target}" + (f":{f.start_line}" if f.start_line else "")
-        component = f"{f.target}:{f.resource}" if f.resource else f.target
         return self._write(
             fp=fp,
             source=source,
-            title=f.title or f.check_id,
-            summary=f.message,
-            # Trivy's own `Misconfigurations[]` gives no CWE mapping (unlike `CweIDs` on a
-            # vulnerability finding) -- never invented here; see `cwe_ids=[]` below.
-            technical_detail=f"{f.message}\n\n{f.description}\n\nLocation: {location}"
-            + (f"\nResource: {f.resource}" if f.resource else ""),
-            category="repo_scan_trivy_iac",
-            component=component[:200],
+            title=f"{f.cve_id}: {f.pkg_name} {f.pkg_version}",
+            summary=(
+                f"{f.cve_id} listed for {f.pkg_name} {f.affected_range} ({f.match_kind} "
+                f"match, catalog {f.catalog_id} {f.catalog_version}, imported "
+                f"{f.catalog_date})"
+            ),
+            technical_detail=(
+                f"Package: {f.pkg_name} {f.pkg_version} ({f.ecosystem})\nFile: "
+                f"{f.source_file}\nAffected range: {f.affected_range}\nCatalog: "
+                f"{f.catalog_id} {f.catalog_version} (imported {f.catalog_date})"
+            ),
+            category="repo_scan_dependency",
+            component=f"{f.pkg_name}@{f.pkg_version}",
             severity=f.severity,
             confidence=f.confidence,
             cwe_ids=[],
             mappings=[],
-            references=f.references,
-            rule_id=f.check_id,
-            remediation=f.resolution,
-        )
-
-    def write_trivy_license(self, f: TrivyLicenseFinding, *, tool_version: str) -> str:
-        """Only ever called for an `f.is_actionable` match (`forbidden`/`restricted` -- see
-        `TrivyLicenseFinding` itself); every match, actionable or not, is still recorded in
-        full in `licenses.json` by the caller for transparency (security/reliability/scope
-        roadmap Phase 5, TBD-112)."""
-        raw = f"{self.project_id}|trivy-license-{f.fingerprint_key}"
-        fp = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-        source = FindingSource(
-            tool="Trivy",
-            tool_version=tool_version,
-            rule_id=f.name,
-            scan_id=self.scan_id,
-            original_severity=f.category,
-        )
-        component = f"{f.file_path}:{f.pkg_name}" if f.pkg_name else f.file_path
-        return self._write(
-            fp=fp,
-            source=source,
-            title=f"{f.category.capitalize()} license: {f.name}",
-            summary=f"{f.name} ({f.category}) detected in {component}",
-            technical_detail=f"License {f.name}, category {f.category!r}, classifier "
-            f"confidence {f.confidence:.2f}.\n\nLocation: {component}",
-            category="repo_scan_trivy_license",
-            component=component[:200],
-            severity=f.severity,
-            confidence=f.confidence_level,
-            cwe_ids=[],
-            mappings=[],
-            references=[f.link] if f.link else [],
-            rule_id=f.name,
+            references=list(f.references),
+            rule_id=f.cve_id,
         )

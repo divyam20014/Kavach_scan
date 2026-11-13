@@ -31,7 +31,6 @@ class SurfaceProfilePreview(StrictModel):
     profile: dict[str, Any]
     problems: list[str]
     target_problems: list[str]
-    nmap: str | None
 
 
 class SurfaceAsset(StrictModel):
@@ -67,7 +66,6 @@ def surface_profile(
     targets: Annotated[list[str] | None, Query(max_length=50)] = None,
     hosts: Annotated[str, Query(max_length=200_000)] = "",
     ports: Annotated[str, Query(max_length=1000)] = "",
-    port_method: Literal["auto", "connect", "nmap"] = "auto",
     max_hosts: Annotated[int, Query(ge=1, le=1000)] = 50,
     passive_crtsh: bool = False,
     probe_web: bool = True,
@@ -75,13 +73,11 @@ def surface_profile(
     read_banners: bool = True,
     tls_verify: bool = True,
 ) -> SurfaceProfilePreview:
-    from app.integrations.nmap import detect_nmap
     from app.scanners.surface.runner import check_targets
 
     project = repo.get_project(project_id)
     policy = ScopePolicy(project)
     params: dict[str, Any] = {
-        "port_method": port_method,
         "max_hosts": max_hosts,
         "passive_crtsh": passive_crtsh,
         "probe_web": probe_web,
@@ -95,15 +91,11 @@ def surface_profile(
         params["ports"] = ports
     problems = validate_parameters(params, project.scan_policy)
     roots, target_problems = check_targets(list(targets or []), policy) if targets else ([], [])
-    nmap = detect_nmap()
-    profile = build_profile(
-        params if not problems else {}, roots, policy, nmap_available=nmap is not None
-    )
+    profile = build_profile(params if not problems else {}, roots, policy)
     return SurfaceProfilePreview(
         profile=profile.model_dump(mode="json"),
         problems=problems,
         target_problems=[f"{(targets or [''])[i]}: {msg}" for i, msg in target_problems],
-        nmap=nmap.executable if nmap else None,
     )
 
 

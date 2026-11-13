@@ -493,7 +493,7 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
                   {values.repository_source === "path" ? (
                     <TextInput
                       label="Repository path"
-                      description="Absolute local filesystem path the repository scanner (Semgrep/Gitleaks/Trivy) will scan. Not fetched over the network — the application must already have read access to it."
+                      description="Absolute local filesystem path the repository scanner (secrets / SAST / dependencies) will scan. Not fetched over the network — the application must already have read access to it."
                       placeholder="C:\path\to\repository"
                       value={values.repository_path}
                       onChange={(e) => set("repository_path", e.currentTarget.value)}

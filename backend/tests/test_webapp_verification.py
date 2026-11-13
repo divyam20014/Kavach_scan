@@ -6,13 +6,12 @@
 - response caps, content-type limits, redirect validation into excluded paths;
 - 503 backoff, and cancellation interrupting a long Retry-After wait;
 - every evidence format and every scan output is free of secrets;
-- raw TLS-tool output is redacted; absent tools are reported skipped.
+- the TLS prober is pure Python: no subprocess output to redact, no "tool missing" skip state.
 """
 
 from __future__ import annotations
 
 import json
-import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -25,7 +24,6 @@ from fastapi.testclient import TestClient
 from app.core.settings import RuntimeSettings
 from app.integrations.http_client import HttpClientConfig, PinnedHttpTransport
 from app.integrations.http_service import HttpService
-from app.integrations.tls_tools import TlsToolSpec
 from app.jobs.manager import JobManager, StartScanRequest
 from app.models.common import Confidence, ScanModule, ScanState
 from app.models.evidence import MAX_EXCERPT_CHARS
@@ -63,7 +61,7 @@ def _jm(
     return JobManager(
         repo,
         settings,
-        runners={ScanModule.WEB_APP: runner or WebAppRunner(tls_tools=lambda: [])},
+        runners={ScanModule.WEB_APP: runner or WebAppRunner()},
         resolver_factory=MapResolver,
     )
 
@@ -293,27 +291,12 @@ def test_every_evidence_record_and_output_is_bounded_and_secret_free(
     assert SESSION_SECRET not in events and SESSION_SECRET not in console
 
 
-LEAKY_TOOL = r"""
-import json, sys
-if "--version" in sys.argv:
-    print("sslyze 6.0.0 (fixture)")
-    sys.exit(0)
-no = {"status": "COMPLETED", "result": {"accepted_cipher_suites": []}}
-ok = {"status": "COMPLETED", "result": {"accepted_cipher_suites": [{"cipher_suite": {"name": "X"}}]}}
-print(json.dumps({"note": "password=hunter2-tool-secret", "server_scan_results": [{
-    "scan_status": "COMPLETED", "scan_result": {"ssl_2_0_cipher_suites": no, "ssl_3_0_cipher_suites": no,
-    "tls_1_0_cipher_suites": no, "tls_1_1_cipher_suites": no, "tls_1_2_cipher_suites": ok,
-    "tls_1_3_cipher_suites": ok}}]}))
-"""
-
-
-def test_raw_tls_tool_output_is_redacted_and_absent_tool_is_skipped(
+def test_tls_probe_writes_no_subprocess_output_and_never_relies_on_an_external_tool(
     repo: StorageRepository, settings: RuntimeSettings, tmp_path: Path
 ) -> None:
+    """The TLS prober is pure Python: no subprocess, no raw tool-output file to redact, and
+    no "tool not installed" skip state -- every HTTPS origin gets a real protocol probe."""
     pki = make_pki(tmp_path)
-    script = tmp_path / "leaky_sslyze.py"
-    script.write_text(LEAKY_TOOL)
-    spec = TlsToolSpec("sslyze", sys.executable, prefix=(str(script),))
 
     def factory(config: HttpClientConfig) -> PinnedHttpTransport:
         from dataclasses import replace
@@ -325,40 +308,23 @@ def test_raw_tls_tool_output_is_redacted_and_absent_tool_is_skipped(
     port = server.server_address[1]
     try:
         pid = repo.create_project(lab_project([port], schemes=["https"])).project_id
-        with_tool = _run(
+        done = _run(
             repo,
             settings,
             pid,
             f"https://lab.test:{port}/",
-            WebAppRunner(transport_factory=factory, tls_tools=lambda: [spec]),
-            max_depth=0,
-        )
-        pid2 = repo.create_project(lab_project([port], schemes=["https"])).project_id
-        without = _run(
-            repo,
-            settings,
-            pid2,
-            f"https://lab.test:{port}/",
-            WebAppRunner(transport_factory=factory, tls_tools=lambda: []),
+            WebAppRunner(transport_factory=factory),
             max_depth=0,
         )
     finally:
         server.shutdown()
         server.server_close()
-    work = repo.scan_work_dir(pid, with_tool.scan_id)
-    raw_files = list(work.glob("tls-tool-*.json"))
-    assert raw_files
-    for f in raw_files:
-        assert b"hunter2-tool-secret" not in f.read_bytes(), f.read_bytes()[:300]
-    assert with_tool.tool_versions["sslyze"].startswith("sslyze 6.0.0")
-
-    cov = _out(repo, pid2, without.scan_id, "coverage.json")["results"]
-    tls_rows = [r for r in cov if r["rule_id"] in ("WEB-TLS-005", "WEB-TLS-006")]
-    assert tls_rows and {r["outcome"] for r in tls_rows} == {"skipped"}
-    assert all("neither sslyze nor testssl.sh is installed" in r["rationale"] for r in tls_rows)
-    summary = _out(repo, pid2, without.scan_id, "summary.json")
-    assert (
-        summary["tool_versions"] == {}
-        and {c["outcome"]: c["count"] for c in summary["check_outcomes"]}["pass"] >= 1
-    )
+    work = repo.scan_work_dir(pid, done.scan_id)
+    assert list(work.glob("tls-tool-*.json")) == []  # no external tool, no raw tool output
+    assert done.tool_versions == {}  # never populated: there is no external tool to version
+    cov = _out(repo, pid, done.scan_id, "coverage.json")["results"]
+    tls_rows = {r["rule_id"]: r["outcome"] for r in cov if r["rule_id"] in ("WEB-TLS-005", "WEB-TLS-006")}
+    # a real HTTPS origin is present, so the probe always runs: never "skipped" for a missing tool.
+    assert tls_rows.get("WEB-TLS-006") in ("observation", "error")
+    assert tls_rows.get("WEB-TLS-005") in ("pass", "finding", "error")
     assert VictimHandler.hits == []

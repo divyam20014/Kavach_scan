@@ -4,7 +4,7 @@ stored as `work/profile.json`, parameters written to the audit event)."""
 from __future__ import annotations
 
 import re
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import Field
 
@@ -107,7 +107,6 @@ WEB_PORTS = {
 PARAMETERS: dict[str, tuple[type, Any, str]] = {
     "hosts": (str, "", "Manually supplied or imported hostnames/IPs (newline or comma separated)"),
     "ports": (str, "", "Ports to test (comma separated); default: conservative list"),
-    "port_method": (str, "auto", "auto (Nmap if installed, else TCP connect) | connect | nmap"),
     "max_hosts": (int, 50, "Maximum in-scope hosts to port-check and probe"),
     "passive_crtsh": (bool, False, "Query crt.sh (third party) for subdomain candidates"),
     "probe_web": (bool, True, "Probe discovered HTTP(S) origins (title, headers, TLS, endpoints)"),
@@ -148,7 +147,6 @@ class SurfaceScanProfile(StrictModel):
     profile_version: int = PROFILE_VERSION
     roots: list[str]
     manual_hosts: int
-    port_method: Literal["auto", "connect", "nmap"]
     ports: PortPlan
     max_hosts: int
     probe_web: bool
@@ -205,9 +203,6 @@ def validate_parameters(params: dict[str, Any], policy: ScanPolicy) -> list[str]
         else:
             if len(parsed) > MAX_PORTS:
                 errors.append(f"at most {MAX_PORTS} ports")
-    method = params.get("port_method", "auto")
-    if method not in ("auto", "connect", "nmap"):
-        errors.append("port_method must be auto, connect or nmap")
     max_hosts = params.get("max_hosts")
     if (
         isinstance(max_hosts, int)
@@ -240,23 +235,15 @@ def port_plan(params: dict[str, Any], policy: ScopePolicy) -> PortPlan:
 
 
 def build_profile(
-    params: dict[str, Any], roots: list[str], policy: ScopePolicy, *, nmap_available: bool
+    params: dict[str, Any], roots: list[str], policy: ScopePolicy
 ) -> SurfaceScanProfile:
     from app.integrations.passive_sources import CrtShSource
 
-    method = str(params.get("port_method", "auto"))
     hosts = params.get("hosts")
     limitations = list(LIMITATIONS)
-    if method in ("auto", "nmap") and not nmap_available:
-        limitations.append(
-            "Nmap is not installed: TCP connect checks are used"
-            + (" (explicitly requested Nmap is unavailable)" if method == "nmap" else "")
-            + "."
-        )
     return SurfaceScanProfile(
         roots=roots,
         manual_hosts=len(_split(hosts)) if isinstance(hosts, str) else 0,
-        port_method=method,  # type: ignore[arg-type]
         ports=port_plan(params, policy),
         max_hosts=int(params.get("max_hosts") or 50),
         probe_web=bool(params.get("probe_web", True)),

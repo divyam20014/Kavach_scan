@@ -178,7 +178,7 @@ export function StartJobCard({ project }: { project: Project }) {
           </Text>
           {isSurface && surfaceProfile.data && (
             <Text size="sm">
-              Surface map: {surfaceProfile.data.profile.ports.tested.length} port(s) via {surfaceProfile.data.profile.port_method} ·{" "}
+              Surface map: {surfaceProfile.data.profile.ports.tested.length} port(s) via TCP connect ·{" "}
               max {surfaceProfile.data.profile.max_hosts} hosts ·{" "}
               crt.sh {surfaceProfile.data.profile.sources.find((s) => s.name === "crtsh")?.enabled ? "on" : "off"}
             </Text>
@@ -198,10 +198,10 @@ export function StartJobCard({ project }: { project: Project }) {
           {isRepoScan && (
             <Text size="sm">
               Engines: {repoScanOptions.engines.map((e) => (
-                <Code key={e} mr={4}>{e}{repoScanOptions.docker_engines.includes(e) ? " (Docker)" : " (native)"}</Code>
+                <Code key={e} mr={4}>{e}</Code>
               ))}
-              {repoScanOptions.trivy_iac && <Code mr={4}>+ IaC/misconfiguration checks</Code>}
-              {repoScanOptions.trivy_sbom && <Code mr={4}>+ SBOM/license inventory</Code>}
+              {repoScanOptions.iac_checks && <Code mr={4}>+ infrastructure-as-code checks</Code>}
+              {repoScanOptions.generate_sbom && <Code mr={4}>+ software bill of materials</Code>}
             </Text>
           )}
           <Text size="sm">

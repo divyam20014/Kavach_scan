@@ -23,7 +23,6 @@ function policy(): ScopePolicyView {
 function preview(problems: string[] = []): WebProfilePreview {
   return {
     problems,
-    tls_tools: [],
     parameters: {},
     profile: {
       profile_version: 1, catalog_version: "1.0.0", safe_mode: true, engine: "native", auth_scheme: "none", auth_header_name: "Authorization", respect_robots: true, tls_verify: true, seed_paths: [],
@@ -67,7 +66,7 @@ const coverage: { catalog_version: string; results: CoverageRow[] } = {
   catalog_version: "1.0.0",
   results: [
     { rule_id: "WEB-HDR-003", title: "X-Content-Type-Options header missing", kind: "passive", outcome: "finding", subject: "https://app.example.com", rationale: "response without nosniff", parameter: "", severity: "low", finding_id: "fnd_1" },
-    { rule_id: "WEB-TLS-006", title: "TLS protocol and cipher analysis", kind: "tool", outcome: "skipped", subject: "https://app.example.com", rationale: "neither sslyze nor testssl.sh is installed", parameter: "", severity: null, finding_id: null },
+    { rule_id: "WEB-TLS-006", title: "TLS protocol and cipher analysis", kind: "tool", outcome: "skipped", subject: "https://app.example.com", rationale: "no HTTPS origin in this scan", parameter: "", severity: null, finding_id: null },
     { rule_id: "WEB-HDR-001", title: "Strict-Transport-Security header missing", kind: "passive", outcome: "pass", subject: "https://app.example.com", rationale: "control present in 2 response(s) examined", parameter: "", severity: null, finding_id: null },
   ],
 };
@@ -127,7 +126,6 @@ describe("web scan start dialog", () => {
     expect(within(profile).getByRole("table", { name: "Enabled checks" })).toHaveTextContent("Security headers");
     expect(within(profile).getByRole("table", { name: "Disabled checks" })).toHaveTextContent(/Not built in/);
     expect(within(profile).getByText(/200 pages · depth 3/)).toBeInTheDocument();
-    expect(within(profile).getByText(/TLS tools detected: none \(protocol\/cipher checks will be reported as skipped\)/)).toBeInTheDocument();
     await u.click(within(card).getByRole("button", { name: "Advanced options" }));
     await u.click(within(card).getByRole("switch", { name: /CORS check/ }));
     await waitFor(() => expect(calls.some((c) => c.path.endsWith("/web-scan-profile") && c.query.get("check_cors") === "false")).toBe(true));
@@ -221,7 +219,7 @@ describe("web scan detail tabs", () => {
 
     await u.click(screen.getByRole("tab", { name: "Coverage" }));
     const cov = await screen.findByRole("table", { name: "Check coverage" });
-    expect(cov).toHaveTextContent("neither sslyze nor testssl.sh is installed");
+    expect(cov).toHaveTextContent("no HTTPS origin in this scan");
     const tlsRow = within(cov).getByText("WEB-TLS-006").closest("tr")!;
     expect(tlsRow).toHaveTextContent("– skipped");
     expect(tlsRow).not.toHaveTextContent("✓ pass");
@@ -256,9 +254,9 @@ describe("web scan detail tabs", () => {
   it("shows the repo_scan summary panel and hides web-only tabs for module=repo_scan", async () => {
     const repoScanSummary = {
       engines: {
-        semgrep: { status: "completed", findings: 2, errors: ["Could not parse broken.py: syntax error at line 3"] },
-        gitleaks: { status: "completed", findings: 1 },
-        trivy: { status: "failed", error: "trivy exited with status 1" },
+        secrets: { status: "completed", findings: 1 },
+        sast: { status: "completed", findings: 2, warnings: ["broken.py: could not parse as Python (syntax error at line 3)"] },
+        dependencies: { status: "failed", error: "could not interpret the dependency report" },
       },
       findings_created: 3,
       findings_reobserved: 0,
@@ -269,17 +267,17 @@ describe("web scan detail tabs", () => {
         module: "repo_scan",
         targets: ["repo-scan"],
         authorized_targets: ["repo-scan"],
-        parameters: { engines: ["semgrep", "gitleaks", "trivy"] },
+        parameters: { engines: ["secrets", "sast", "dependencies"] },
         output_refs: ["work/profile.json", "work/repo_scan_summary.json"],
       }),
       { [`GET /api/projects/${PID}/scans/${SID}/results/repo_scan_summary`]: { body: repoScanSummary } },
     );
     renderAt(`/projects/${PID}/scans/${SID}`);
     expect(await screen.findByText(/Static analysis only/)).toBeInTheDocument();
-    expect(screen.getByText("Semgrep")).toBeInTheDocument();
-    expect(screen.getByText("trivy exited with status 1")).toBeInTheDocument();
-    // Semgrep's own `errors` list (files it could not parse) is surfaced, not dropped
-    expect(screen.getByText(/Could not parse broken.py/)).toBeInTheDocument();
+    expect(screen.getByText("Secrets")).toBeInTheDocument();
+    expect(screen.getByText("could not interpret the dependency report")).toBeInTheDocument();
+    // sast's own `warnings` list (files it could not parse) is surfaced, not dropped
+    expect(screen.getByText(/could not parse as Python/)).toBeInTheDocument();
     // web-only and surface-only tabs never appear for a repo_scan job
     expect(screen.queryByRole("tab", { name: "Pages / endpoints" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Coverage" })).not.toBeInTheDocument();

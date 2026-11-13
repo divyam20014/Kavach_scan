@@ -1,6 +1,6 @@
 // Phase 11 UI: integrations status (never a false "verified" for a merely-detected tool),
 // self-test action, and the local CVE catalog import/remove flow.
-import { screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { AppSettings, CveCatalogMetadata, IntegrationStatus } from "../api/types";
@@ -15,16 +15,16 @@ function settings(overrides: Partial<AppSettings["integrations"]> = {}): AppSett
   return {
     schema_version: 1, product_name: "VAPT Workbench", disk_space_warning_bytes: 0,
     evidence_quota_bytes: null, report_timezone_label: "UTC",
-    integrations: { nmap_path: "", sslyze_path: "", testssl_path: "", zap_path: "", semgrep_path: "", gitleaks_path: "", trivy_path: "", docker_path: "", git_path: "", online_lookup_credential_alias: "", ...overrides },
+    integrations: { zap_path: "", semgrep_path: "", gitleaks_path: "", trivy_path: "", docker_path: "", git_path: "", online_lookup_credential_alias: "", ...overrides },
     revision: 1, updated_at: "2026-10-25T00:00:00Z",
   };
 }
 
 function status(overrides: Partial<IntegrationStatus> = {}): IntegrationStatus {
   return {
-    id: "nmap", label: "nmap", capability: "Bounded TCP port/service mapping.",
+    id: "git", label: "git", capability: "Clone a repository from an operator-supplied URL.",
     configured_path: "", detected_path: "", status: "not_configured", version: "",
-    last_used: null, last_error: "", troubleshooting: "Install Nmap or set an explicit path.",
+    last_used: null, last_error: "", troubleshooting: "Install Git or set an explicit path.",
     ...overrides,
   };
 }
@@ -33,11 +33,11 @@ describe("Integrations page", () => {
   it("never shows a merely-detected tool as verified, and reflects a self-test result", async () => {
     const { calls } = mockApi({
       ...base,
-      "GET /api/integrations": { body: [status({ id: "nmap", status: "detected", detected_path: "/usr/bin/nmap" })] },
+      "GET /api/integrations": { body: [status({ id: "git", status: "detected", detected_path: "/usr/bin/git" })] },
       "GET /api/cve-catalog": { body: null },
       "GET /api/settings": { body: settings() },
-      "POST /api/integrations/nmap/selftest": {
-        body: status({ id: "nmap", status: "verified", detected_path: "/usr/bin/nmap", version: "Nmap 7.93" }),
+      "POST /api/integrations/git/selftest": {
+        body: status({ id: "git", status: "verified", detected_path: "/usr/bin/git", version: "git version 2.43.0" }),
       },
     });
     renderAt("/integrations");
@@ -48,16 +48,16 @@ describe("Integrations page", () => {
 
     await u.click(screen.getByRole("button", { name: /Run self-test/ }));
     await waitFor(() =>
-      expect(calls.some((c) => c.method === "POST" && c.path === "/api/integrations/nmap/selftest")).toBe(true),
+      expect(calls.some((c) => c.method === "POST" && c.path === "/api/integrations/git/selftest")).toBe(true),
     );
     expect(await screen.findByText("Verified working")).toBeInTheDocument();
-    expect(await screen.findByText("Nmap 7.93")).toBeInTheDocument();
+    expect(await screen.findByText("git version 2.43.0")).toBeInTheDocument();
   });
 
   it("shows a clear error state for a failed self-test, never a false pass", async () => {
     mockApi({
       ...base,
-      "GET /api/integrations": { body: [status({ status: "not_found", configured_path: "/no/such/nmap" })] },
+      "GET /api/integrations": { body: [status({ status: "not_found", configured_path: "/no/such/git" })] },
       "GET /api/cve-catalog": { body: null },
       "GET /api/settings": { body: settings() },
     });
@@ -103,108 +103,6 @@ describe("Integrations page", () => {
     expect(screen.getByText("2 entries")).toBeInTheDocument();
   });
 
-  it("shows Trivy's database as not downloaded, then downloads it on click", async () => {
-    let downloaded = false;
-    const { calls } = mockApi({
-      ...base,
-      "GET /api/integrations": { body: [] },
-      "GET /api/settings": { body: settings() },
-      "GET /api/cve-catalog": { body: null },
-      "GET /api/integrations/trivy/db-status": () => ({
-        body: downloaded
-          ? { downloaded_at: "2026-10-26T00:00:00Z", trivy_version: "0.76.1", size_bytes: 1_717_986_918 }
-          : null,
-      }),
-      "POST /api/integrations/trivy/download-db": () => {
-        downloaded = true;
-        return { body: { downloaded_at: "2026-10-26T00:00:00Z", trivy_version: "0.76.1", size_bytes: 1_717_986_918 } };
-      },
-    });
-    renderAt("/integrations");
-
-    expect(await screen.findByText("Not downloaded yet.")).toBeInTheDocument();
-
-    const u = userEvent.setup();
-    await u.click(screen.getByRole("button", { name: /Download database/i }));
-
-    await waitFor(() =>
-      expect(
-        calls.some((c) => c.method === "POST" && c.path === "/api/integrations/trivy/download-db"),
-      ).toBe(true),
-    );
-    expect(await screen.findByText("Trivy 0.76.1")).toBeInTheDocument();
-    expect(screen.getByText(/1\.6\d GB/)).toBeInTheDocument();
-  });
-
-  it("shows Trivy's checks bundle as not downloaded, then downloads it on click", async () => {
-    let downloaded = false;
-    const { calls } = mockApi({
-      ...base,
-      "GET /api/integrations": { body: [] },
-      "GET /api/settings": { body: settings() },
-      "GET /api/cve-catalog": { body: null },
-      "GET /api/integrations/trivy/checks-status": () => ({
-        body: downloaded
-          ? { downloaded_at: "2026-10-26T00:00:00Z", trivy_version: "0.76.1", size_bytes: 240_700 }
-          : null,
-      }),
-      "POST /api/integrations/trivy/download-checks": () => {
-        downloaded = true;
-        return { body: { downloaded_at: "2026-10-26T00:00:00Z", trivy_version: "0.76.1", size_bytes: 240_700 } };
-      },
-    });
-    renderAt("/integrations");
-
-    expect(await screen.findByText("Trivy IaC/misconfiguration checks bundle")).toBeInTheDocument();
-
-    const u = userEvent.setup();
-    await u.click(screen.getByRole("button", { name: /Download checks bundle/i }));
-
-    await waitFor(() =>
-      expect(
-        calls.some((c) => c.method === "POST" && c.path === "/api/integrations/trivy/download-checks"),
-      ).toBe(true),
-    );
-    expect(await screen.findByText("235 KB")).toBeInTheDocument();
-  });
-
-  it("shows a Docker image as not pulled, then pulls it on click", async () => {
-    let pulled = false;
-    const { calls } = mockApi({
-      ...base,
-      "GET /api/integrations": { body: [] },
-      "GET /api/settings": { body: settings() },
-      "GET /api/cve-catalog": { body: null },
-      "GET /api/integrations/trivy/db-status": { body: null },
-      "GET /api/integrations/docker/semgrep/image-status": () => ({
-        body: pulled
-          ? { image: "semgrep/semgrep:1.182.1", digest: "sha256:abc", size_bytes: 431596529, verified_version: "1.182.1", pulled_at: "2026-10-26T00:00:00Z" }
-          : null,
-      }),
-      "GET /api/integrations/docker/gitleaks/image-status": { body: null },
-      "GET /api/integrations/docker/trivy/image-status": { body: null },
-      "POST /api/integrations/docker/semgrep/pull-image": () => {
-        pulled = true;
-        return { body: { image: "semgrep/semgrep:1.182.1", digest: "sha256:abc", size_bytes: 431596529, verified_version: "1.182.1", pulled_at: "2026-10-26T00:00:00Z" } };
-      },
-    });
-    renderAt("/integrations");
-
-    const row = (await screen.findByText("Semgrep")).closest("div")!.parentElement!;
-    expect(await within(row).findByText("Not pulled yet.")).toBeInTheDocument();
-
-    const u = userEvent.setup();
-    await u.click(within(row).getByRole("button", { name: /Pull image/i }));
-
-    await waitFor(() =>
-      expect(
-        calls.some((c) => c.method === "POST" && c.path === "/api/integrations/docker/semgrep/pull-image"),
-      ).toBe(true),
-    );
-    expect(await within(row).findByText("semgrep/semgrep:1.182.1")).toBeInTheDocument();
-    expect(within(row).getByText(/verified 1.182.1/)).toBeInTheDocument();
-  });
-
   it("flags a stale catalog", async () => {
     mockApi({
       ...base,
@@ -227,22 +125,22 @@ describe("Integrations page", () => {
       ...base,
       "GET /api/integrations": { body: [] },
       "GET /api/cve-catalog": { body: null },
-      "GET /api/settings": { body: settings({ nmap_path: "/usr/bin/nmap", online_lookup_credential_alias: "env:EXISTING" }) },
-      "PATCH /api/settings": { body: settings({ nmap_path: "/opt/nmap/bin/nmap" }) },
+      "GET /api/settings": { body: settings({ zap_path: "/usr/bin/zap", online_lookup_credential_alias: "env:EXISTING" }) },
+      "PATCH /api/settings": { body: settings({ zap_path: "/opt/zap/zap.jar" }) },
     });
     renderAt("/integrations");
     const u = userEvent.setup();
 
-    const nmapInput = await screen.findByLabelText("Nmap path");
-    expect(nmapInput).toHaveValue("/usr/bin/nmap");
-    await u.clear(nmapInput);
-    await u.type(nmapInput, "/opt/nmap/bin/nmap");
+    const zapInput = await screen.findByLabelText("ZAP path");
+    expect(zapInput).toHaveValue("/usr/bin/zap");
+    await u.clear(zapInput);
+    await u.type(zapInput, "/opt/zap/zap.jar");
     await u.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(calls.some((c) => c.method === "PATCH" && c.path === "/api/settings")).toBe(true));
     const patchCall = calls.find((c) => c.method === "PATCH" && c.path === "/api/settings")!;
     const body = patchCall.body as { integrations: Record<string, string> };
-    expect(body.integrations.nmap_path).toBe("/opt/nmap/bin/nmap");
+    expect(body.integrations.zap_path).toBe("/opt/zap/zap.jar");
     // the credential field was left untouched, so it must not be sent as an empty-string wipe
     expect(body.integrations.online_lookup_credential_alias).toBeUndefined();
   });
@@ -274,14 +172,14 @@ describe("Integrations page", () => {
       ...base,
       "GET /api/integrations": {
         body: [
-          status({ id: "nmap", label: "nmap", status: "detected", detected_path: "/usr/bin/nmap" }),
-          status({ id: "sslyze", label: "sslyze", status: "detected", detected_path: "/usr/bin/sslyze" }),
+          status({ id: "git", label: "git", status: "detected", detected_path: "/usr/bin/git" }),
+          status({ id: "docker", label: "docker", status: "detected", detected_path: "/usr/bin/docker" }),
         ],
       },
       "GET /api/cve-catalog": { body: null },
       "GET /api/settings": { body: settings() },
-      "POST /api/integrations/nmap/selftest": {
-        body: status({ id: "nmap", status: "verified", detected_path: "/usr/bin/nmap", version: "Nmap 7.93" }),
+      "POST /api/integrations/git/selftest": {
+        body: status({ id: "git", status: "verified", detected_path: "/usr/bin/git", version: "git version 2.43.0" }),
       },
     });
     renderAt("/integrations");
@@ -289,8 +187,8 @@ describe("Integrations page", () => {
 
     // Each tool's heading is a distinct accessible name a screen-reader user can navigate by,
     // even though the self-test buttons below them share the same visible label text.
-    expect(screen.getByRole("heading", { name: "nmap" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "sslyze" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "git" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "docker" })).toBeInTheDocument();
 
     const buttons = screen.getAllByRole("button", { name: /Run self-test/ });
     expect(buttons).toHaveLength(2);

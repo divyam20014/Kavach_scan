@@ -22,9 +22,9 @@ function policy(): ScopePolicyView {
 
 function surfacePreview(): SurfaceProfilePreview {
   return {
-    problems: [], target_problems: [], nmap: null,
+    problems: [], target_problems: [],
     profile: {
-      profile_version: 1, roots: ["lab.test"], manual_hosts: 0, port_method: "auto",
+      profile_version: 1, roots: ["lab.test"], manual_hosts: 0,
       ports: { requested: [80, 443, 9999], tested: [80, 443], not_tested: { "9999": "not in scope" } },
       max_hosts: 50, probe_web: true, web_max_pages: 5, read_banners: true, tls_verify: true,
       sources: [

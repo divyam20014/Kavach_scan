@@ -1,12 +1,11 @@
-"""Turn parsed Trivy image-scan results into canonical findings (security/reliability/
-scope roadmap Phase 3, TBD-110). Mirrors `app/scanners/repo_scan/findings.py`'s own shape
-(one writer, dedup by a locally-computed fingerprint, re-observe on a second scan), but
-namespaced separately (`container_image-trivy-...` fingerprints, `container_image_trivy`
-category) so a package/CVE found in a project's repository and the same package/CVE found
-in its built image are never silently merged into one finding across two different scan
-modules -- Trivy's own `Target` field already embeds the image reference (confirmed
-directly, TBD-110: `"alpine:3.18 (alpine 3.18.12)"`), so the dedup key below already
-differentiates by image without any extra field.
+"""Turn the custom dependency scanner's results into canonical findings for a container
+image. Mirrors `app/scanners/repo_scan/findings.py`'s own shape (one writer, dedup by a
+locally-computed fingerprint, re-observe on a second scan), but namespaced separately
+(`container_image-dependency-...` fingerprints, `container_image_dependency` category) so
+a package/CVE found in a project's repository and the same package/CVE found in its built
+image are never silently merged into one finding across two different scan modules -- the
+image reference itself is embedded in the dedup key alongside the usual package/CVE/file
+components.
 
 No `Asset` records are created here (same reasoning as `RepoScanFindingWriter`): a package
 name/version is not a network-reachable asset the way a URL is.
@@ -19,15 +18,16 @@ import logging
 from collections.abc import Iterator
 
 from app.core.redaction import redact_text
-from app.models.common import Confidence, new_id
-from app.models.finding import DedupEvent, Finding, FindingSource, StandardMapping
-from app.scanners.repo_scan.trivy_adapter import TrivyFinding
-from app.standards.cwe import CWE_CATALOG_VERSION, cwe_title
+from app.models.common import new_id
+from app.models.finding import DedupEvent, Finding, FindingSource
+from app.scanners.repo_scan.dependency_scanner import DependencyFinding
 from app.storage.repository import StorageRepository
 
 log = logging.getLogger("app.scanners.container_image")
 PAGE = 200
 MAX_EXISTING = 20_000
+
+DEPENDENCIES_ENGINE = "built-in dependency scanner"
 
 
 def _iter_findings(repo: StorageRepository, project_id: str) -> Iterator[Finding]:
@@ -38,24 +38,6 @@ def _iter_findings(repo: StorageRepository, project_id: str) -> Iterator[Finding
         offset += PAGE
         if offset >= page.total:
             return
-
-
-def _cwe_mappings(cwe_ids: list[int], rationale: str) -> list[StandardMapping]:
-    mappings: list[StandardMapping] = []
-    for cwe_id in cwe_ids:
-        title = cwe_title(cwe_id)
-        if title:
-            mappings.append(
-                StandardMapping(
-                    catalog="cwe",
-                    catalog_version=CWE_CATALOG_VERSION,
-                    entry_id=f"CWE-{cwe_id}",
-                    title=title,
-                    rationale=rationale,
-                    confidence=Confidence.PROBABLE,
-                )
-            )
-    return mappings
 
 
 class ContainerImageFindingWriter:
@@ -69,18 +51,14 @@ class ContainerImageFindingWriter:
         self.created: list[str] = []
         self.reobserved: list[str] = []
 
-    def write_trivy(self, f: TrivyFinding, *, tool_version: str) -> str:
-        raw = f"{self.project_id}|container_image-trivy-{f.fingerprint_key}"
+    def write_dependency_cve(self, f: DependencyFinding, *, image: str) -> str:
+        raw = f"{self.project_id}|container_image-dependency-{image}-{f.fingerprint_key}"
         fp = hashlib.sha256(raw.encode("utf-8")).hexdigest()
         source = FindingSource(
-            tool="Trivy",
-            tool_version=tool_version,
-            rule_id=f.vulnerability_id,
+            tool=DEPENDENCIES_ENGINE,
+            tool_version="",
+            rule_id=f.cve_id,
             scan_id=self.scan_id,
-            original_severity=f.severity_raw,
-        )
-        remediation = (
-            f"Upgrade {f.pkg_name} to {f.fixed_version}" if f.fixed_version else "No fix available"
         )
         existing_id = self._existing.get(fp)
         if existing_id is not None:
@@ -109,25 +87,26 @@ class ContainerImageFindingWriter:
             project_id=self.project_id,
             scan_id=self.scan_id,
             fingerprint=fp,
-            title=(f.title or f.vulnerability_id)[:200],
+            title=f"{f.cve_id}: {f.pkg_name} {f.pkg_version}"[:200],
             summary=redact_text(
-                f"{f.vulnerability_id}: {f.pkg_name} {f.installed_version} ({f.status})",
+                f"{f.cve_id} listed for {f.pkg_name} {f.affected_range} ({f.match_kind} "
+                f"match) in image {image}",
                 max_chars=2000,
             ),
             technical_detail=redact_text(
-                f"{f.title}\n\nPackage: {f.pkg_name} {f.installed_version}\n"
-                f"Fixed in: {f.fixed_version or 'no fix available'}\nImage: {f.target}",
+                f"Image: {image}\nPackage: {f.pkg_name} {f.pkg_version} ({f.ecosystem})\n"
+                f"File: {f.source_file}\nAffected range: {f.affected_range}\nCatalog: "
+                f"{f.catalog_id} {f.catalog_version} (imported {f.catalog_date})",
                 max_chars=19_000,
             ),
-            category="container_image_trivy",
-            component=f"{f.pkg_name}@{f.installed_version}"[:200],
+            category="container_image_dependency",
+            component=f"{f.pkg_name}@{f.pkg_version}"[:200],
             severity=f.severity,
             confidence=f.confidence,
-            cwe_ids=f.cwe_ids,
-            mappings=_cwe_mappings(f.cwe_ids, "Weakness category reported directly by Trivy"),
-            remediation=redact_text(remediation, max_chars=4000),
-            references=[r for r in f.references if r.startswith(("http://", "https://"))][:50],
-            rule_id=f.vulnerability_id[:200],
+            cwe_ids=[],
+            mappings=[],
+            references=list(f.references)[:50],
+            rule_id=f.cve_id[:200],
             sources=[source],
         )
         self.repo.create_finding(finding)

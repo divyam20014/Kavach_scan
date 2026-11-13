@@ -89,7 +89,7 @@ export function WebScanOptions({ value, onChange, limits }: { value: WebOptions;
               <Switch label="Respect robots.txt while crawling" checked={value.respect_robots} onChange={(e) => set("respect_robots", e.currentTarget.checked)} />
               <Switch label="Verify TLS certificates while crawling" checked={value.tls_verify} onChange={(e) => set("tls_verify", e.currentTarget.checked)} />
               <Switch label="CORS check (1 request per origin)" checked={value.check_cors} onChange={(e) => set("check_cors", e.currentTarget.checked)} />
-              <Switch label="Run sslyze/testssl.sh if installed" checked={value.run_tls_tool} onChange={(e) => set("run_tls_tool", e.currentTarget.checked)} />
+              <Switch label="Probe TLS protocol support (built-in, no external tool)" checked={value.run_tls_tool} onChange={(e) => set("run_tls_tool", e.currentTarget.checked)} />
               <NumberInput label={`Max pages (project limit ${limits.pages})`} min={1} max={limits.pages} value={value.max_pages} allowDecimal={false}
                 onChange={(v) => set("max_pages", typeof v === "number" ? v : "")} placeholder={String(limits.pages)} />
               <NumberInput label={`Max depth (project limit ${limits.depth})`} min={0} max={limits.depth} value={value.max_depth} allowDecimal={false}
@@ -137,7 +137,7 @@ export function WebScanOptions({ value, onChange, limits }: { value: WebOptions;
 }
 
 export function WebProfileSummary({ preview }: { preview: WebProfilePreview }) {
-  const { profile, problems, tls_tools } = preview;
+  const { profile, problems } = preview;
   return (
     <Stack gap="xs">
       {problems.length > 0 && (
@@ -145,12 +145,12 @@ export function WebProfileSummary({ preview }: { preview: WebProfilePreview }) {
           {problems.map((p) => <Text size="sm" key={p}>✕ {p}</Text>)}
         </Alert>
       )}
-      <ProfileView profile={profile} tlsTools={tls_tools} />
+      <ProfileView profile={profile} />
     </Stack>
   );
 }
 
-export function ProfileView({ profile, tlsTools }: { profile: WebScanProfile; tlsTools?: string[] }) {
+export function ProfileView({ profile }: { profile: WebScanProfile }) {
   const enabled = profile.checks.filter((c) => c.enabled);
   const disabled = profile.checks.filter((c) => !c.enabled);
   const b = profile.budgets;
@@ -171,7 +171,6 @@ export function ProfileView({ profile, tlsTools }: { profile: WebScanProfile; tl
         {b.max_requests_per_target} requests per target · {Math.round(b.max_duration_seconds / 60)} min · {Math.round(b.max_response_bytes / 1024)} KB per response ·{" "}
         {b.max_redirects} redirects
       </Text>
-      {tlsTools && <Text size="sm">TLS tools detected: {tlsTools.length ? tlsTools.join(", ") : "none (protocol/cipher checks will be reported as skipped)"}</Text>}
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
         <div>
           <Title order={3} size="h6">Enabled checks ({enabled.length})</Title>

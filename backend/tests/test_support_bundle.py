@@ -136,13 +136,7 @@ def test_bundle_carries_version_storage_and_integration_info(
     assert diag["ready"] is True
     integrations = json.loads(files["integrations.json"])
     assert {i["id"] for i in integrations} == {
-        "nmap",
-        "sslyze",
-        "testssl.sh",
         "zap",
-        "semgrep",
-        "gitleaks",
-        "trivy",
         "docker",
         "git",
     }

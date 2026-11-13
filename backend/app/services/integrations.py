@@ -16,9 +16,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
-from app.integrations.nmap import NmapSpec, detect_nmap
 from app.integrations.process import ProcessPolicyError, find_executable, run_process
-from app.integrations.tls_tools import TlsToolSpec, detect_tls_tools
 from app.integrations.zap import (
     SELFTEST_TIMEOUT_SECONDS as _ZAP_SELFTEST_TIMEOUT_SECONDS,
 )
@@ -34,60 +32,26 @@ from app.storage.repository import StorageRepository
 
 IntegrationStatusValue = Literal["not_configured", "not_found", "detected", "verified", "error"]
 TOOL_IDS: tuple[str, ...] = (
-    "nmap",
-    "sslyze",
-    "testssl.sh",
     "zap",
-    "semgrep",
-    "gitleaks",
-    "trivy",
     "docker",
     "git",
 )
 
 _CAPABILITIES: dict[str, str] = {
-    "nmap": "Bounded TCP connect port/service mapping for the attack surface mapper "
-    "(Module 6.2) — TCP connect only, never raw sockets or stealth scans.",
-    "sslyze": "TLS protocol/cipher detail for the web scanner's certificate checks "
-    "(Module 5.3). Preferred over testssl.sh when both are available.",
-    "testssl.sh": "TLS protocol/cipher detail for the web scanner's certificate checks "
-    "(Module 5.3). Used when sslyze is unavailable.",
     "zap": "OWASP ZAP for deep web application DAST (detection/self-test only in this "
     "release — Automation-Framework-driven scanning is a separate, later increment).",
-    "semgrep": "Semgrep Community Edition for static source-code security analysis "
-    "(roadmap Phase 2, detection/self-test only in this release — repository-scan job "
-    "wiring is a separate, later increment).",
-    "gitleaks": "Gitleaks for repository secret scanning (roadmap Phase 2, detection/"
-    "self-test only in this release — repository-scan job wiring is a separate, later "
-    "increment).",
-    "trivy": "Trivy for dependency/supply-chain vulnerability scanning (roadmap Phase 2, "
-    "detection/self-test only in this release — repository-scan job wiring, including "
-    "explicit operator consent to the vulnerability database's own first-time download, "
-    "is a separate, later increment).",
-    "docker": "Docker, as an optional per-engine alternative to a locally installed "
-    "Semgrep/Gitleaks/Trivy (roadmap Phase 2, TBD-090) — detection/self-test only in this "
-    "release; running a scan via a container is a separate, later increment. Self-test "
-    "requires the Docker daemon to actually be reachable, not just the CLI installed.",
+    "docker": "Docker, used by the container image scanner to create and export an "
+    "already-pulled image's filesystem (`docker create`/`docker export`) so its "
+    "application-level dependency manifests can be checked against the local CVE "
+    "catalog. Self-test requires the daemon to actually be reachable, not just the CLI "
+    "installed.",
     "git": "Git, for cloning a repository from an operator-supplied URL as an alternative "
-    "to a local filesystem path for the repository scanner (TBD-096) — detection/self-test "
-    "only in this release; actually cloning a repository is a separate, later increment.",
+    "to a local filesystem path for the repository scanner.",
 }
 _TROUBLESHOOTING: dict[str, str] = {
-    "nmap": "Install Nmap and ensure it is on PATH, or set an explicit path in Settings. "
-    "If Nmap is missing, port/service checks fall back to a built-in TCP connect probe.",
-    "sslyze": "Install sslyze (`pip install sslyze`) or set an explicit path in Settings. "
-    "If neither TLS tool is available, protocol/cipher checks are reported skipped.",
-    "testssl.sh": "Install testssl.sh (a bash script; not native on Windows — use WSL) or set "
-    "an explicit path in Settings.",
     "zap": "Install OWASP ZAP (https://www.zaproxy.org/download/) and a Java runtime, then "
     "set the ZAP install directory (or a specific zap-*.jar) in Settings if it is not one of "
     "the common install locations already checked.",
-    "semgrep": "Install Semgrep (`pip install semgrep`) and ensure it is on PATH, or set an "
-    "explicit path in Settings.",
-    "gitleaks": "Install Gitleaks (https://github.com/gitleaks/gitleaks) and ensure it is on "
-    "PATH, or set an explicit path in Settings.",
-    "trivy": "Install Trivy (https://github.com/aquasecurity/trivy) and ensure it is on "
-    "PATH, or set an explicit path in Settings.",
     "docker": "Install Docker (https://www.docker.com/) and ensure the daemon is running. "
     "A 'detected' Docker CLI with a self-test error usually means the daemon is not "
     "reachable (Docker Desktop not started).",
@@ -123,13 +87,7 @@ class IntegrationStatus:
 
 def _configured_path(settings: IntegrationsSettings, tool_id: str) -> str:
     return {
-        "nmap": settings.nmap_path,
-        "sslyze": settings.sslyze_path,
-        "testssl.sh": settings.testssl_path,
         "zap": settings.zap_path,
-        "semgrep": settings.semgrep_path,
-        "gitleaks": settings.gitleaks_path,
-        "trivy": settings.trivy_path,
         "docker": settings.docker_path,
         "git": settings.git_path,
     }[tool_id]
@@ -145,21 +103,6 @@ def _detect_path(tool_id: str, configured: str) -> str:
         return installation.jar_path if installation else ""
     if configured:
         return configured if Path(configured).is_file() else ""
-    if tool_id == "nmap":
-        spec = detect_nmap()
-        return spec.executable if spec else ""
-    if tool_id == "semgrep":
-        # Semgrep registers a normal PATH executable (a pip console-script entry point),
-        # unlike ZAP -- plain PATH lookup, same as nmap.
-        return find_executable(["semgrep"]) or ""
-    if tool_id == "gitleaks":
-        # Gitleaks ships as a single static binary an operator places on PATH themselves
-        # (no package-manager console-script, no ZAP-style jar-hunting) -- plain PATH lookup.
-        return find_executable(["gitleaks"]) or ""
-    if tool_id == "trivy":
-        # Trivy ships as a single static binary an operator places on PATH themselves,
-        # same as Gitleaks -- plain PATH lookup.
-        return find_executable(["trivy"]) or ""
     if tool_id == "docker":
         # The Docker CLI is a normal PATH executable -- plain PATH lookup, same as the
         # others. Detection alone never confirms the daemon is reachable: that is what
@@ -168,9 +111,7 @@ def _detect_path(tool_id: str, configured: str) -> str:
     if tool_id == "git":
         # Git is a normal PATH executable -- plain PATH lookup, same as the others.
         return find_executable(["git"]) or ""
-    found = detect_tls_tools()
-    match = next((t for t in found if t.name == tool_id), None)
-    return match.executable if match else ""
+    raise UnknownIntegrationError(tool_id)
 
 
 def _last_use(repo: StorageRepository, tool_id: str) -> ToolUsage | None:
@@ -231,16 +172,7 @@ class UnknownIntegrationError(ValueError):
     pass
 
 
-def _version_args(tool_id: str, executable: str) -> list[str]:
-    if tool_id == "nmap":
-        return NmapSpec(executable).version_argv()[1:]
-    if tool_id == "semgrep":
-        return ["--version"]
-    if tool_id == "gitleaks":
-        # Gitleaks has no `--version` flag; version is printed by its own `version` subcommand.
-        return ["version"]
-    if tool_id == "trivy":
-        return ["--version"]
+def _version_args(tool_id: str) -> list[str]:
     if tool_id == "docker":
         # Confirmed directly: this single command proves both the CLI works AND the
         # daemon is actually reachable -- `.Server` is only populated by a real daemon
@@ -249,7 +181,7 @@ def _version_args(tool_id: str, executable: str) -> list[str]:
         return ["version", "--format", "{{.Server.Version}}"]
     if tool_id == "git":
         return ["--version"]
-    return TlsToolSpec(tool_id, executable).version_args()
+    raise UnknownIntegrationError(tool_id)
 
 
 def _zap_selftest(
@@ -325,7 +257,7 @@ def run_selftest(repo: StorageRepository, tool_id: str) -> IntegrationStatus:
         return _zap_selftest(repo, base, configured)
     try:
         result = run_process(
-            [detected, *_version_args(tool_id, detected)],
+            [detected, *_version_args(tool_id)],
             allowed_executables=[detected],
             cwd=repo.diagnostics_temp_dir(),
             timeout=_SELFTEST_TIMEOUT_SECONDS,

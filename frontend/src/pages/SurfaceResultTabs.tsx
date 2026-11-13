@@ -59,7 +59,7 @@ export function SurfaceSummaryPanel({ scan, ready }: { scan: ScanJob; ready: boo
           </SimpleGrid>
           <Card withBorder component="section" aria-labelledby="ports-h">
             <Title order={2} size="h4" id="ports-h" mb="sm">Port coverage</Title>
-            <Text size="sm">Method: <strong>{s.port_method}</strong>{s.tool_versions.nmap ? ` (${s.tool_versions.nmap})` : " (TCP connect)"}</Text>
+            <Text size="sm">Method: <strong>TCP connect</strong></Text>
             <Text size="sm">Tested: {s.ports_tested.join(", ") || "none"}</Text>
             {Object.keys(s.ports_not_tested).length > 0 && (
               <Text size="sm" c="dimmed">Not tested: {Object.entries(s.ports_not_tested).map(([p, w]) => `${p} (${w})`).join("; ")}</Text>

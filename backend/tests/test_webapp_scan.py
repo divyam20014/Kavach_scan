@@ -11,10 +11,8 @@ Acceptance criteria covered here:
 from __future__ import annotations
 
 import json
-import sys
 import time
 from collections.abc import Iterator
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -22,7 +20,7 @@ import pytest
 from app.core.errors import ValidationFailedError
 from app.core.settings import RuntimeSettings
 from app.integrations.http_client import HttpClientConfig, PinnedHttpTransport
-from app.integrations.tls_tools import TlsToolSpec
+from app.integrations.tls_probe import TlsProbeReport
 from app.jobs.manager import JobManager, StartScanRequest
 from app.models.common import ScanModule, ScanState
 from app.models.finding import Finding
@@ -54,7 +52,7 @@ def _manager(
     return JobManager(
         repo,
         settings,
-        runners={ScanModule.WEB_APP: runner or WebAppRunner(tls_tools=lambda: [])},
+        runners={ScanModule.WEB_APP: runner or WebAppRunner()},
         resolver_factory=MapResolver,
     )
 
@@ -443,7 +441,7 @@ def test_certificate_checks(
         pid = repo.create_project(lab_project([port], schemes=["https"])).project_id
         done = _scan(
             repo,
-            _manager(repo, settings, _tls_runner(pki, tls_tools=lambda: [])),
+            _manager(repo, settings, _tls_runner(pki)),
             pid,
             [f"https://lab.test:{port}/"],
             tls_verify=kind == "valid",
@@ -471,41 +469,29 @@ def test_certificate_checks(
         assert _output(repo, pid, done.scan_id, "summary.json")["pages_fetched"] >= 1
 
 
-FAKE_SSLYZE = r"""
-import json, sys
-if "--version" in sys.argv:
-    print("sslyze 6.0.0 (fixture)")
-    sys.exit(0)
-target = sys.argv[-1]
-assert "{127.0.0.1}" in target, target  # pinned IP was passed
-ok = {"status": "COMPLETED", "result": {"accepted_cipher_suites": [{"cipher_suite": {"name": "X"}}]}}
-no = {"status": "COMPLETED", "result": {"accepted_cipher_suites": []}}
-print(json.dumps({"server_scan_results": [{"scan_status": "COMPLETED", "scan_result": {
-    "ssl_2_0_cipher_suites": no, "ssl_3_0_cipher_suites": no, "tls_1_0_cipher_suites": ok,
-    "tls_1_1_cipher_suites": no, "tls_1_2_cipher_suites": ok, "tls_1_3_cipher_suites": ok}}]}))
-"""
-
-
-def test_tls_tool_adapter_runs_with_pinned_ip_and_records_version(
-    repo: StorageRepository, settings: RuntimeSettings, pki: Any, tmp_path: Path
+def test_tls_probe_adapter_reports_legacy_protocol_finding(
+    repo: StorageRepository, settings: RuntimeSettings, pki: Any
 ) -> None:
-    script = tmp_path / "fake_sslyze.py"
-    script.write_text(FAKE_SSLYZE)
-    spec = TlsToolSpec("sslyze", sys.executable, prefix=(str(script),))
     server = start_server(LabHandler, server_context(pki, "valid"))
     port = server.server_address[1]
+    probe_calls: list[tuple[str, int, str]] = []
+
+    def fake_probe(ip: str, probe_port: int, host: str) -> TlsProbeReport:
+        probe_calls.append((ip, probe_port, host))
+        return TlsProbeReport(protocols={"TLS 1.0": True, "TLS 1.2": True, "TLS 1.3": True})
+
     try:
         pid = repo.create_project(lab_project([port], schemes=["https"])).project_id
         done = _scan(
             repo,
-            _manager(repo, settings, _tls_runner(pki, tls_tools=lambda: [spec])),
+            _manager(repo, settings, _tls_runner(pki, tls_probe=fake_probe)),
             pid,
             [f"https://lab.test:{port}/"],
         )
     finally:
         server.shutdown()
         server.server_close()
-    assert done.tool_versions["sslyze"].startswith("sslyze 6.0.0")
+    assert probe_calls and probe_calls[0][0] == "127.0.0.1"  # pinned IP, not the hostname
     legacy = [f for f in _findings(repo, pid) if f.rule_id == "WEB-TLS-005"]
     assert len(legacy) == 1 and "TLS 1.0" in legacy[0].technical_detail
     coverage = {
@@ -515,19 +501,47 @@ def test_tls_tool_adapter_runs_with_pinned_ip_and_records_version(
     assert ("WEB-TLS-006", "observation") in coverage
 
 
-def test_failing_tls_tool_is_an_error_not_a_pass(
-    repo: StorageRepository, settings: RuntimeSettings, pki: Any, tmp_path: Path
+def test_tls_probe_adapter_passes_when_no_legacy_protocol_offered(
+    repo: StorageRepository, settings: RuntimeSettings, pki: Any
 ) -> None:
-    script = tmp_path / "broken.py"
-    script.write_text("import sys\nprint('garbage output')\n")
-    spec = TlsToolSpec("sslyze", sys.executable, prefix=(str(script),))
     server = start_server(LabHandler, server_context(pki, "valid"))
     port = server.server_address[1]
+
+    def fake_probe(ip: str, probe_port: int, host: str) -> TlsProbeReport:
+        return TlsProbeReport(protocols={"TLS 1.2": True, "TLS 1.3": True})
+
     try:
         pid = repo.create_project(lab_project([port], schemes=["https"])).project_id
         done = _scan(
             repo,
-            _manager(repo, settings, _tls_runner(pki, tls_tools=lambda: [spec])),
+            _manager(repo, settings, _tls_runner(pki, tls_probe=fake_probe)),
+            pid,
+            [f"https://lab.test:{port}/"],
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    coverage = {
+        (r["rule_id"], r["outcome"])
+        for r in _output(repo, pid, done.scan_id, "coverage.json")["results"]
+    }
+    assert ("WEB-TLS-005", "pass") in coverage
+
+
+def test_tls_probe_adapter_is_an_error_not_a_pass_when_nothing_could_be_tested(
+    repo: StorageRepository, settings: RuntimeSettings, pki: Any
+) -> None:
+    server = start_server(LabHandler, server_context(pki, "valid"))
+    port = server.server_address[1]
+
+    def fake_probe(ip: str, probe_port: int, host: str) -> TlsProbeReport:
+        return TlsProbeReport(protocols={}, notes=["connection error"])
+
+    try:
+        pid = repo.create_project(lab_project([port], schemes=["https"])).project_id
+        done = _scan(
+            repo,
+            _manager(repo, settings, _tls_runner(pki, tls_probe=fake_probe)),
             pid,
             [f"https://lab.test:{port}/"],
         )
@@ -539,3 +553,4 @@ def test_failing_tls_tool_is_an_error_not_a_pass(
         for r in _output(repo, pid, done.scan_id, "coverage.json")["results"]
     }
     assert ("WEB-TLS-005", "error") in coverage and ("WEB-TLS-005", "pass") not in coverage
+    assert ("WEB-TLS-006", "error") in coverage

@@ -89,6 +89,8 @@ NETWORK_ALLOWED = {
     APP / "integrations" / "http_client.py": {"socket", "ssl", "http.client"},
     # The TCP connect adapter (pinned IPs only, passive banner read, never sends data).
     APP / "integrations" / "tcp.py": {"socket"},
+    # The pure-Python TLS protocol prober (pinned IPs only, handshake only, no app data).
+    APP / "integrations" / "tls_probe.py": {"socket", "ssl"},
 }
 
 
