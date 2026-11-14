@@ -55,7 +55,6 @@ ID_PREFIXES = {
     "comment": "cmt",
 }
 _ID_RE = {kind: re.compile(rf"^{p}_[0-9a-f]{{32}}$") for kind, p in ID_PREFIXES.items()}
-ANY_ID_RE = re.compile(r"^(" + "|".join(ID_PREFIXES.values()) + r")_[0-9a-f]{32}$")
 
 
 def new_id(kind: str) -> str:

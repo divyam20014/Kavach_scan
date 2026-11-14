@@ -154,6 +154,3 @@ def parse_crtsh(data: Any, root: str) -> list[str]:
                 if len(names) >= MAX_RESULT_NAMES:
                     return names
     return names
-
-
-PASSIVE_SOURCES = {CrtShSource.name: CrtShSource}

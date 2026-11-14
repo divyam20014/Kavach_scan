@@ -10,7 +10,6 @@ reason code so allow/block outcomes can be audited.
 from __future__ import annotations
 
 import hashlib
-import ipaddress
 import json
 import uuid
 from collections.abc import Callable, Iterable
@@ -606,15 +605,3 @@ class ScopePolicy:
         if override is not None and self.clock() >= override.expires_at:
             out.append("The internal-target override has expired and no longer applies.")
         return out
-
-
-def network_contains_any(networks: Iterable[IPNetwork], ip: IPAddress) -> bool:
-    return any(ip.version == n.version and ip in n for n in networks)
-
-
-def is_ip_network(text: str) -> bool:
-    try:
-        ipaddress.ip_network(text, strict=False)
-        return True
-    except ValueError:
-        return False

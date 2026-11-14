@@ -49,7 +49,6 @@ STACK_SIGNATURES = [
     ("Rails exception", re.compile(r"Action Controller: Exception caught")),
 ]
 VERSION_HEADERS = ("server", "x-powered-by", "x-aspnet-version", "x-runtime")
-MAX_BODY_SNIPPET = 400
 MAX_CHECK_OPS = 40  # cap operations touched by network checks
 RATE_PROBE_LATENCY_BREAK_MS = 3000  # module-level so tests can exercise the backoff quickly
 

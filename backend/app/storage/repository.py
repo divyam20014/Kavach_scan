@@ -27,7 +27,6 @@ from app.core.settings import RuntimeSettings
 from app.models.asset import Asset
 from app.models.audit import AuditAction
 from app.models.common import (
-    ANY_ID_RE,
     Page,
     Record,
     RecordError,
@@ -1572,7 +1571,6 @@ _MODELS: dict[str, type[BaseModel]] = {
     "cve_catalog": CveCatalogRecord,
 }
 assert set(_MODELS) | {"audit"} == set(CURRENT_VERSIONS)  # noqa: S101 - import-time consistency check
-ID_PATTERN = ANY_ID_RE
 RecordKind = Literal[
     "project", "scan", "asset", "finding", "evidence", "import", "report", "settings"
 ]

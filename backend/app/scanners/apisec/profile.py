@@ -17,7 +17,6 @@ from pydantic import Field, StringConstraints, field_validator
 
 from app.models.common import StrictModel
 
-PROFILE_VERSION = 1
 MAX_SELECTED_OPS = 500
 MAX_IDENTITIES = 4
 MAX_OBJECT_IDS = 20
@@ -124,34 +123,6 @@ def validate_parameters(params: dict[str, Any]) -> list[str]:
     if active and not parsed.risk_ack:
         problems.append("active checks require risk acknowledgement (risk_ack=true)")
     return problems
-
-
-class CheckPlan(StrictModel):
-    group: str
-    label: str
-    kind: Literal["passive", "probe", "active", "tool"]
-    rule_ids: list[str]
-    enabled: bool
-    reason: str = ""
-
-
-class ApiScanProfile(StrictModel):
-    profile_version: int = PROFILE_VERSION
-    catalog_version: str
-    import_id: str
-    inventory_only: bool
-    server_url: str
-    server_in_scope: bool
-    operations_total: int
-    operations_selected: int
-    auth_aliases: list[str]
-    checks: list[CheckPlan]
-    idor_ready: bool
-    idor_skip_reason: str
-    mass_write_ready: bool
-    mass_write_skip_reason: str
-    rate_probe_ready: bool
-    limitations: list[str]
 
 
 LIMITATIONS = [

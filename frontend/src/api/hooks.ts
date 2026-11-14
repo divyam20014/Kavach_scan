@@ -4,7 +4,6 @@ import type {
   Asset,
   EventPage,
   KillSwitchState,
-  ManagerStatus,
   ModuleAvailability,
   ScanDetail,
   ScanParams,
@@ -25,7 +24,6 @@ import type {
   AppSettings,
   AuditPage,
   BackupPreviewResponse,
-  CatalogView,
   CveCatalogMetadata,
   IntegrationStatus,
   DashboardSummary,
@@ -44,7 +42,6 @@ import type {
   ReportPreviewResponse,
   ReportSummary,
   RestoreResponse,
-  RiskFormula,
   ScanJob,
   ScopePreviewRequest,
   ScopePreviewResponse,
@@ -152,14 +149,6 @@ export function useUnmergeFinding(projectId: string, findingId: string) {
   });
 }
 
-export function useCatalogs() {
-  return useQuery({ queryKey: ["standards-catalogs"], queryFn: () => api.get<CatalogView[]>("/api/standards/catalogs") });
-}
-
-export function useRiskFormula() {
-  return useQuery({ queryKey: ["risk-formula"], queryFn: () => api.get<RiskFormula>("/api/risk-formula") });
-}
-
 export function useAudit(query: { project_id?: string; target_id?: string; offset?: number; limit?: number }) {
   return useQuery({ queryKey: ["audit", query], queryFn: () => api.get<AuditPage>("/api/audit", query) });
 }
@@ -254,10 +243,6 @@ const enc = encodeURIComponent;
 
 export function useModules() {
   return useQuery({ queryKey: ["modules"], queryFn: () => api.get<ModuleAvailability[]>("/api/jobs/modules") });
-}
-
-export function useJobStatus() {
-  return useQuery({ queryKey: ["job-status"], queryFn: () => api.get<ManagerStatus>("/api/jobs/status"), refetchInterval: 5000 });
 }
 
 export function useKillSwitch() {

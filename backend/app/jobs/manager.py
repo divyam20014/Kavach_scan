@@ -43,7 +43,7 @@ from app.core.redaction import redact_text
 from app.core.settings import RuntimeSettings
 from app.integrations.dns import default_resolver_factory
 from app.jobs.context import JobContext, JobStop, RunResult
-from app.jobs.states import ACTIVE, InvalidTransitionError, check_transition, is_terminal
+from app.jobs.states import InvalidTransitionError, check_transition, is_terminal
 from app.models.audit import AuditAction
 from app.models.common import Name, ScanModule, ScanState, StrictModel, new_id, utc_now
 from app.models.scan import CounterName, ParamValue, ScanJob
@@ -54,7 +54,6 @@ from app.scope.engine import (
     require_active_authorization,
     scope_hash,
 )
-from app.scope.guard import ResolutionError
 from app.storage.errors import StorageError
 from app.storage.repository import StorageRepository
 
@@ -78,13 +77,6 @@ class JobRejectedError(AppError):
     def __init__(self, code: str, message: str, details: list[ErrorDetail] | None = None) -> None:
         super().__init__(message, details=details)
         self.code = code
-
-
-class NoResolver:
-    """Resolver that fails every lookup closed (tests and network-free modules)."""
-
-    def resolve(self, host: str) -> list[str]:
-        raise ResolutionError("DNS resolution is not available in this build")
 
 
 class StartScanRequest(StrictModel):
@@ -770,6 +762,3 @@ def default_runners(
     if settings.enable_selftest_jobs:
         runners[ScanModule.SELF_TEST] = SelfTestRunner()
     return runners
-
-
-ACTIVE_STATES = ACTIVE

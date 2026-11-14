@@ -497,28 +497,6 @@ export interface EvidenceMetadata {
   blob_size: number | null;
 }
 
-export interface CatalogView {
-  catalog: string;
-  version: string;
-  label: string;
-  source: string;
-  imported_at: string;
-  entry_count: number;
-  coverage_note: string;
-}
-
-export interface RiskFormula {
-  formula: string;
-  severity_points: Record<Severity, number>;
-  confidence_multiplier: Record<Confidence, number>;
-  asset_criticality_bonus: Record<string, number>;
-  exposure_bonus: { has_url: number; no_url: number };
-  verification_bonus: Record<string, number>;
-  tier_bands: Record<string, number>;
-  needs_review_tier_ceiling: string;
-  notes: string;
-}
-
 export interface Asset {
   asset_id: string;
   project_id: string;
@@ -596,15 +574,6 @@ export interface ModuleAvailability {
   label: string;
   available: boolean;
   reason: string;
-}
-
-export interface ManagerStatus {
-  running: boolean;
-  active_jobs: string[];
-  queued_jobs: number;
-  max_active_jobs: number;
-  max_queued_jobs: number;
-  kill_switch_engaged: boolean;
 }
 
 export interface KillSwitchState {
