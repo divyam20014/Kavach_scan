@@ -9,6 +9,7 @@ import { PageHeader } from "../components/PageHeader";
 import { ErrorAlert, QueryState } from "../components/QueryState";
 import { ScanStateLabel } from "../components/StatusLabel";
 import { formatDateTime, humanize } from "../lib/format";
+import { CodeGuardReportTab } from "./CodeGuardReport";
 import { CodeGuardApiTab, CodeGuardCompareTab, CodeGuardCoverageTab, CodeGuardFindingsTab, CodeGuardSummaryPanel } from "./CodeGuardResult";
 import { RepoScanSummaryPanel, WebCoverageTab, WebFindingsTab, WebPagesTab, WebSummaryPanel, WebWarningsPanel } from "./ScanResultTabs";
 import { SurfaceChangesTab, SurfaceCoverageTab, SurfaceFindingsTab, SurfaceHostsTab, SurfaceOriginsTab, SurfaceSummaryPanel } from "./SurfaceResultTabs";
@@ -138,6 +139,7 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
             {hasResults && !isRepoScan && <Tabs.Tab value="coverage">Coverage</Tabs.Tab>}
             {isCodeGuard && <Tabs.Tab value="api">API inventory</Tabs.Tab>}
             {isCodeGuard && <Tabs.Tab value="compare">Compare</Tabs.Tab>}
+            {isCodeGuard && <Tabs.Tab value="report">Report</Tabs.Tab>}
           </Tabs.List>
           <Tabs.Panel value="summary" pt="md">
             <Stack gap="md">
@@ -221,6 +223,7 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
           )}
           {isCodeGuard && (<Tabs.Panel value="api" pt="md"><CodeGuardApiTab scan={scan} ready={resultsReady} /></Tabs.Panel>)}
           {isCodeGuard && (<Tabs.Panel value="compare" pt="md"><CodeGuardCompareTab scan={scan} /></Tabs.Panel>)}
+          {isCodeGuard && (<Tabs.Panel value="report" pt="md"><CodeGuardReportTab scan={scan} ready={resultsReady} /></Tabs.Panel>)}
         </Tabs>
       </Stack>
 

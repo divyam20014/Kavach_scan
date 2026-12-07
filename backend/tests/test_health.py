@@ -25,6 +25,9 @@ SYSTEM_ROUTES = {
     "/api/codeguard/custom-rules/{rule_id}/enabled",
     "/api/codeguard/custom-rules/{rule_id}/rollback",
     "/api/codeguard/engines",
+    "/api/projects/{project_id}/scans/{scan_id}/codeguard/report",
+    "/api/projects/{project_id}/scans/{scan_id}/codeguard/report/preview",
+    "/api/projects/{project_id}/scans/{scan_id}/codeguard/reports",
     "/api/codeguard/rules",
     "/api/codeguard/rules/lab",
     "/api/codeguard/rules/test",
@@ -149,6 +152,9 @@ SCAN_WRITE_ROUTES = {
     ("/api/projects/{project_id}/scans", "post"),
     ("/api/projects/{project_id}/scans/{scan_id}/cancel", "post"),
     ("/api/projects/{project_id}/scans/{scan_id}/retry", "post"),
+    # Report generation over an existing scan; these never start a scan.
+    ("/api/projects/{project_id}/scans/{scan_id}/codeguard/report", "post"),
+    ("/api/projects/{project_id}/scans/{scan_id}/codeguard/report/preview", "post"),
 }
 
 

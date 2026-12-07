@@ -950,6 +950,10 @@ class StorageRepository:
         "findings.csv",
         "assets.json",
         "assets.csv",
+        "codeguard-report.html",
+        "codeguard-report.pdf",
+        "codeguard-report.json",
+        "codeguard-report.csv",
     }
 
     def write_report_file(self, project_id: str, report_id: str, name: str, data: bytes) -> str:

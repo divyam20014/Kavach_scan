@@ -25,8 +25,8 @@ code. CodeGuard therefore runs on the existing filesystem storage, `JobManager`,
 | 10 | AST + taint | **Tested**. Interprocedural: Python only, name-based call resolution. |
 | 11 | API inventory | **Tested** (inventory, auth, authz evidence, uploads, outbound calls, rate-limit hints). |
 | 12 | Correlation / FP mgmt | **Tested**: stable fingerprints, dedupe, inline suppression requiring a reason, unauthenticated-reachability severity bump, reopen-on-reappearance, analyst FP/accepted-risk preserved across rescans. |
-| 13 | Frontend | **Partial / Tested**: `/codeguard` (KPIs from real records, start form with engines/exclusions/history/authorization, limitations), `/codeguard/rules` (catalog, detail drawer, rule lab, snippet tester), CodeGuard tabs on the scan page (summary with partial-analysis alert and engine status, findings with source→sink trace, API inventory, coverage, compare). 4 Vitest tests. **Not implemented**: custom-rule editor, dedicated report page, finding-detail highlighting beyond the flagged/trace lines. KPI finding counts cover the first 200 findings (the page says so when truncated). |
-| 14 | Reporting + comparison | **Partial**: scan comparison API **Tested**; CodeGuard findings flow into existing reports. No dedicated CodeGuard report. |
+| 13 | Frontend | **Partial / Tested**: `/codeguard` (KPIs from real records, start form with engines/exclusions/history/authorization, limitations), `/codeguard/rules` (catalog, detail drawer, rule lab, snippet tester), CodeGuard tabs on the scan page (summary with partial-analysis alert and engine status, findings with source→sink trace, API inventory, coverage, compare). 4 Vitest tests. Report tab on the scan page (preview, generate, download). **Not implemented**: finding-detail highlighting beyond the flagged/trace lines. KPI finding counts cover the first 200 findings (the page says so when truncated). |
+| 14 | Reporting + comparison | **Partial**: scan comparison API **Tested**; CodeGuard findings flow into existing reports. **Tested**: dedicated per-scan CodeGuard report (HTML, PDF, JSON, CSV) via `POST /api/projects/{pid}/scans/{sid}/codeguard/report` (+ `/preview`, `GET …/codeguard/reports`); downloads reuse the existing report download route. Content: executive headline, severity/status counts, findings with data-flow trace and code snippets (optional), triage status from canonical findings, API inventory, coverage, limitations, input sha256 provenance. A partial analysis (failed engine, custom-rule load error) is stated first in every format; missing optional inputs are reported as unavailable rather than empty; false positives are excluded and counted. 13 backend tests, 2 Vitest tests. Not covered: report diff between two scans, scheduled/emailed reports, branding/logo, finding cap 3000 per report (stated in the report when hit). |
 | 15 | QA/security validation | **Partial**: unit/positive/negative/integration tests below. Performance measured 2026-12-07 (below); concurrency not measured. |
 | 16 | Docker/deployment docs | **Not applicable / not done.** Only this doc, assessment, limitations. |
 
@@ -75,5 +75,5 @@ then `authentication` (3.5-4.2 s) and `injection` (2.7-2.8 s); the remainder is 
 ## Next exact tasks
 2. Custom-rule editor UI.
 3. Frontend: custom-rule editor; richer finding detail.
-4. Dedicated report section; ZIP ingestion through storage.
+4. ZIP ingestion through storage.
 5. Performance measurements on small/medium/large repos.

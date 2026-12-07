@@ -972,6 +972,29 @@ export interface ReportSummary {
   asset_count: number;
   evidence_included: boolean;
   created_at: string;
+  kind?: string;
+  scan_id?: string;
+}
+
+export interface CodeGuardReportRequest {
+  title: string;
+  classification_label: string;
+  min_severity: Severity;
+  statuses: AnalystStatus[] | null;
+  include_code: boolean;
+  formats: ReportFormat[];
+}
+
+export interface CodeGuardReportPreview {
+  complete: boolean;
+  headline: string;
+  notes: string[];
+  findings_in_scan: number;
+  findings_in_report: number;
+  excluded: Record<string, number>;
+  by_severity: Record<string, number>;
+  by_status: Record<string, number>;
+  endpoints: number | null;
 }
 
 export interface BackupPreviewResponse {

@@ -37,6 +37,14 @@ _FILE_NAMES: dict[ReportFormat, str] = {
 }
 
 
+_CODEGUARD_FILE_NAMES: dict[ReportFormat, str] = {
+    "html": "codeguard-report.html",
+    "pdf": "codeguard-report.pdf",
+    "json": "codeguard-report.json",
+    "csv": "codeguard-report.csv",
+}
+
+
 class ReportFilterRequest(StrictModel):
     title: str = "VAPT Assessment Report"
     classification_label: str = "CONFIDENTIAL"
@@ -113,6 +121,8 @@ class ReportSummary(StrictModel):
     asset_count: int
     evidence_included: bool
     created_at: str
+    kind: str = ""  # "codeguard" for a per-scan CodeGuard report, empty for a project report
+    scan_id: str = ""
 
 
 def _summary(m: ReportMetadata) -> ReportSummary:
@@ -126,6 +136,8 @@ def _summary(m: ReportMetadata) -> ReportSummary:
         asset_count=len(m.asset_ids),
         evidence_included=m.evidence_included,
         created_at=m.created_at.isoformat(),
+        kind=str(m.filters.get("kind", "")),
+        scan_id=str(m.filters.get("scan_id", "")),
     )
 
 
@@ -192,7 +204,8 @@ def download_report(
     metadata = repo.get_report_metadata(project_id, report_id)
     if fmt not in metadata.formats:
         raise NotFoundError(f"this report was not generated in the {fmt} format")
-    data = repo.read_report_file(project_id, report_id, _FILE_NAMES[fmt])
+    names = _CODEGUARD_FILE_NAMES if metadata.filters.get("kind") == "codeguard" else _FILE_NAMES
+    data = repo.read_report_file(project_id, report_id, names[fmt])
     repo.audit.record(
         AuditAction.REPORT_DOWNLOADED,
         project_id=project_id,
@@ -202,7 +215,7 @@ def download_report(
     return Response(
         content=data,
         media_type=_MEDIA_TYPES[fmt],
-        headers={"Content-Disposition": f'attachment; filename="{_FILE_NAMES[fmt]}"'},
+        headers={"Content-Disposition": f'attachment; filename="{names[fmt]}"'},
     )
 
 

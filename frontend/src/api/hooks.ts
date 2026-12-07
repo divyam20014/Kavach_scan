@@ -9,6 +9,8 @@ import type {
   CustomRuleSummary,
   CustomRuleValidation,
   CodeGuardCompare,
+  CodeGuardReportPreview,
+  CodeGuardReportRequest,
   CodeGuardRule,
   CodeGuardRuleList,
   RuleLabResult,
@@ -502,6 +504,32 @@ export function useReports(projectId: string) {
     queryKey: ["reports", projectId],
     queryFn: () => api.get<ReportSummary[]>(`/api/projects/${enc(projectId)}/reports`),
     enabled: Boolean(projectId),
+  });
+}
+
+const cgReportBase = (projectId: string, scanId: string) =>
+  `/api/projects/${enc(projectId)}/scans/${enc(scanId)}/codeguard`;
+
+export function useCodeGuardReportPreview(projectId: string, scanId: string) {
+  return useMutation({
+    mutationFn: (body: CodeGuardReportRequest) =>
+      api.post<CodeGuardReportPreview>(`${cgReportBase(projectId, scanId)}/report/preview`, body),
+  });
+}
+
+export function useGenerateCodeGuardReport(projectId: string, scanId: string) {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: (body: CodeGuardReportRequest) =>
+      api.post<ReportSummary>(`${cgReportBase(projectId, scanId)}/report`, body),
+    onSuccess: invalidate,
+  });
+}
+
+export function useCodeGuardReports(projectId: string, scanId: string) {
+  return useQuery({
+    queryKey: ["reports", projectId, "codeguard", scanId],
+    queryFn: () => api.get<ReportSummary[]>(`${cgReportBase(projectId, scanId)}/reports`),
   });
 }
 
