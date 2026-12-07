@@ -1,4 +1,4 @@
-"""Source-to-sink analysis for JavaScript/TypeScript, Java, C# and PHP.
+"""Source-to-sink analysis for JavaScript/TypeScript, Java, C#, PHP and Go.
 
 This is a *lexical, intraprocedural* analysis: statements are split out of the text, variables are
 tracked per function body, and sinks are matched on the statement text. It is deliberately less
@@ -188,7 +188,39 @@ PHP = LangSpec(
     comment="//",
 )
 
-SPECS: dict[str, LangSpec] = {"javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP}
+GO = LangSpec(
+    sources=_c(r"\b(r|req|request)\.(FormValue|PostFormValue)\s*\(|\b(r|req|request)\.URL\.(Query\s*\(\)|Path|RawQuery)|"
+               r"\b(r|req|request)\.(Header\.Get|Cookie|PostForm|Form|Body)\b|\bmux\.Vars\s*\(|\bchi\.URLParam\s*\(|"
+               r"\b(c|ctx)\.(Query|Param|PostForm|DefaultQuery|DefaultPostForm|GetHeader|QueryParam|FormValue|Cookie|"
+               r"GetRawData|ShouldBind\w*|BodyParser)\s*\(|\bos\.Args\b"),
+    sinks=(
+        LexSink("sql_injection", _c(r"\.(Query|QueryRow|Exec|QueryContext|QueryRowContext|ExecContext|Raw|Prepare|PrepareContext)\s*\("),
+                "SQL execution", True),
+        LexSink("command_injection", _c(r"\bexec\.Command(Context)?\s*\("), "process execution", True),
+        LexSink("command_injection", _c(r"\bexec\.Command(Context)?\s*\(\s*(ctx\s*,\s*)?\"(sh|bash|cmd|powershell)(\.exe)?\""),
+                "shell command"),
+        LexSink("path_traversal", _c(r"\bos\.(Open|OpenFile|ReadFile|WriteFile|Remove|RemoveAll|Create|Mkdir|MkdirAll|Stat|ReadDir)\s*\(|"
+                                     r"\bioutil\.(ReadFile|WriteFile|ReadDir)\s*\(|\bhttp\.ServeFile\s*\(|\bc\.(File|FileAttachment)\s*\("),
+                "file access"),
+        LexSink("ssrf", _c(r"\bhttp\.(Get|Post|Head|PostForm|NewRequest|NewRequestWithContext)\s*\(|"
+                           r"\b(client|Client|httpClient)\.(Get|Post|Head)\s*\("), "outbound HTTP request"),
+        LexSink("xss", _c(r"\btemplate\.(HTML|JS|HTMLAttr|URL)\s*\(|\bfmt\.Fprint(f|ln)?\s*\(\s*w\b|\bw\.Write\s*\(|"
+                          r"\bio\.WriteString\s*\(\s*w\b"), "HTML response"),
+        LexSink("open_redirect", _c(r"\bhttp\.Redirect\s*\(|\bc\.Redirect\s*\("), "redirect"),
+        LexSink("ssti", _c(r"\b(template\.New\([^)]*\)|tmpl|t)\.Parse\s*\("), "template compilation",
+                needs_file=_c(r"\"(html|text)/template\"")),
+    ),
+    sanitizers=(
+        (_c(r"\bstrconv\.(Atoi|ParseInt|ParseUint|ParseFloat|ParseBool)\s*\(|\buuid\.(Parse|MustParse)\s*\("), _NUM),
+        (_c(r"\b(html|template)\.(EscapeString|HTMLEscapeString|JSEscapeString)\s*\(|\burl\.(QueryEscape|PathEscape)\s*\(|"
+            r"\bbluemonday\.\w+\(\)\.Sanitize\s*\("), frozenset({"xss", "ssti", "open_redirect", "ssrf"})),
+        (_c(r"\bfilepath\.Base\s*\(|\bpath\.Base\s*\("), frozenset({"path_traversal"})),
+    ),
+    func_start=_c(r"\bfunc\b[^{]*\{\s*$"),
+    assign=_c(rf"^\s*(?:var\s+)?({IDENT}(?:\s*,\s*{IDENT})*)\s*:?=(?!=)\s*(.+?);?\s*$"),
+)
+
+SPECS: dict[str, LangSpec] = {"go": GO, "javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP}
 INT_TYPES = re.compile(r"\b(int|long|short|double|float|decimal|bool|boolean|Integer|Long|Guid|UUID|number|Number|boolean)\b")
 CONTROL = re.compile(r"^\s*(if|for|while|switch|catch|else|return|try|do|using|lock|foreach)\b")
 
@@ -313,7 +345,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec) -> list[EngineFinding]:
         # assignment propagation
         am = spec.assign.match(stmt)
         if am is not None and not is_func:
-            lhs_names = [n.strip() for n in am.group(1).split(",")]
+            lhs_names = [n.strip() for n in am.group(1).split(",") if n.strip() not in ("_", "err")]
             rhs = am.group(2)
             t = _taint_in(rhs, spec, env)
             if t is not None:
