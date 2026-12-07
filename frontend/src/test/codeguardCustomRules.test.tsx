@@ -7,6 +7,14 @@ import type { CustomRuleDefinition, CustomRuleDetail, CustomRuleSummary } from "
 import { blankForm, definitionFromForm, formFromDefinition } from "../pages/CodeGuardCustomRules";
 import { mockApi, renderAt, VERSION } from "./utils";
 
+type User = ReturnType<typeof userEvent.setup>;
+/** Paste instead of typing: the same input event for the component, without per-key cost under load. */
+async function fill(u: User, el: HTMLElement, text: string) {
+  await u.click(el);
+  await u.paste(text);
+}
+const SLOW = { timeout: 10_000 };
+
 const base = {
   "GET /api/version": { body: VERSION },
   "GET /api/kill-switch": { body: { engaged: false, changed_at: null, reason: "", actor: "local-operator" } },
@@ -85,20 +93,20 @@ describe("custom rules card", () => {
     renderAt("/codeguard/rules");
     const u = userEvent.setup();
     await u.click(await screen.findByRole("button", { name: "New rule" }));
-    const dialog = await screen.findByRole("dialog", { name: "New custom rule" });
+    const dialog = await screen.findByRole("dialog", { name: "New custom rule" }, SLOW);
     expect(within(dialog).getByLabelText(/Rule ID/)).toHaveValue("CG-CUS-001");
 
     await u.click(within(dialog).getByRole("button", { name: "Save rule" }));
     expect(await within(dialog).findByText("Name is required")).toBeInTheDocument();
     expect(calls.some((c) => c.method === "PUT")).toBe(false);
 
-    await u.type(within(dialog).getByLabelText(/^Name/), "Debug token");
-    await u.type(within(dialog).getByLabelText(/^Pattern/), "debug_token");
-    await u.type(within(dialog).getByLabelText(/CWE numbers/), "798");
-    await u.type(within(dialog).getByLabelText(/OWASP categories/), "A07:2021-Identification and Authentication Failures");
-    await u.type(within(dialog).getByLabelText(/^Remediation/), "Use env vars.");
-    await u.type(within(dialog).getByLabelText("Fixture 1 code"), "debug_token = 'x'");
-    await u.type(within(dialog).getByLabelText("Fixture 2 code"), "x = 1");
+    await fill(u, within(dialog).getByLabelText(/^Name/), "Debug token");
+    await fill(u, within(dialog).getByLabelText(/^Pattern/), "debug_token");
+    await fill(u, within(dialog).getByLabelText(/CWE numbers/), "798");
+    await fill(u, within(dialog).getByLabelText(/OWASP categories/), "A07:2021-Identification and Authentication Failures");
+    await fill(u, within(dialog).getByLabelText(/^Remediation/), "Use env vars.");
+    await fill(u, within(dialog).getByLabelText("Fixture 1 code"), "debug_token = 'x'");
+    await fill(u, within(dialog).getByLabelText("Fixture 2 code"), "x = 1");
 
     await u.click(within(dialog).getByRole("button", { name: "Validate" }));
     expect(await within(dialog).findByText(/nested quantifier/)).toBeInTheDocument();
@@ -123,7 +131,7 @@ describe("custom rules card", () => {
     renderAt("/codeguard/rules");
     const u = userEvent.setup();
     await u.click(await screen.findByRole("button", { name: "Edit CG-CUS-001" }));
-    const dialog = await screen.findByRole("dialog", { name: "Edit CG-CUS-001" });
+    const dialog = await screen.findByRole("dialog", { name: "Edit CG-CUS-001" }, SLOW);
     expect(await within(dialog).findByLabelText(/Rule ID/)).toHaveAttribute("readonly");
     expect(within(dialog).getByLabelText(/^Pattern/)).toHaveValue("debug_token");
     await u.click(within(dialog).getByRole("button", { name: "Save rule" }));
@@ -140,7 +148,7 @@ describe("custom rules card", () => {
     renderAt("/codeguard/rules");
     const u = userEvent.setup();
     await u.click(await screen.findByRole("button", { name: "History of CG-CUS-001" }));
-    const dialog = await screen.findByRole("dialog", { name: "History of CG-CUS-001" });
+    const dialog = await screen.findByRole("dialog", { name: "History of CG-CUS-001" }, SLOW);
     expect(await within(dialog).findByText("v2 (current)")).toBeInTheDocument();
     expect(within(dialog).queryByRole("button", { name: "Roll back to version 2" })).toBeNull();
     await u.click(within(dialog).getByRole("button", { name: "Roll back to version 1" }));
@@ -158,7 +166,7 @@ describe("custom rules card", () => {
     const u = userEvent.setup();
     await u.click(await screen.findByRole("button", { name: "Delete CG-CUS-001" }));
     expect(calls.some((c) => c.method === "DELETE")).toBe(false);
-    const dialog = await screen.findByRole("dialog", { name: /Delete CG-CUS-001/ });
+    const dialog = await screen.findByRole("dialog", { name: /Delete CG-CUS-001/ }, SLOW);
     await u.click(within(dialog).getByRole("button", { name: "Delete rule" }));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE")).toBe(true));
     expect(calls.find((c) => c.method === "DELETE")!.query.get("expected_revision")).toBe("7");
@@ -173,7 +181,7 @@ describe("custom rules card", () => {
     renderAt("/codeguard/rules");
     const u = userEvent.setup();
     await u.click(await screen.findByRole("button", { name: "Import" }));
-    const dialog = await screen.findByRole("dialog", { name: "Import custom rules" });
+    const dialog = await screen.findByRole("dialog", { name: "Import custom rules" }, SLOW);
     const box = within(dialog).getByLabelText("Rule JSON");
     await u.click(box);
     await u.paste("{nope");
