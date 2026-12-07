@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 from app.codeguard.model import EngineFinding, SourceFile
 
-CATALOG_VERSION = "2026.12.1"
+CATALOG_VERSION = "2026.12.2"
 
 
 @dataclass(frozen=True)
@@ -500,7 +500,9 @@ RULES: tuple[Rule, ...] = (
 
 from app.codeguard.rules_extra import EXTRA_RULES  # noqa: E402,I001  (imports Rule/_fx defined above)
 
-RULES = RULES + EXTRA_RULES
+from app.codeguard.rules_more import MORE_RULES  # noqa: E402,I001
+
+RULES = RULES + EXTRA_RULES + MORE_RULES
 
 RULES_BY_ID = {r.id: r for r in RULES}
 
@@ -573,11 +575,15 @@ def _dotted(node: ast.AST) -> str:
     return ""
 
 
-def _apply_pycall(rule: Rule, sf: SourceFile, out: list[EngineFinding]) -> None:
+_Parsed = tuple[ast.AST, dict[str, str], list[str]]
+
+
+def _parse_py(sf: SourceFile) -> _Parsed | None:
+    """Parse one Python file once (tree, import map, lines); every pycall rule shares it."""
     try:
         tree = ast.parse(sf.text)
     except (SyntaxError, ValueError, RecursionError):
-        return
+        return None
     imports: dict[str, str] = {}
     for n in ast.walk(tree):
         if isinstance(n, ast.Import):
@@ -586,8 +592,15 @@ def _apply_pycall(rule: Rule, sf: SourceFile, out: list[EngineFinding]) -> None:
         elif isinstance(n, ast.ImportFrom) and n.module:
             for a in n.names:
                 imports[a.asname or a.name] = f"{n.module}.{a.name}"
+    return tree, imports, sf.text.splitlines()
+
+
+def _apply_pycall(rule: Rule, sf: SourceFile, out: list[EngineFinding], parsed: _Parsed | None = None) -> None:
+    parsed = parsed or _parse_py(sf)
+    if parsed is None:
+        return
+    tree, imports, lines = parsed
     call_rx = re.compile(rule.call)
-    lines = sf.text.splitlines()
     for n in ast.walk(tree):
         if not isinstance(n, ast.Call):
             continue
@@ -627,8 +640,10 @@ def _apply_pycall(rule: Rule, sf: SourceFile, out: list[EngineFinding]) -> None:
 
 def run_rules(files: list[SourceFile], rules: tuple[Rule, ...] = RULES) -> tuple[list[EngineFinding], dict[str, int]]:
     out: list[EngineFinding] = []
-    per_rule: dict[str, int] = {}
+    per_rule: dict[str, int] = {rule.id: 0 for rule in rules}
     for rule in rules:
+        if rule.kind == "pycall":
+            continue  # handled file-major below so each Python file is parsed once, not once per rule
         before = len(out)
         rx = re.compile(rule.pattern, re.M) if rule.kind in ("regex", "absent") and rule.pattern else None
         for sf in files:
@@ -636,11 +651,22 @@ def run_rules(files: list[SourceFile], rules: tuple[Rule, ...] = RULES) -> tuple
                 continue
             if rule.kind == "regex" and rx is not None:
                 _apply_regex(rule, sf, rx, out)
-            elif rule.kind == "pycall" and sf.language == "python":
-                _apply_pycall(rule, sf, out)
             elif rule.kind == "absent" and rx is not None and not rx.search(sf.text):
                 out.append(_mk(rule, sf, 1, sf.text.splitlines()[0] if sf.text else "", *_downgrade(rule, sf)))
         per_rule[rule.id] = len(out) - before
+    pycalls = [r for r in rules if r.kind == "pycall"]
+    if pycalls:
+        for sf in files:
+            if sf.language != "python":
+                continue
+            applicable = [r for r in pycalls if _rule_applies(r, sf)]
+            parsed = _parse_py(sf) if applicable else None
+            if parsed is None:
+                continue
+            for rule in applicable:
+                before = len(out)
+                _apply_pycall(rule, sf, out, parsed)
+                per_rule[rule.id] += len(out) - before
     return out, per_rule
 
 

@@ -113,6 +113,8 @@ SECURE = {
     "js/server.js": """
         const express = require('express');
         const app = express();
+        app.use(helmet());
+        app.use(rateLimit({ windowMs: 60000, max: 100 }));
         app.get('/user', authenticate, (req, res) => {
           const id = parseInt(req.query.id, 10);
           db.query('SELECT * FROM users WHERE id = ?', [id]);
