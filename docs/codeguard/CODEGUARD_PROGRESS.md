@@ -21,7 +21,7 @@ code. CodeGuard therefore runs on the existing filesystem storage, `JobManager`,
 | 6 | SAST/injection | **Tested** (Python AST taint 13 classes; lexical for JS/TS, Java, C#, PHP). |
 | 7 | Authn/authz | **Tested** for fixtures in FastAPI, Flask, Django/DRF, Express, NestJS, Spring, ASP.NET, Laravel (Symfony extractor present, lightly tested). Not detected: tenant isolation, session fixation, OTP replay/expiry. |
 | 8 | Secrets + git history | **Tested** incl. real `git log` run through the job. |
-| 9 | Dependencies + config | Config rules **Tested**. Dependencies **Partial**: reuses existing manifest parsers + local CVE catalog; skips loudly without a catalog. Not covered: pom.xml, gradle, csproj, composer, yarn/pnpm locks (existing parsers don't support them). |
+| 9 | Dependencies + config | Config rules **Tested**. Dependencies **Partial**: reuses existing manifest parsers + local CVE catalog; skips loudly without a catalog. Manifest parsers added 2026-12-07 (`manifest_parsers_ext.py`, 12 tests): yarn.lock (v1/Berry), pnpm-lock.yaml, composer.lock, pom.xml (local `<properties>` resolved), build.gradle(.kts), *.csproj, NuGet packages.lock.json. Exact versions only; ranges, unresolved properties, BOM-managed versions and malformed files are warnings. XML with DOCTYPE/ENTITY is refused. **Limit:** CVE matching is by the catalog's product name, so Maven/NuGet/Composer advisories match only where the catalog uses the same identifier; all packages still reach the SBOM. Still not parsed: `gradle.lockfile`, `packages.config`, version catalogs (`libs.versions.toml`), parent-POM/BOM version management. |
 | 10 | AST + taint | **Tested**. Interprocedural: Python only, name-based call resolution. |
 | 11 | API inventory | **Tested** (inventory, auth, authz evidence, uploads, outbound calls, rate-limit hints). |
 | 12 | Correlation / FP mgmt | **Tested**: stable fingerprints, dedupe, inline suppression requiring a reason, unauthenticated-reachability severity bump, reopen-on-reappearance, analyst FP/accepted-risk preserved across rescans. |
@@ -59,5 +59,5 @@ was evaluated.
 ## Next exact tasks
 2. Persistent custom rules via `StorageRepository` (new record type + audit), then import/export/rollback.
 3. Frontend: custom-rule editor; richer finding detail.
-4. Dedicated report section; ZIP ingestion through storage; manifest parsers for pom/gradle/csproj/composer/yarn/pnpm.
+4. Dedicated report section; ZIP ingestion through storage.
 5. Performance measurements on small/medium/large repos.

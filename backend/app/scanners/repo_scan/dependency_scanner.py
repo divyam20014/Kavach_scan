@@ -25,10 +25,41 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.models.common import Confidence, Severity
-from app.scanners.repo_scan.manifest_parsers import MANIFEST_PARSERS, ManifestPackage
+from app.scanners.repo_scan.manifest_parsers import MANIFEST_PARSERS, ManifestPackage, ParseResult
+from app.scanners.repo_scan.manifest_parsers_ext import (
+    parse_composer_lock,
+    parse_csproj,
+    parse_gradle,
+    parse_nuget_lock,
+    parse_pnpm_lock,
+    parse_pom_xml,
+    parse_yarn_lock,
+)
 from app.scanners.webapp.components import CveCatalog
 
 MAX_FILES_SCANNED = 5_000
+
+ALL_PARSERS: dict[str, Callable[[Path, str], ParseResult]] = {
+    **MANIFEST_PARSERS,
+    "yarn.lock": parse_yarn_lock,
+    "pnpm-lock.yaml": parse_pnpm_lock,
+    "composer.lock": parse_composer_lock,
+    "pom.xml": parse_pom_xml,
+    "build.gradle": parse_gradle,
+    "build.gradle.kts": parse_gradle,
+    "packages.lock.json": parse_nuget_lock,
+}
+SUFFIX_PARSERS: dict[str, Callable[[Path, str], ParseResult]] = {".csproj": parse_csproj}
+
+
+def parser_for(name: str) -> Callable[[Path, str], ParseResult] | None:
+    """The parser for a manifest file name, or None when the file is not a supported manifest."""
+    if name in ALL_PARSERS:
+        return ALL_PARSERS[name]
+    for suffix, fn in SUFFIX_PARSERS.items():
+        if name.endswith(suffix):
+            return fn
+    return None
 MAX_FINDINGS = 5_000
 SKIP_DIR_NAMES = frozenset(
     {
@@ -80,7 +111,7 @@ def _iter_manifest_files(repo_path: Path, max_files: int) -> Iterator[Path]:
     for dirpath, dirnames, filenames in os.walk(repo_path):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIR_NAMES]
         for name in sorted(filenames):
-            if name in MANIFEST_PARSERS:
+            if parser_for(name) is not None:
                 if count >= max_files:
                     return
                 count += 1
@@ -108,7 +139,9 @@ def scan(
             rel = str(path.relative_to(repo_path))
         except ValueError:
             continue
-        parser = MANIFEST_PARSERS[path.name]
+        parser = parser_for(path.name)
+        if parser is None:
+            continue
         found, parse_warnings = parser(path, rel)
         packages.extend(found)
         warnings.extend(parse_warnings)

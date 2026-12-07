@@ -7,7 +7,7 @@
   "none-detected", never "absent". "No local decorator" is not treated as proof.
 * Not detected: tenant isolation, session fixation, OTP expiry/replay, business-logic flaws, reflection-driven routing.
 * Languages not analysed: Go, Ruby, Rust, Kotlin, Swift, C/C++, Scala (listed in coverage).
-* Dependencies: depends on the locally imported advisory catalog; manifest coverage is that of the existing parsers.
+* Dependencies: depends on the locally imported advisory catalog. Parsed: requirements.txt, poetry.lock, Pipfile.lock, package-lock.json, yarn.lock, pnpm-lock.yaml, go.mod, composer.lock, pom.xml, Gradle scripts, .csproj, NuGet lock. Only exact versions are used. Advisory matching is by catalog product name, so Maven/NuGet/Composer matches need the catalog to use the same identifiers. Parent-POM/BOM-managed versions, Gradle version catalogs and Gradle variable versions are reported as skipped.
 * History: shallow clones expose only fetched commits.
 * Single-operator, loopback tool: no RBAC or tenant model.
 * Rule count (38 + Python taint families) is below the 100-rule target.

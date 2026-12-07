@@ -23,7 +23,7 @@ MAX_PACKAGES_PER_FILE = 10_000
 
 @dataclass(frozen=True)
 class ManifestPackage:
-    ecosystem: str  # "pypi" | "npm" | "go"
+    ecosystem: str  # "pypi" | "npm" | "go" | "composer" | "maven" | "nuget"
     name: str
     version: str
     source_file: str
