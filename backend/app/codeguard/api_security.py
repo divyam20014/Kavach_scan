@@ -1,0 +1,909 @@
+"""API inventory + authentication / authorization analysis.
+
+Routes are extracted per framework; each endpoint then gets an *evidence-based* verdict:
+
+  auth   : required (with the mechanism that provides it: decorator, dependency, router/blueprint
+           hook, middleware, guard, global policy) | public (intentional-looking) | none-detected
+  authz  : ownership-check | role-check | none-detected   (looked for inside the handler body)
+
+Findings are raised only when the evidence supports them, and they say what was *not* found rather
+than claiming the control is absent: "no local decorator" is never treated as proof. Global/inherited
+controls (FastAPI router/app dependencies, Flask before_request, Express `app.use`, Nest guards,
+Spring SecurityFilterChain, ASP.NET fallback policy, Laravel route groups, DRF defaults) are
+resolved first. Python frameworks use the AST; the others use a structural-lexical extractor
+(documented limitation).
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.codeguard.model import Endpoint, EngineFinding, SourceFile, TraceStep
+
+AUTH_NAME = re.compile(
+    r"(?i)(login_required|jwt_required|auth(enticat\w*|orized?|_required)?\b|current_user|get_user\b|get_current|verify_token|"
+    r"require_(auth|login|user|role|permission|scope)|oauth2|bearer|api_key|apikey|token_required|permission|IsAuthenticated|"
+    r"is_authenticated|session_required|protect\b|passport|guard|requires_auth|security|admin_required|staff_member_required)")
+ROLE_NAME = re.compile(
+    r"(?i)(is_admin|is_staff|is_superuser|has_role|has_permission|has_perm|hasRole|hasAuthority|hasAnyRole|role|roles|"
+    r"require_role|require_admin|admin_only|roles_required|admin_required|permission_required|IsAdminUser|can\(|Gate::|@Roles|RolesGuard|"
+    r"PreAuthorize|Secured|RolesAllowed|\bscopes?\b|policy|authorize\()")
+OWNER_NAME = re.compile(
+    r"(?i)(owner|tenant|organi[sz]ation_id|org_id|user_id|userId|ownerId|tenantId|created_by|belongs_to|"
+    r"check_object_permissions|has_object_permission|can_access|check_permission|assert_owner|authorize\(|"
+    r"get_object_or_404\([^)]*(user|owner)|\.user\b|current_user|request\.user|req\.user|g\.user|principal|"
+    r"Principal|User\.Identity|User\.FindFirst|currentUser|Auth::|auth\(\)|\$this->authorize)")
+PUBLIC_PATH = re.compile(
+    r"(?i)(^|/)(login|logout|signin|sign-in|signup|sign-up|register|registration|token|oauth\w*|auth|callback|health\w*|"
+    r"ready\w*|live\w*|ping|status|metrics?|docs?|openapi(\.json)?|swagger\w*|redoc|static|favicon\.ico|robots\.txt|"
+    r"webhooks?|forgot\w*|reset\w*|verify\w*|public|version|\.well-known|sitemap\.xml|index|home|about|contact|csrf)(/|$|\.)")
+SENSITIVE_PATH = re.compile(
+    r"(?i)(admin|user|account|profile|order|payment|billing|invoice|secret|config|settings|internal|manage|"
+    r"customer|member|employee|patient|document|file|upload|delete|export|report|key|token|role|permission|"
+    r"transaction|wallet|card|message|inbox)")
+ADMIN_PATH = re.compile(r"(?i)(^|/)(admin|administrator|manage|management|internal|superuser|backoffice|staff)(/|$|_)")
+ID_PARAM = re.compile(r"^(id|pk|uuid|guid|slug|(\w+[_-])?id|\w+Id|\w+_uuid|\w+_pk)$")
+DATA_ACCESS = re.compile(
+    r"(?i)(\.get\(|\.filter\(|\.filter_by\(|\.find\w*\(|\.first\(|\.one\(|\.delete\(|\.update\(|\.select\w*\(|\.execute\(|"
+    r"get_object_or_404|\.query\.|session\.get|findById|findOne|findByPk|findByIdAnd\w+|getById|\.Find\w*\(|FirstOrDefault|"
+    r"SingleOrDefault|findOrFail|::find\(|->find\(|->where\(|\.where\(|\.destroy\(|\.remove\(|\.save\()")
+RATE_LIMIT = re.compile(
+    r"(?i)(slowapi|limiter\.limit|RateLimit(er)?\b|rate_?limit|throttl|express-rate-limit|rateLimit\(|@Throttle|"
+    r"EnableRateLimiting|RateLimiter::for|throttle:|django_ratelimit|ratelimit\()")
+AUTH_ENDPOINT = re.compile(r"(?i)(login|signin|token|otp|verify|reset|forgot|password|2fa|mfa)")
+MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
+HTTP_METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
+
+
+@dataclass
+class _Route:
+    method: str
+    path: str
+    framework: str
+    file: str
+    line: int
+    handler: str
+    params: list[str] = field(default_factory=list)
+    auth_evidence: list[str] = field(default_factory=list)
+    public_evidence: str = ""
+    role_evidence: str = ""
+    owner_evidence: str = ""
+    body: str = ""
+    param_use: list[str] = field(default_factory=list)  # id params that reach a data-access call
+    notes: list[str] = field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------------- helpers
+
+def _dotted(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        b = _dotted(node.value)
+        return f"{b}.{node.attr}" if b else node.attr
+    if isinstance(node, ast.Call):
+        return _dotted(node.func)
+    return ""
+
+
+def _join_path(*parts: str) -> str:
+    segs = [p.strip("/") for p in parts if p and p.strip("/")]
+    return "/" + "/".join(segs)
+
+
+def _brace_region(lines: list[str], start: int, limit: int = 150) -> str:
+    """Text from `start` (0-based) through the matching closing brace (or `limit` lines)."""
+    depth = 0
+    seen = False
+    out: list[str] = []
+    for i in range(start, min(len(lines), start + limit)):
+        out.append(lines[i])
+        depth += lines[i].count("{") - lines[i].count("}")
+        if "{" in lines[i]:
+            seen = True
+        if seen and depth <= 0:
+            break
+    return "\n".join(out)
+
+
+# ----------------------------------------------------------------------------------- Python
+
+class _PyAnalyzer:
+    def __init__(self, files: list[SourceFile]) -> None:
+        self.files = files
+        self.trees: dict[str, ast.Module] = {}
+        self.funcs: dict[str, list[tuple[SourceFile, ast.FunctionDef | ast.AsyncFunctionDef]]] = {}
+        for sf in files:
+            try:
+                tree = ast.parse(sf.text)
+            except (SyntaxError, ValueError, RecursionError):
+                continue
+            self.trees[sf.path] = tree
+            for n in ast.walk(tree):
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    self.funcs.setdefault(n.name, []).append((sf, n))
+        self.global_auth: list[str] = []
+        self.router_deps: dict[str, list[str]] = {}  # variable -> auth evidence
+        self.router_prefix: dict[str, str] = {}
+        self.router_public: set[str] = set()
+        self.hooks: dict[str, str] = {}  # blueprint/app var -> before_request evidence
+        self.drf_default_auth = False
+        self.drf_default_open = False
+        self.django_paths: dict[str, str] = {}
+        self._scan_config()
+
+    def _is_auth_fn(self, name: str, depth: int = 0) -> bool:
+        if AUTH_NAME.search(name):
+            return True
+        cands = self.funcs.get(name.split(".")[-1], [])
+        if len(cands) == 1 and depth < 2:
+            _, fn = cands[0]
+            txt = ast.unparse(fn)
+            if re.search(r"(?i)401|403|Unauthorized|Forbidden|credentials|jwt\.decode|decode_token|verify_token|is_authenticated|"
+                         r"HTTP_401|HTTP_403|abort\(\s*40[13]", txt):
+                return True
+        return False
+
+    def _deps_of(self, call: ast.Call) -> list[str]:
+        out: list[str] = []
+        for kw in call.keywords:
+            if kw.arg == "dependencies" and isinstance(kw.value, (ast.List, ast.Tuple)):
+                for el in kw.value.elts:
+                    if isinstance(el, ast.Call) and _dotted(el.func).endswith(("Depends", "Security")) and el.args:
+                        nm = _dotted(el.args[0])
+                        if nm and self._is_auth_fn(nm):
+                            out.append(f"dependency {nm}")
+        return out
+
+    def _scan_config(self) -> None:
+        for tree in self.trees.values():
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call):
+                    fn = _dotted(n.value.func)
+                    targets = [t.id for t in n.targets if isinstance(t, ast.Name)]
+                    if fn.endswith(("FastAPI", "APIRouter")):
+                        deps = self._deps_of(n.value)
+                        for t in targets:
+                            if deps:
+                                self.router_deps[t] = deps
+                                if fn.endswith("FastAPI"):
+                                    self.global_auth.extend(f"app {d}" for d in deps)
+                            for kw in n.value.keywords:
+                                if kw.arg == "prefix" and isinstance(kw.value, ast.Constant):
+                                    self.router_prefix[t] = str(kw.value.value)
+                    if fn.endswith("Blueprint"):
+                        for t in targets:
+                            if len(n.value.keywords):
+                                for kw in n.value.keywords:
+                                    if kw.arg == "url_prefix" and isinstance(kw.value, ast.Constant):
+                                        self.router_prefix[t] = str(kw.value.value)
+                if isinstance(n, ast.Call):
+                    fn = _dotted(n.func)
+                    if fn.endswith("include_router") and n.args:
+                        rname = _dotted(n.args[0])
+                        deps = self._deps_of(n)
+                        if deps:
+                            self.router_deps.setdefault(rname, []).extend(deps)
+                        for kw in n.keywords:
+                            if kw.arg == "prefix" and isinstance(kw.value, ast.Constant):
+                                self.router_prefix[rname] = str(kw.value.value) + self.router_prefix.get(rname, "")
+                    if fn.endswith("add_middleware") and n.args:
+                        mw = _dotted(n.args[0])
+                        if AUTH_NAME.search(mw) and "CORS" not in mw:
+                            self.global_auth.append(f"middleware {mw}")
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    for dec in n.decorator_list:
+                        d = _dotted(dec)
+                        if d.endswith("before_request") or d.endswith("before_app_request"):
+                            if re.search(r"(?i)401|403|abort\(|is_authenticated|session\[|jwt|token|Authorization|login_required|verify", ast.unparse(n)):
+                                owner = d.rsplit(".", 1)[0]
+                                self.hooks[owner] = f"before_request hook {n.name}()"
+                                if d.startswith(("app.", "application.")):
+                                    self.global_auth.append(f"app-level before_request {n.name}()")
+                        if d.endswith(".middleware") and isinstance(dec, ast.Call):
+                            if re.search(r"(?i)401|403|Authorization|jwt|token|verify|Unauthorized", ast.unparse(n)):
+                                self.global_auth.append(f"http middleware {n.name}()")
+                if isinstance(n, ast.Assign):
+                    for tgt in n.targets:
+                        if isinstance(tgt, ast.Name) and tgt.id == "REST_FRAMEWORK":
+                            txt = ast.unparse(n.value)
+                            if "IsAuthenticated" in txt or "DjangoModelPermissions" in txt:
+                                self.drf_default_auth = True
+                                self.global_auth.append("DRF DEFAULT_PERMISSION_CLASSES")
+                            if "AllowAny" in txt:
+                                self.drf_default_open = True
+        for sf in self.files:
+            if sf.path.endswith("urls.py"):
+                for m in re.finditer(r"(?:path|re_path|url)\(\s*r?['\"]([^'\"]*)['\"]\s*,\s*([\w.]+)", sf.text):
+                    self.django_paths[m.group(2).split(".")[-1]] = "/" + m.group(1).lstrip("^").rstrip("$")
+
+    # ---- endpoint extraction
+    def routes(self) -> list[_Route]:
+        out: list[_Route] = []
+        for sf in self.files:
+            tree = self.trees.get(sf.path)
+            if tree is None:
+                continue
+            lines = sf.text.splitlines()
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    out.extend(self._func_routes(sf, node, lines))
+                elif isinstance(node, ast.ClassDef):
+                    out.extend(self._class_routes(sf, node, lines))
+        return out
+
+    def _func_routes(self, sf: SourceFile, fn: ast.FunctionDef | ast.AsyncFunctionDef, lines: list[str]) -> list[_Route]:
+        routes: list[_Route] = []
+        decos = fn.decorator_list
+        route_decos: list[tuple[str, str, ast.Call | None, str]] = []  # (framework, path, call, owner_var)
+        for dec in decos:
+            call = dec if isinstance(dec, ast.Call) else None
+            d = _dotted(dec)
+            attr = d.rsplit(".", 1)[-1]
+            owner = d.rsplit(".", 1)[0] if "." in d else ""
+            if attr in HTTP_METHODS or attr in ("route", "api_route"):
+                path = ""
+                if call and call.args and isinstance(call.args[0], ast.Constant):
+                    path = str(call.args[0].value)
+                for kw in (call.keywords if call else []):
+                    if kw.arg == "path" and isinstance(kw.value, ast.Constant):
+                        path = str(kw.value.value)
+                methods = [attr.upper()] if attr in HTTP_METHODS else []
+                if attr in ("route", "api_route") and call:
+                    for kw in call.keywords:
+                        if kw.arg == "methods" and isinstance(kw.value, (ast.List, ast.Tuple)):
+                            methods = [str(getattr(e, "value", "")).upper() for e in kw.value.elts]
+                    methods = methods or ["GET"]
+                fw = "fastapi" if (attr in HTTP_METHODS or attr == "api_route") and "fastapi" in sf.text.lower() else (
+                    "flask" if "flask" in sf.text.lower() else "fastapi" if "fastapi" in sf.text.lower() else "python-web")
+                for m in methods:
+                    route_decos.append((fw, path, call, owner + "|" + m))
+            elif attr == "api_view":
+                methods = []
+                if call and call.args and isinstance(call.args[0], (ast.List, ast.Tuple)):
+                    methods = [str(getattr(e, "value", "")).upper() for e in call.args[0].elts]
+                for m in methods or ["GET"]:
+                    route_decos.append(("django-rest", self.django_paths.get(fn.name, f"/{fn.name}"), call, "|" + m))
+        if not route_decos and sf.path.endswith(("views.py", "views/__init__.py")) or (
+                not route_decos and "/views/" in sf.path and fn.args.args and fn.args.args[0].arg == "request"):
+            if fn.args.args and fn.args.args[0].arg == "request" and not fn.name.startswith("_"):
+                route_decos.append(("django", self.django_paths.get(fn.name, f"/{fn.name}"), None, "|ANY"))
+        for fw, path, call, ownermeth in route_decos:
+            owner, _, method = ownermeth.partition("|")
+            r = _Route(method, "", fw, sf.path, fn.lineno, fn.name)
+            prefix = self.router_prefix.get(owner, "") if owner else ""
+            r.path = _join_path(prefix, path)
+            r.params = [a.arg for a in [*fn.args.args, *fn.args.kwonlyargs] if a.arg not in ("self", "cls", "request", "response")]
+            self._python_evidence(r, fn, call, owner, sf)
+            routes.append(r)
+        return routes
+
+    def _class_routes(self, sf: SourceFile, cls: ast.ClassDef, lines: list[str]) -> list[_Route]:
+        bases = " ".join(_dotted(b) for b in cls.bases)
+        if not re.search(r"(?i)(APIView|ViewSet|View\b|ListAPIView|CreateAPIView|RetrieveAPIView|UpdateAPIView|DestroyAPIView|"
+                         r"GenericAPIView|ModelViewSet|MethodView|Resource)", bases):
+            return []
+        cls_auth: list[str] = []
+        cls_text = ast.unparse(cls)
+        if re.search(r"LoginRequiredMixin|PermissionRequiredMixin|UserPassesTestMixin", bases):
+            cls_auth.append("mixin " + re.search(r"(\w*Mixin)", bases).group(1))  # type: ignore[union-attr]
+        for st in cls.body:
+            if isinstance(st, ast.Assign) and any(isinstance(t, ast.Name) and t.id in ("permission_classes", "decorators") for t in st.targets):
+                txt = ast.unparse(st.value)
+                if re.search(r"AllowAny", txt):
+                    cls_auth.append("__public__")
+                elif AUTH_NAME.search(txt) or "IsAdminUser" in txt:
+                    cls_auth.append(f"permission_classes = {txt[:60]}")
+        out: list[_Route] = []
+        for st in cls.body:
+            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)) and st.name in (
+                    "get", "post", "put", "patch", "delete", "list", "create", "retrieve", "update", "partial_update", "destroy"):
+                meth = {"list": "GET", "retrieve": "GET", "create": "POST", "update": "PUT", "partial_update": "PATCH",
+                        "destroy": "DELETE"}.get(st.name, st.name.upper())
+                r = _Route(meth, self.django_paths.get(cls.name, f"/{cls.name}"), "django-rest" if "APIView" in bases or "ViewSet" in bases
+                           else "django", sf.path, st.lineno, f"{cls.name}.{st.name}")
+                r.params = [a.arg for a in st.args.args if a.arg not in ("self", "request", "format")]
+                if "__public__" in cls_auth:
+                    r.public_evidence = "permission_classes = AllowAny"
+                else:
+                    r.auth_evidence.extend(cls_auth)
+                if "get_queryset" in cls_text and re.search(r"filter\([^)]*(user|owner)", cls_text):
+                    r.owner_evidence = "get_queryset() filters by request user"
+                if self.drf_default_auth and not r.public_evidence:
+                    r.auth_evidence.append("DRF DEFAULT_PERMISSION_CLASSES")
+                self._python_evidence(r, st, None, "", sf)
+                out.append(r)
+        return out
+
+    def _python_evidence(self, r: _Route, fn: ast.FunctionDef | ast.AsyncFunctionDef, call: ast.Call | None,
+                         owner: str, sf: SourceFile) -> None:
+        body = ast.unparse(fn)
+        r.body = body
+        # decorators
+        for dec in fn.decorator_list:
+            d = _dotted(dec)
+            attr = d.rsplit(".", 1)[-1]
+            if attr in HTTP_METHODS or attr in ("route", "api_route", "api_view"):
+                continue
+            if re.search(r"(?i)csrf_exempt|cache|wraps|limiter|ratelimit", attr):
+                if re.search(r"(?i)limiter|ratelimit", attr):
+                    r.notes.append("rate-limited")
+                continue
+            if re.search(r"(?i)public|allow_any|no_auth|skip_auth|exempt|AllowAny", d):
+                r.public_evidence = f"@{d}"
+            elif AUTH_NAME.search(d) or self._is_auth_fn(attr):
+                r.auth_evidence.append(f"decorator @{d}")
+            if ROLE_NAME.search(d):
+                r.role_evidence = f"decorator @{d}"
+            if isinstance(dec, ast.Call) and attr == "permission_classes" and dec.args:
+                txt = ast.unparse(dec.args[0])
+                (r.auth_evidence.append(f"permission_classes {txt[:50]}") if "AllowAny" not in txt
+                 else setattr(r, "public_evidence", "permission_classes AllowAny"))
+        # route-level and router-level dependencies
+        if call is not None:
+            r.auth_evidence.extend(self._deps_of(call))
+        if owner in self.router_deps:
+            r.auth_evidence.extend(f"router {owner} {d}" for d in self.router_deps[owner])
+        for ev in r.auth_evidence:
+            if ROLE_NAME.search(ev) and not r.role_evidence:
+                r.role_evidence = ev
+        if owner in self.hooks:
+            r.auth_evidence.append(f"{owner} {self.hooks[owner]}")
+        # parameter defaults: user: User = Depends(get_current_user)
+        a = fn.args
+        pos = [*a.posonlyargs, *a.args]
+        dflt: dict[str, ast.expr] = {}
+        for arg, dv in zip(reversed(pos), reversed(a.defaults), strict=False):
+            dflt[arg.arg] = dv
+        for kwarg, kwdv in zip(a.kwonlyargs, a.kw_defaults, strict=True):
+            if kwdv is not None:
+                dflt[kwarg.arg] = kwdv
+        for name, dv in dflt.items():
+            if isinstance(dv, ast.Call) and _dotted(dv.func).endswith(("Depends", "Security")) and dv.args:
+                dep = _dotted(dv.args[0])
+                if dep and (AUTH_NAME.search(dep) or self._is_auth_fn(dep)):
+                    r.auth_evidence.append(f"dependency {dep}")
+                    if ROLE_NAME.search(dep):
+                        r.role_evidence = f"dependency {dep}"
+                    if re.search(r"(?i)user|principal|identity", name + dep):
+                        # the authenticated principal is injected; is it *used*?
+                        if re.search(rf"\b{re.escape(name)}\b", re.sub(r"def .*?:\n", "", body, count=1)):
+                            r.owner_evidence = f"authenticated principal '{name}' used in handler"
+        if not r.auth_evidence and not r.public_evidence:
+            r.auth_evidence.extend(self.global_auth[:1] if self.global_auth else [])
+        # role / ownership evidence inside the body
+        m = re.search(ROLE_NAME, re.sub(r"def .*?:\n", "", body, count=1)) if not r.role_evidence else None
+        if m:
+            r.role_evidence = f"handler references '{m.group(0)}'"
+        if not r.owner_evidence:
+            for n in ast.walk(fn):
+                txt = ""
+                if isinstance(n, ast.Compare):
+                    txt = ast.unparse(n)
+                elif isinstance(n, ast.Call):
+                    for kw in n.keywords:
+                        if kw.arg and re.search(r"(?i)^(owner|user|user_id|owner_id|tenant|tenant_id|org_id|created_by)$", kw.arg):
+                            txt = f"{_dotted(n.func)}({kw.arg}=...)"
+                    nm = _dotted(n.func)
+                    if re.search(r"(?i)(authorize|check_permission|can_access|assert_owner|check_object_permissions|enforce|has_access|require_owner)", nm):
+                        txt = f"{nm}()"
+                if txt and (re.search(r"(?i)(current_user|request\.user|g\.user|\buser\b|user_id|owner|tenant|principal)", txt)):
+                    r.owner_evidence = f"ownership/permission check: {txt[:80]}"
+                    break
+        # rate limit / upload / outbound hints
+        if re.search(r"(?i)\bUploadFile\b|request\.files|\.files\[|\.save\(", body):
+            r.notes.append("file-upload")
+        if re.search(r"requests\.\w+\(|httpx\.\w+\(|urlopen\(", body):
+            r.notes.append("outbound-http")
+        # id parameters reaching data access
+        for p in r.params:
+            if ID_PARAM.match(p) and re.search(rf"\b{re.escape(p)}\b", body):
+                for n in ast.walk(fn):
+                    if isinstance(n, ast.Call):
+                        txt = ast.unparse(n)
+                        if DATA_ACCESS.search(txt[:txt.find("(") + 1] if "(" in txt else "") and re.search(rf"\b{re.escape(p)}\b", txt):
+                            r.param_use.append(p)
+                            break
+        if re.search(r"(?i)\(\s*\*\*\s*(request|data|payload|body|params|\w*\.dict\(\)|\w*\.model_dump\(\))", body) and not r.owner_evidence:
+            r.notes.append("mass-assignment-pattern")
+
+
+# ------------------------------------------------------------------------------ lexical routes
+
+_EXPRESS_RT = re.compile(
+    r"""\b(?P<obj>[A-Za-z_$][\w$]*)\.(?P<m>get|post|put|patch|delete|all)\(\s*(?P<q>['"`])(?P<path>[^'"`]+)(?P=q)\s*(?P<rest>,.*)?$""")
+_NEST_VERB = re.compile(r"@(?P<m>Get|Post|Put|Patch|Delete|All)\(\s*(?:['\"`](?P<p>[^'\"`]*)['\"`])?\s*\)")
+_SPRING_VERB = re.compile(r"@(?P<m>Get|Post|Put|Patch|Delete|Request)Mapping(?:\(\s*(?:value\s*=\s*|path\s*=\s*)?\{?\s*\"(?P<p>[^\"]*)\")?")
+_ASP_VERB = re.compile(r"\[Http(?P<m>Get|Post|Put|Patch|Delete)(?:\(\s*\"(?P<p>[^\"]*)\"\s*\))?\]")
+_MIN_API = re.compile(r"\.Map(?P<m>Get|Post|Put|Patch|Delete)\(\s*\"(?P<p>[^\"]*)\"")
+_LARAVEL = re.compile(r"Route::(?P<m>get|post|put|patch|delete|any|resource|apiResource)\(\s*['\"](?P<p>[^'\"]*)['\"]")
+_SYMFONY = re.compile(r"(?:#\[|@)Route\(\s*['\"](?P<p>[^'\"]*)['\"](?P<rest>[^\]\)]*)")
+
+
+def _signature_params(lines: list[str], idx: int) -> list[str]:
+    sig = " ".join(lines[idx: idx + 6])
+    m = re.search(r"\(([^)]*)\)", sig)
+    if not m:
+        return []
+    names = []
+    for part in m.group(1).split(","):
+        toks = re.findall(r"[A-Za-z_$][\w$]*", re.sub(r"@\w+(\([^)]*\))?|\[\w+(\([^)]*\))?\]", "", part))
+        if toks:
+            names.append(toks[-1])
+    return names
+
+
+class _LexAnalyzer:
+    def __init__(self, files: list[SourceFile]) -> None:
+        self.files = files
+        self.global_auth: dict[str, list[str]] = {}  # framework -> evidence
+        self.protected_mounts: list[tuple[str, str]] = []  # (router identifier lower, evidence)
+        self.permit_all: list[re.Pattern[str]] = []
+        self.spring_any_authenticated = False
+        self.asp_fallback = False
+        self._scan_globals()
+
+    def _scan_globals(self) -> None:
+        for sf in self.files:
+            t = sf.text
+            if sf.language in ("javascript", "typescript"):
+                for m in re.finditer(r"app\.use\(\s*(?:['\"`]([^'\"`]*)['\"`]\s*,\s*)?([^)]*)\)", t):
+                    args = m.group(2)
+                    if AUTH_NAME.search(args) and not re.search(r"(?i)cors|helmet|rate|morgan|bodyParser|static", args):
+                        ev = f"app.use({m.group(0)[8:60]})"
+                        idents = re.findall(r"[A-Za-z_$][\w$]*", args)
+                        auth_idents = [i for i in idents if AUTH_NAME.search(i)]
+                        routers = [i for i in idents if i not in auth_idents and re.search(r"(?i)route", i)]
+                        if routers:
+                            for rt in routers:
+                                self.protected_mounts.append((rt.lower(), ev))
+                        else:
+                            self.global_auth.setdefault("express", []).append(ev)
+                if re.search(r"useGlobalGuards\(|provide:\s*APP_GUARD", t):
+                    self.global_auth.setdefault("nestjs", []).append("global guard (APP_GUARD/useGlobalGuards)")
+            elif sf.language == "java":
+                if re.search(r"anyRequest\(\)\s*\.\s*(authenticated|hasRole|hasAnyRole|fullyAuthenticated)", t):
+                    self.spring_any_authenticated = True
+                    self.global_auth.setdefault("spring", []).append("SecurityFilterChain anyRequest().authenticated()")
+                for m in re.finditer(r"(?:antMatchers|requestMatchers|mvcMatchers)\(([^)]*)\)\s*\.\s*permitAll\(\)", t):
+                    for p in re.findall(r"\"([^\"]+)\"", m.group(1)):
+                        self.permit_all.append(_ant_to_re(p))
+                if re.search(r"@EnableGlobalMethodSecurity|@EnableMethodSecurity", t):
+                    self.global_auth.setdefault("spring-method", []).append("method security enabled")
+            elif sf.language == "csharp":
+                if re.search(r"FallbackPolicy|RequireAuthenticatedUser\(\)|Filters\.Add\(\s*new\s+AuthorizeFilter|MapControllers\(\)\s*\.\s*RequireAuthorization", t):
+                    self.asp_fallback = True
+                    self.global_auth.setdefault("aspnetcore", []).append("global authorization fallback/filter")
+            elif sf.language == "php":
+                if re.search(r"Route::middleware\(\s*\[?['\"]auth", t):
+                    pass
+
+    def routes(self) -> list[_Route]:
+        out: list[_Route] = []
+        for sf in self.files:
+            if sf.language in ("javascript", "typescript"):
+                out.extend(self._express(sf))
+                out.extend(self._nest(sf))
+            elif sf.language == "java":
+                out.extend(self._spring(sf))
+            elif sf.language == "csharp":
+                out.extend(self._aspnet(sf))
+            elif sf.language == "php":
+                out.extend(self._laravel(sf))
+                out.extend(self._symfony(sf))
+        return out
+
+    # -- shared evidence on a handler body
+    def _body_evidence(self, r: _Route, body: str) -> None:
+        r.body = body
+        if ROLE_NAME.search(body):
+            r.role_evidence = r.role_evidence or f"handler references '{ROLE_NAME.search(body).group(0)}'"  # type: ignore[union-attr]
+        mo = OWNER_NAME.search(body)
+        if mo and not r.owner_evidence:
+            r.owner_evidence = f"handler references '{mo.group(0)}'"
+        if re.search(r"(?i)multer|upload|multipart|IFormFile|MultipartFile|move_uploaded_file|\$_FILES|req\.files", body):
+            r.notes.append("file-upload")
+        if re.search(r"(?i)axios\.|fetch\(|http\.get\(|HttpClient|RestTemplate|curl_init|Guzzle", body):
+            r.notes.append("outbound-http")
+        if re.search(r"(?i)Object\.assign\([^)]*req\.body|\.(create|update)\(\s*req\.body\s*\)|@RequestBody\s+\w*(Entity|Model)\b|"
+                     r"->fill\(\s*\$request->all\(\)|\$request->all\(\)", body):
+            r.notes.append("mass-assignment-pattern")
+        for p in r.params:
+            if ID_PARAM.match(p) and re.search(rf"(?<![\w$.]){re.escape(p)}(?![\w$])", body):
+                for line in body.splitlines():
+                    if DATA_ACCESS.search(line) and re.search(rf"(?<![\w$.]){re.escape(p)}(?![\w$])", line):
+                        r.param_use.append(p)
+                        break
+
+    def _express(self, sf: SourceFile) -> list[_Route]:
+        out: list[_Route] = []
+        lines = sf.text.splitlines()
+        base = sf.path.rsplit("/", 1)[-1].split(".")[0].lower()
+        for i, line in enumerate(lines):
+            m = _EXPRESS_RT.search(line)
+            if not m or m.group("obj") in ("axios", "http", "https", "got", "request", "superagent", "map", "cache", "headers", "params", "query"):
+                continue
+            if not re.search(r"\b(app|router|route|api|server|\w*[Rr]outer)\b", m.group("obj")):
+                continue
+            r = _Route(m.group("m").upper(), m.group("path"), "express", sf.path, i + 1, f"{m.group('obj')}.{m.group('m')}('{m.group('path')}')")
+            rest = m.group("rest") or ""
+            # middleware between path and handler
+            mids = re.findall(r"[A-Za-z_$][\w$.]*(?:\([^)]*\))?", rest.split("=>")[0].split("function")[0])
+            for mid in mids:
+                if AUTH_NAME.search(mid) and not re.search(r"(?i)^(req|res|next|err)$", mid):
+                    r.auth_evidence.append(f"route middleware {mid[:40]}")
+                if ROLE_NAME.search(mid):
+                    r.role_evidence = f"route middleware {mid[:40]}"
+                if re.search(r"(?i)limiter|rateLimit|throttle", mid):
+                    r.notes.append("rate-limited")
+            for pm in re.finditer(r":([A-Za-z_]\w*)", m.group("path")):
+                r.params.append(pm.group(1))
+            body = _brace_region(lines, i)
+            if not r.auth_evidence:
+                for rt, ev in self.protected_mounts:
+                    if base and (base in rt or rt.replace("router", "").replace("routes", "").strip("_") and rt.replace("router", "").replace("routes", "") in base):
+                        r.auth_evidence.append(f"mounted behind auth: {ev}")
+                        break
+            # router-level `router.use(auth)` earlier in the same file
+            if not r.auth_evidence:
+                for j in range(i):
+                    um = re.search(rf"\b{re.escape(m.group('obj'))}\.use\(([^)]*)\)", lines[j])
+                    if um and AUTH_NAME.search(um.group(1)):
+                        r.auth_evidence.append(f"{m.group('obj')}.use({um.group(1)[:30]})")
+                        break
+            if not r.auth_evidence and "express" in self.global_auth:
+                r.auth_evidence.append(self.global_auth["express"][0])
+            if re.search(r"(?i)req\.(user|session\.user|auth)|res\.locals\.user", body) and not r.auth_evidence:
+                r.notes.append("handler reads req.user without visible auth middleware")
+            self._body_evidence(r, body)
+            out.append(r)
+        return out
+
+    def _nest(self, sf: SourceFile) -> list[_Route]:
+        if "@nestjs" not in sf.text:
+            return []
+        out: list[_Route] = []
+        lines = sf.text.splitlines()
+        cm = re.search(r"@Controller\(\s*(?:['\"`]([^'\"`]*)['\"`])?\s*\)", sf.text)
+        if not cm:
+            return []
+        prefix = cm.group(1) or ""
+        cls_idx = sf.text[:cm.start()].count("\n")
+        header = "\n".join(lines[max(0, cls_idx - 6): cls_idx + 2])
+        cls_auth = ["class @UseGuards"] if re.search(r"@UseGuards\(", header) else []
+        cls_public = bool(re.search(r"@Public\(", header))
+        cls_role = "class @Roles/@RequirePermissions" if re.search(r"@(Roles|RequirePermissions|Permissions)\(", header) else ""
+        for i, line in enumerate(lines):
+            m = _NEST_VERB.search(line)
+            if not m:
+                continue
+            ann = "\n".join(lines[max(cls_idx + 1, i - 6): i + 1])
+            r = _Route(m.group("m").upper().replace("ALL", "ANY"), _join_path(prefix, m.group("p") or ""), "nestjs", sf.path, i + 1, f"{prefix or 'controller'}.{m.group('m')}")
+            if re.search(r"@UseGuards\(", ann):
+                r.auth_evidence.append("method @UseGuards")
+            r.auth_evidence.extend(cls_auth)
+            if cls_public or re.search(r"@Public\(|@SkipAuth\(|@AllowAnonymous\(", ann):
+                r.public_evidence = "@Public()"
+            if re.search(r"@(Roles|RequirePermissions|Permissions)\(", ann):
+                r.role_evidence = "method @Roles/@RequirePermissions"
+            r.role_evidence = r.role_evidence or cls_role
+            if re.search(r"@Throttle\(|ThrottlerGuard", ann + header):
+                r.notes.append("rate-limited")
+            if not r.auth_evidence and "nestjs" in self.global_auth:
+                r.auth_evidence.append(self.global_auth["nestjs"][0])
+            sig_idx = i + 1
+            while sig_idx < len(lines) and not re.search(r"\w+\s*\(", lines[sig_idx]):
+                sig_idx += 1
+            sig_lines = "\n".join(lines[sig_idx: sig_idx + 6])
+            r.params = [n for n in re.findall(r"@Param\(\s*['\"](\w+)['\"]\s*\)\s*(\w+)", sig_lines) for n in [n[1]]] + \
+                [n for n in re.findall(r"@Query\(\s*['\"](\w+)['\"]\s*\)\s*(\w+)", sig_lines) for n in [n[1]]]
+            body = _brace_region(lines, sig_idx)
+            self._body_evidence(r, body)
+            if re.search(r"@(Req|Request)\(\)", sig_lines) or re.search(r"@(User|CurrentUser|AuthUser)\(", sig_lines):
+                r.owner_evidence = r.owner_evidence or "authenticated principal injected (@User/@Req)"
+            out.append(r)
+        return out
+
+    def _spring(self, sf: SourceFile) -> list[_Route]:
+        if not re.search(r"@(RestController|Controller)\b", sf.text):
+            return []
+        out: list[_Route] = []
+        lines = sf.text.splitlines()
+        prefix = ""
+        cls_idx = 0
+        for i, line in enumerate(lines):
+            if re.search(r"\bclass\s+\w+", line):
+                cls_idx = i
+                head = "\n".join(lines[max(0, i - 6): i + 1])
+                pm = re.search(r"@RequestMapping\(\s*(?:value\s*=\s*|path\s*=\s*)?\{?\s*\"([^\"]*)\"", head)
+                prefix = pm.group(1) if pm else ""
+                cls_head = head
+                break
+        else:
+            return []
+        cls_auth = bool(re.search(r"@(PreAuthorize|Secured|RolesAllowed)\(", cls_head))
+        cls_role = bool(re.search(r"@(PreAuthorize\([^)]*(hasRole|hasAuthority|hasAnyRole)|Secured|RolesAllowed)", cls_head))
+        for i, line in enumerate(lines):
+            m = _SPRING_VERB.search(line)
+            if not m or i <= cls_idx:
+                continue
+            meth = m.group("m").upper()
+            if meth == "REQUEST":
+                mm = re.search(r"RequestMethod\.(\w+)", line)
+                meth = mm.group(1) if mm else "ANY"
+            path = _join_path(prefix, m.group("p") or "")
+            ann = "\n".join(lines[max(cls_idx + 1, i - 5): i + 1])
+            r = _Route(meth, path, "spring", sf.path, i + 1, f"{path}")
+            if re.search(r"@(PreAuthorize|Secured|RolesAllowed)\(", ann) or cls_auth:
+                r.auth_evidence.append("method/class security annotation")
+            if re.search(r"@PreAuthorize\([^)]*(hasRole|hasAuthority|hasAnyRole|hasAnyAuthority)|@Secured|@RolesAllowed", ann) or cls_role:
+                r.role_evidence = "annotation-based role check"
+            if re.search(r"@PreAuthorize\([^)]*(principal|authentication|#)", ann):
+                r.owner_evidence = "@PreAuthorize references principal/argument (ownership expression)"
+            if any(p.search(path) for p in self.permit_all):
+                r.public_evidence = "permitAll() matcher in SecurityFilterChain"
+            elif self.spring_any_authenticated and not r.auth_evidence:
+                r.auth_evidence.append("SecurityFilterChain anyRequest().authenticated()")
+            sig_idx = i
+            while sig_idx < len(lines) and not re.search(r"\)\s*(throws[^{]*)?\{", lines[sig_idx]):
+                sig_idx += 1
+            sig = "\n".join(lines[i: sig_idx + 1])
+            r.params = re.findall(r"@(?:PathVariable|RequestParam)(?:\([^)]*\))?\s+[\w<>\[\],.?]+\s+(\w+)", sig)
+            if re.search(r"@AuthenticationPrincipal|Principal\s+\w+|Authentication\s+\w+", sig):
+                r.owner_evidence = r.owner_evidence or "authenticated principal injected"
+            body = _brace_region(lines, sig_idx)
+            self._body_evidence(r, body)
+            out.append(r)
+        return out
+
+    def _aspnet(self, sf: SourceFile) -> list[_Route]:
+        out: list[_Route] = []
+        lines = sf.text.splitlines()
+        if re.search(r"ControllerBase|\[ApiController\]|: Controller\b", sf.text):
+            cls_idx = next((i for i, ln in enumerate(lines) if re.search(r"\bclass\s+\w+", ln)), 0)
+            head = "\n".join(lines[max(0, cls_idx - 8): cls_idx + 1])
+            rm = re.search(r"\[Route\(\s*\"([^\"]*)\"", head)
+            cname = re.search(r"class\s+(\w+?)(Controller)?\b", lines[cls_idx])
+            prefix = (rm.group(1) if rm else "").replace("[controller]", (cname.group(1) if cname else "").lower())
+            cls_auth = bool(re.search(r"\[Authorize", head))
+            cls_anon = bool(re.search(r"\[AllowAnonymous\]", head))
+            cls_role = bool(re.search(r"\[Authorize\([^)]*(Roles|Policy)", head))
+            for i, line in enumerate(lines):
+                m = _ASP_VERB.search(line)
+                if not m:
+                    continue
+                ann = "\n".join(lines[max(cls_idx + 1, i - 4): i + 3])
+                r = _Route(m.group("m").upper(), _join_path(prefix, m.group("p") or ""), "aspnetcore", sf.path, i + 1, "action")
+                if re.search(r"\[Authorize", ann) or cls_auth:
+                    r.auth_evidence.append("[Authorize]")
+                if re.search(r"\[AllowAnonymous\]", ann) or cls_anon:
+                    r.public_evidence = "[AllowAnonymous]"
+                    r.auth_evidence = [] if cls_anon and not re.search(r"\[Authorize", ann) else r.auth_evidence
+                if re.search(r"\[Authorize\([^)]*(Roles|Policy)", ann) or cls_role:
+                    r.role_evidence = "[Authorize(Roles/Policy)]"
+                if self.asp_fallback and not r.auth_evidence and not r.public_evidence:
+                    r.auth_evidence.append("global authorization fallback/filter")
+                sig_idx = i
+                while sig_idx < len(lines) and "(" not in lines[sig_idx].replace("[Http", ""):
+                    sig_idx += 1
+                while sig_idx < len(lines) and not re.search(r"\w+\s*\(", re.sub(r"\[[^\]]*\]", "", lines[sig_idx])):
+                    sig_idx += 1
+                r.params = _signature_params(lines, sig_idx)
+                body = _brace_region(lines, sig_idx)
+                self._body_evidence(r, body)
+                if re.search(r"\bUser\.(Identity|Claims|FindFirst|IsInRole)|GetUserId\(\)|CurrentUser", body):
+                    r.owner_evidence = r.owner_evidence or "reads authenticated User principal"
+                out.append(r)
+        for m in _MIN_API.finditer(sf.text):
+            ln = sf.text[:m.start()].count("\n")
+            stmt = " ".join(lines[ln: ln + 4])
+            r = _Route(m.group("m").upper(), m.group("p"), "aspnetcore-minimal", sf.path, ln + 1, "minimal api")
+            if re.search(r"RequireAuthorization\(", stmt):
+                r.auth_evidence.append(".RequireAuthorization()")
+            if re.search(r"AllowAnonymous\(\)", stmt):
+                r.public_evidence = ".AllowAnonymous()"
+            if self.asp_fallback and not r.auth_evidence:
+                r.auth_evidence.append("global authorization fallback")
+            r.params = re.findall(r"\{(\w+)\}", m.group("p"))
+            self._body_evidence(r, stmt)
+            out.append(r)
+        return out
+
+    def _laravel(self, sf: SourceFile) -> list[_Route]:
+        if "Route::" not in sf.text:
+            return []
+        out: list[_Route] = []
+        lines = sf.text.splitlines()
+        group_stack: list[tuple[int, bool, bool, bool]] = []  # (open-brace depth, auth, public, role)
+        depth = 0
+        for i, line in enumerate(lines):
+            gm = re.search(r"(Route::middleware\(([^)]*)\)|Route::group\(\s*\[([^\]]*)\])", line)
+            if gm and ("group(" in line or "->group" in line):
+                mw = gm.group(2) or gm.group(3) or ""
+                group_stack.append((depth, bool(re.search(r"auth|sanctum|jwt|passport", mw)), False, bool(re.search(r"role|can:|admin|permission", mw))))
+            depth += line.count("{") - line.count("}")
+            while group_stack and depth <= group_stack[-1][0] and "});" in line:
+                group_stack.pop()
+            m = _LARAVEL.search(line)
+            if not m:
+                continue
+            rm = m.group("m").upper().replace("APIRESOURCE", "ANY").replace("RESOURCE", "ANY")
+            r = _Route("ANY" if rm in ("ANY",) else rm, m.group("p"), "laravel", sf.path, i + 1, m.group("p"))
+            stmt = " ".join(lines[i: i + 4])
+            if re.search(r"->middleware\(\s*\[?[^)]*(auth|sanctum|jwt|passport)", stmt):
+                r.auth_evidence.append("->middleware(auth)")
+            if re.search(r"->middleware\(\s*\[?[^)]*(can:|role|admin|permission)", stmt):
+                r.role_evidence = "->middleware(can:/role)"
+            if any(g[1] for g in group_stack):
+                r.auth_evidence.append("route group middleware auth")
+            if any(g[3] for g in group_stack):
+                r.role_evidence = r.role_evidence or "route group role/can middleware"
+            if "withoutMiddleware" in stmt:
+                r.public_evidence = "withoutMiddleware"
+            r.params = re.findall(r"\{(\w+)\??\}", m.group("p"))
+            ctrl = re.search(r"\[\s*(\w+)::class\s*,\s*['\"](\w+)['\"]", stmt)
+            body = stmt
+            if ctrl:
+                cf = next((f for f in self.files if f.path.endswith(f"{ctrl.group(1)}.php")), None)
+                if cf:
+                    cl = cf.text.splitlines()
+                    mi = next((k for k, ln in enumerate(cl) if re.search(rf"function\s+{ctrl.group(2)}\s*\(", ln)), None)
+                    if mi is not None:
+                        body = _brace_region(cl, mi)
+                        if re.search(r"\$this->middleware\(\s*['\"]auth", cf.text):
+                            r.auth_evidence.append("controller constructor middleware('auth')")
+                        r.handler = f"{ctrl.group(1)}@{ctrl.group(2)}"
+                        r.params = r.params or _signature_params(cl, mi)
+            self._body_evidence(r, body)
+            out.append(r)
+        return out
+
+    def _symfony(self, sf: SourceFile) -> list[_Route]:
+        if "Symfony" not in sf.text:
+            return []
+        out: list[_Route] = []
+        lines = sf.text.splitlines()
+        cls_idx = next((i for i, ln in enumerate(lines) if re.search(r"\bclass\s+\w+", ln)), 0)
+        cls_head = "\n".join(lines[max(0, cls_idx - 6): cls_idx + 1])
+        cls_granted = bool(re.search(r"IsGranted\(|@Security\(", cls_head))
+        for i, line in enumerate(lines):
+            m = _SYMFONY.search(line)
+            if not m or i < cls_idx:
+                continue
+            ann = "\n".join(lines[max(cls_idx + 1, i - 4): i + 4])
+            meth = re.search(r"methods\s*[:=]\s*[\[{]\s*['\"](\w+)", m.group("rest") or "")
+            r = _Route((meth.group(1).upper() if meth else "ANY"), m.group("p"), "symfony", sf.path, i + 1, "controller action")
+            if re.search(r"IsGranted\(|@Security\(", ann) or cls_granted:
+                r.auth_evidence.append("#[IsGranted]")
+                r.role_evidence = "#[IsGranted]"
+            sig_idx = i
+            while sig_idx < len(lines) and "function" not in lines[sig_idx]:
+                sig_idx += 1
+            r.params = _signature_params(lines, sig_idx)
+            self._body_evidence(r, _brace_region(lines, sig_idx))
+            if re.search(r"denyAccessUnlessGranted|isGranted\(|getUser\(\)", r.body):
+                r.auth_evidence.append("denyAccessUnlessGranted/getUser()")
+            out.append(r)
+        return out
+
+
+def _ant_to_re(p: str) -> re.Pattern[str]:
+    rx = re.escape(p).replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+    return re.compile("^" + rx + "$")
+
+
+# ------------------------------------------------------------------------------- orchestration
+
+def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: None) -> tuple[list[Endpoint], list[EngineFinding]]:
+    py = [f for f in files if f.language == "python"]
+    other = [f for f in files if f.language != "python"]
+    checkpoint()
+    routes: list[_Route] = []
+    if py:
+        routes.extend(_PyAnalyzer(py).routes())
+    checkpoint()
+    if other:
+        routes.extend(_LexAnalyzer(other).routes())
+    repo_has_rate_limit = any(RATE_LIMIT.search(f.text) for f in files)
+    endpoints: list[Endpoint] = []
+    findings: list[EngineFinding] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for r in routes:
+        key = (r.file, r.method, r.path, r.handler)
+        if key in seen:
+            continue
+        seen.add(key)
+        auth_ev = list(dict.fromkeys(r.auth_evidence))
+        public_by_name = bool(PUBLIC_PATH.search(r.path))
+        if r.public_evidence:
+            auth, evidence = "public", r.public_evidence
+        elif auth_ev:
+            auth, evidence = "required", "; ".join(auth_ev[:3])
+        elif public_by_name:
+            auth, evidence = "public", "path looks intentionally public (login/health/docs/...)"
+        else:
+            auth, evidence = "none-detected", "no authentication decorator, dependency, guard, middleware or global policy found"
+        authz = "ownership-check" if r.owner_evidence else ("role-check" if r.role_evidence else "none-detected")
+        notes = list(dict.fromkeys(r.notes))
+        if not repo_has_rate_limit:
+            notes.append("no rate limiting in repository")
+        if AUTH_ENDPOINT.search(r.path) and "rate-limited" not in notes:
+            notes.append("auth endpoint: verify brute-force protection")
+        endpoints.append(Endpoint(r.method, r.path, r.framework, r.file, r.line, r.handler, auth, evidence, authz,
+                                  tuple(r.params), tuple(notes)))
+        findings.extend(_endpoint_findings(r, auth, evidence, authz))
+    return endpoints, findings
+
+
+def _trace(r: _Route, desc: str, kind: str = "note") -> list[TraceStep]:
+    return [TraceStep(r.file, r.line, "source" if kind == "note" else kind, desc, f"{r.method} {r.path}")]
+
+
+def _endpoint_findings(r: _Route, auth: str, evidence: str, authz: str) -> list[EngineFinding]:
+    out: list[EngineFinding] = []
+    mut = r.method in MUTATING or r.method == "ANY"
+    sens = bool(SENSITIVE_PATH.search(r.path)) or mut
+    admin = bool(ADMIN_PATH.search(r.path)) or r.handler.lower().startswith("admin")
+    base: dict[str, Any] = dict(path=r.file, line=r.line, code=f"{r.method} {r.path}  ->  {r.handler}"[:200])
+
+    if auth == "none-detected" and sens:
+        sev = "high" if (mut and (admin or re.search(r"(?i)delete|payment|password|role|admin|secret|key", r.path))) else "medium"
+        out.append(EngineFinding(
+            rule_id="CG-AUTHN-001", engine="authentication", title="Sensitive endpoint without detectable authentication",
+            message=f"{r.method} {r.path} ({r.framework}) has no authentication control that this analysis could resolve.",
+            severity=sev, confidence="potential", cwe=[306, 862], owasp=["A01:2021-Broken Access Control", "API2:2023-Broken Authentication"],
+            category="authentication",
+            explanation=("Checked route decorators, dependencies, router/blueprint hooks, middleware, guards and global policy; none "
+                         "enforces authentication for this route, and the path does not look intentionally public. A control "
+                         "implemented outside the repository (API gateway, reverse proxy) would not be visible here."),
+            remediation="Require authentication on the route (dependency/guard/decorator) or make the public intent explicit and document it.",
+            secure_example="@app.get('/orders/{id}')\ndef get_order(id: int, user: User = Depends(get_current_user)): ...",
+            impact="Unauthenticated callers may read or change data this route handles.",
+            trace=_trace(r, f"route {r.method} {r.path} registered in {r.framework}"),
+            extra={"method": r.method, "route": r.path, "framework": r.framework, "handler": r.handler},
+            anchor=f"authn|{r.method}|{r.path}|{r.handler}", **base))
+    if admin and authz != "role-check" and auth != "public":
+        out.append(EngineFinding(
+            rule_id="CG-AUTHZ-001", engine="authorization", title="Administrative route without a role/permission check (BFLA)",
+            message=f"{r.method} {r.path} looks administrative but no role or permission check was found "
+                    f"({'authenticated' if auth == 'required' else 'unauthenticated'} access).",
+            severity="high" if auth != "required" else "medium", confidence="potential", cwe=[285, 862, 269],
+            owasp=["A01:2021-Broken Access Control", "API5:2023-Broken Function Level Authorization"], category="authorization",
+            explanation="Any authenticated principal can reach this function-level operation unless a role check lives in a layer not analysed here.",
+            remediation="Enforce a role/permission requirement for administrative operations on the server side.",
+            secure_example="@router.get('/admin/users', dependencies=[Depends(require_role('admin'))])",
+            impact="A normal user may perform administrative operations (vertical privilege escalation).",
+            trace=_trace(r, f"admin-like route; authentication={auth} ({evidence}); role check not found"),
+            extra={"method": r.method, "route": r.path, "framework": r.framework, "handler": r.handler},
+            anchor=f"bfla|{r.method}|{r.path}|{r.handler}", **base))
+    if r.param_use and authz != "ownership-check" and auth != "public" and not (admin and authz == "role-check"):
+        pn = ", ".join(sorted(set(r.param_use)))
+        out.append(EngineFinding(
+            rule_id="CG-AUTHZ-002", engine="authorization", title="Object accessed by client-supplied id without ownership check (IDOR/BOLA)",
+            message=f"{r.method} {r.path}: parameter '{pn}' selects a record but no ownership, tenant or permission check was found in the handler.",
+            severity="high" if mut else "medium", confidence="potential", cwe=[639, 284, 862],
+            owasp=["A01:2021-Broken Access Control", "API1:2023-Broken Object Level Authorization"], category="authorization",
+            explanation=("The id parameter flows into a data-access call and the handler never relates the record to the caller "
+                         "(no owner/tenant filter, comparison, policy or authorize() call). Row-level checks in a service/ORM layer "
+                         "not reachable by name-based analysis would not be seen; verify manually."),
+            remediation="Scope the query to the caller (filter by owner/tenant) or authorise the loaded object before use.",
+            secure_example="order = db.query(Order).filter_by(id=order_id, owner_id=user.id).first_or_404()",
+            impact="Any authenticated user may read or modify other users' records by changing the id.",
+            trace=[TraceStep(r.file, r.line, "source", f"client controls '{pn}' ({r.method} {r.path})", f"{r.method} {r.path}"),
+                   TraceStep(r.file, r.line, "sink", f"'{pn}' used in a data-access call; no ownership evidence in handler")],
+            extra={"method": r.method, "route": r.path, "framework": r.framework, "handler": r.handler, "param": pn},
+            anchor=f"idor|{r.method}|{r.path}|{r.handler}|{pn}", **base))
+    if "mass-assignment-pattern" in r.notes and authz != "ownership-check" and auth != "public":
+        out.append(EngineFinding(
+            rule_id="CG-AUTHZ-003", engine="authorization", title="Mass-assignment pattern in request handler",
+            message=f"{r.method} {r.path} appears to bind the whole request payload to a model/update call.",
+            severity="medium", confidence="potential", cwe=[915], owasp=["API3:2023-Broken Object Property Level Authorization"],
+            category="authorization", explanation="Whole-payload binding lets clients set fields they should not control (role, owner, is_admin).",
+            remediation="Bind an explicit allow-list of fields via a DTO/serializer.", secure_example="user.name = payload.name",
+            impact="Privilege escalation or tampering with protected attributes.", trace=_trace(r, "payload bound wholesale"),
+            extra={"route": r.path, "handler": r.handler}, anchor=f"massassign|{r.method}|{r.path}|{r.handler}", **base))
+    return out

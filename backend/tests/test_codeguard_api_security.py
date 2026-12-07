@@ -1,0 +1,349 @@
+"""API inventory + authn/authz analysis. Vulnerable fixtures must flag; secure twins must not."""
+
+from __future__ import annotations
+
+import textwrap
+
+from app.codeguard.api_security import analyze
+from app.codeguard.inventory import EXT_LANG
+from app.codeguard.model import SourceFile
+
+
+def run(**files: str):
+    sfs = []
+    for name, code in files.items():
+        fname = name.replace("__", "/").replace("_dot_", ".")
+        sfs.append(SourceFile(fname, EXT_LANG["." + fname.rsplit(".", 1)[1]], textwrap.dedent(code), len(code)))
+    return analyze(sfs)
+
+
+def rules(findings):
+    return sorted(f.rule_id for f in findings)
+
+
+FASTAPI_VULN = """
+    from fastapi import FastAPI
+    app = FastAPI()
+    @app.get("/orders/{order_id}")
+    def get_order(order_id: int, db=None):
+        return db.query(Order).filter_by(id=order_id).first()
+    @app.delete("/users/{user_id}")
+    def delete_user(user_id: int, db=None):
+        db.delete(User.get(user_id))
+    @app.get("/admin/stats")
+    def admin_stats():
+        return {}
+    @app.get("/health")
+    def health():
+        return "ok"
+"""
+
+FASTAPI_SECURE = """
+    from fastapi import FastAPI, Depends, HTTPException
+    app = FastAPI()
+    def get_current_user():
+        raise HTTPException(status_code=401)
+    def require_admin(user=Depends(get_current_user)):
+        if not user.is_admin:
+            raise HTTPException(status_code=403)
+    @app.get("/orders/{order_id}")
+    def get_order(order_id: int, user=Depends(get_current_user), db=None):
+        return db.query(Order).filter_by(id=order_id, owner_id=user.id).first()
+    @app.get("/admin/stats", dependencies=[Depends(require_admin)])
+    def admin_stats():
+        return {}
+    @app.get("/health")
+    def health():
+        return "ok"
+"""
+
+
+def test_fastapi_vulnerable_flags_authn_authz_and_skips_public_health() -> None:
+    eps, findings = run(app_dot_py=FASTAPI_VULN)
+    ids = rules(findings)
+    assert "CG-AUTHN-001" in ids and "CG-AUTHZ-002" in ids and "CG-AUTHZ-001" in ids
+    health = next(e for e in eps if e.path == "/health")
+    assert health.auth == "public"
+    assert not any(f.extra.get("route") == "/health" for f in findings)
+    assert all(f.confidence == "potential" for f in findings)  # evidence-limited, never overstated
+
+
+def test_fastapi_secure_twin_is_silent() -> None:
+    eps, findings = run(app_dot_py=FASTAPI_SECURE)
+    assert findings == [], [(f.rule_id, f.message) for f in findings]
+    by = {e.path: e for e in eps}
+    assert by["/orders/{order_id}"].auth == "required" and by["/orders/{order_id}"].authz == "ownership-check"
+    assert by["/admin/stats"].authz == "role-check"
+
+
+def test_fastapi_router_and_app_level_dependencies_are_inherited() -> None:
+    code = """
+        from fastapi import FastAPI, APIRouter, Depends
+        def get_current_user(): ...
+        router = APIRouter(prefix="/items", dependencies=[Depends(get_current_user)])
+        @router.post("/")
+        def create_item(payload: dict):
+            return payload
+        app = FastAPI()
+        app.include_router(router)
+    """
+    eps, findings = run(app_dot_py=code)
+    assert eps[0].auth == "required" and "router" in eps[0].auth_evidence
+    assert [f for f in findings if f.rule_id == "CG-AUTHN-001"] == []
+
+
+def test_global_app_dependency_covers_all_routes() -> None:
+    code = """
+        from fastapi import FastAPI, Depends
+        def get_current_user(): ...
+        app = FastAPI(dependencies=[Depends(get_current_user)])
+        @app.post("/things")
+        def create(x: dict): ...
+    """
+    eps, findings = run(app_dot_py=code)
+    assert eps[0].auth == "required" and findings == []
+
+
+FLASK_VULN = """
+    from flask import Flask, request
+    app = Flask(__name__)
+    @app.route("/invoice/<invoice_id>", methods=["GET"])
+    def invoice(invoice_id):
+        return Invoice.query.get(invoice_id).to_json()
+    @app.route("/account/delete", methods=["POST"])
+    def delete_account():
+        return "x"
+"""
+FLASK_SECURE = """
+    from flask import Flask, abort
+    from flask_login import login_required, current_user
+    app = Flask(__name__)
+    @app.route("/invoice/<invoice_id>")
+    @login_required
+    def invoice(invoice_id):
+        inv = Invoice.query.filter_by(id=invoice_id, user_id=current_user.id).first_or_404()
+        return inv.to_json()
+"""
+
+
+def test_flask_idor_and_secure_twin() -> None:
+    _, findings = run(app_dot_py=FLASK_VULN)
+    assert {"CG-AUTHN-001", "CG-AUTHZ-002"} <= set(rules(findings))
+    _, secure = run(app_dot_py=FLASK_SECURE)
+    assert secure == []
+
+
+def test_flask_before_request_hook_counts_as_authentication() -> None:
+    code = """
+        from flask import Flask, request, abort
+        app = Flask(__name__)
+        @app.before_request
+        def check():
+            if not request.headers.get("Authorization"):
+                abort(401)
+        @app.route("/thing", methods=["POST"])
+        def thing():
+            return "x"
+    """
+    eps, findings = run(app_dot_py=code)
+    assert eps[0].auth == "required" and findings == []
+
+
+EXPRESS_VULN = """
+    const express = require('express');
+    const router = express.Router();
+    router.get('/users/:id', async (req, res) => {
+      const u = await User.findById(req.params.id);
+      res.json(u);
+    });
+    router.delete('/users/:id', async (req, res) => {
+      await User.deleteOne({ _id: req.params.id });
+      res.sendStatus(204);
+    });
+"""
+EXPRESS_SECURE = """
+    const express = require('express');
+    const router = express.Router();
+    router.get('/users/:id', authenticate, async (req, res) => {
+      const u = await User.findOne({ _id: req.params.id, ownerId: req.user.id });
+      res.json(u);
+    });
+"""
+
+
+def test_express_vulnerable_and_secure() -> None:
+    eps, findings = run(routes__users_dot_js=EXPRESS_VULN)
+    assert {"CG-AUTHN-001", "CG-AUTHZ-002"} <= set(rules(findings))
+    assert {e.method for e in eps} == {"GET", "DELETE"}
+    _, secure = run(routes__users_dot_js=EXPRESS_SECURE)
+    assert secure == []
+
+
+def test_express_global_auth_middleware_inherited() -> None:
+    app = "const app = require('express')();\napp.use(authenticate);\napp.use('/x', require('./x'));\n"
+    routes = "const router = require('express').Router();\nrouter.post('/things', async (req, res) => { res.json({}); });\n"
+    _, findings = run(app_dot_js=app, routes__x_dot_js=routes)
+    assert [f for f in findings if f.rule_id == "CG-AUTHN-001"] == []
+
+
+SPRING_VULN = """
+    @RestController
+    @RequestMapping("/api")
+    public class AccountController {
+        @DeleteMapping("/accounts/{id}")
+        public void delete(@PathVariable Long id) {
+            repo.deleteById(id);
+        }
+        @GetMapping("/admin/report")
+        public String report() { return "x"; }
+    }
+"""
+SPRING_SECURE = """
+    @RestController
+    @RequestMapping("/api")
+    public class AccountController {
+        @PreAuthorize("hasRole('ADMIN')")
+        @GetMapping("/admin/report")
+        public String report() { return "x"; }
+        @PreAuthorize("#id == principal.id")
+        @GetMapping("/accounts/{id}")
+        public Account get(@PathVariable Long id) { return repo.findById(id); }
+    }
+"""
+
+
+def test_spring_vulnerable_and_secure() -> None:
+    _, findings = run(AccountController_dot_java=SPRING_VULN)
+    assert {"CG-AUTHN-001", "CG-AUTHZ-001"} <= set(rules(findings))
+    _, secure = run(AccountController_dot_java=SPRING_SECURE)
+    assert secure == [], [(f.rule_id, f.message) for f in secure]
+
+
+def test_spring_security_filter_chain_global_policy_and_permitall() -> None:
+    cfg = """
+        class SecurityConfig {
+            SecurityFilterChain chain(HttpSecurity http) {
+                http.authorizeHttpRequests(a -> a.requestMatchers("/api/public/**").permitAll().anyRequest().authenticated());
+            }
+        }
+    """
+    ctl = """
+        @RestController
+        @RequestMapping("/api")
+        class C {
+            @PostMapping("/orders")
+            public void create() {}
+            @PostMapping("/public/feedback")
+            public void feedback() {}
+        }
+    """
+    eps, findings = run(SecurityConfig_dot_java=cfg, C_dot_java=ctl)
+    by = {e.path: e for e in eps}
+    assert by["/api/orders"].auth == "required" and by["/api/public/feedback"].auth == "public"
+    assert [f for f in findings if f.rule_id == "CG-AUTHN-001"] == []
+
+
+ASPNET_VULN = """
+    [ApiController]
+    [Route("api/[controller]")]
+    public class OrdersController : ControllerBase {
+        [HttpGet("{id}")]
+        public IActionResult Get(int id) {
+            var o = _db.Orders.Find(id);
+            return Ok(o);
+        }
+    }
+"""
+ASPNET_SECURE = """
+    [ApiController]
+    [Authorize]
+    [Route("api/[controller]")]
+    public class OrdersController : ControllerBase {
+        [HttpGet("{id}")]
+        public IActionResult Get(int id) {
+            var o = _db.Orders.FirstOrDefault(x => x.Id == id && x.OwnerId == User.FindFirst("sub").Value);
+            return Ok(o);
+        }
+    }
+"""
+
+
+def test_aspnet_vulnerable_and_secure() -> None:
+    _, findings = run(OrdersController_dot_cs=ASPNET_VULN)
+    assert "CG-AUTHZ-002" in rules(findings)
+    _, secure = run(OrdersController_dot_cs=ASPNET_SECURE)
+    assert secure == []
+
+
+def test_aspnet_allow_anonymous_respected() -> None:
+    code = """
+        [ApiController]
+        [Authorize]
+        public class AuthController : ControllerBase {
+            [AllowAnonymous]
+            [HttpPost("login")]
+            public IActionResult Login() { return Ok(); }
+        }
+    """
+    eps, findings = run(AuthController_dot_cs=code)
+    assert eps[0].auth == "public" and findings == []
+
+
+LARAVEL_ROUTES = """
+    <?php
+    Route::post('/orders', [OrderController::class, 'store']);
+    Route::middleware('auth')->group(function () {
+        Route::get('/profile', [ProfileController::class, 'show']);
+    });
+"""
+
+
+def test_laravel_route_group_middleware() -> None:
+    eps, findings = run(routes__web_dot_php=LARAVEL_ROUTES)
+    by = {e.path: e for e in eps}
+    assert by["/orders"].auth == "none-detected" and by["/profile"].auth == "required"
+    assert [f.extra["route"] for f in findings if f.rule_id == "CG-AUTHN-001"] == ["/orders"]
+
+
+NEST_VULN = """
+    import { Controller, Get, Param } from '@nestjs/common';
+    @Controller('documents')
+    export class DocumentsController {
+      @Get(':id')
+      findOne(@Param('id') id: string) {
+        return this.repo.findOne(id);
+      }
+    }
+"""
+NEST_SECURE = """
+    import { Controller, Get, Param, UseGuards, Req } from '@nestjs/common';
+    @UseGuards(JwtAuthGuard)
+    @Controller('documents')
+    export class DocumentsController {
+      @Get(':id')
+      findOne(@Param('id') id: string, @Req() req) {
+        return this.repo.findOne({ id, ownerId: req.user.id });
+      }
+    }
+"""
+
+
+def test_nest_guard_and_ownership() -> None:
+    _, findings = run(documents_dot_ts=NEST_VULN)
+    assert "CG-AUTHZ-002" in rules(findings)
+    _, secure = run(documents_dot_ts=NEST_SECURE)
+    assert secure == []
+
+
+def test_inventory_records_uploads_and_outbound_calls() -> None:
+    code = """
+        from fastapi import FastAPI, UploadFile, Depends
+        import requests
+        def get_current_user(): ...
+        app = FastAPI()
+        @app.post("/avatar")
+        def avatar(file: UploadFile, user=Depends(get_current_user)):
+            requests.post("https://img.example/api", data=file.file.read())
+    """
+    eps, _ = run(app_dot_py=code)
+    assert "file-upload" in eps[0].notes and "outbound-http" in eps[0].notes

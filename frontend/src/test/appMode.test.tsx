@@ -33,7 +33,7 @@ describe("app mode separation", () => {
     expect(within(nav).queryAllByRole("link")).toHaveLength(0);
   });
 
-  it("choosing Repository Scan navigates there and shows only that nav item", async () => {
+  it("choosing Repository Scan navigates there and shows only the repository-scan nav items", async () => {
     mockApi({ ...base });
     renderAt("/");
     const u = userEvent.setup();
@@ -43,8 +43,8 @@ describe("app mode separation", () => {
     await screen.findByText("Start a repository scan");
     const nav = screen.getByRole("navigation", { name: "Main navigation" });
     const links = within(nav).getAllByRole("link");
-    expect(links).toHaveLength(1);
-    expect(links[0]).toHaveAccessibleName("Repository Scan");
+    // Repo mode is Repository Scan plus the CodeGuard pages; none of the VAPT entries.
+    expect(links.map((l) => l.textContent)).toEqual(["Repository Scan", "CodeGuard", "CodeGuard rules"]);
     expect(localStorage.getItem("kavach-app-mode")).toBe('"repo"');
   });
 

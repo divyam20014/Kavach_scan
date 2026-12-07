@@ -1,0 +1,13 @@
+# CodeGuard — Limitations
+
+* Static analysis only. Nothing is executed. Findings are evidence-backed leads; confidence is never "confirmed".
+* Interprocedural taint: Python only; calls resolve by unique name, `self.method`, or imported name. Ambiguous names are left unresolved.
+* JS/TS, Java, C#, PHP: lexical, intraprocedural analysis; confidence capped at "potential".
+* Authn/authz: only controls visible in the repository are seen. Gateway/proxy/ORM row-level policies are invisible; the verdict is
+  "none-detected", never "absent". "No local decorator" is not treated as proof.
+* Not detected: tenant isolation, session fixation, OTP expiry/replay, business-logic flaws, reflection-driven routing.
+* Languages not analysed: Go, Ruby, Rust, Kotlin, Swift, C/C++, Scala (listed in coverage).
+* Dependencies: depends on the locally imported advisory catalog; manifest coverage is that of the existing parsers.
+* History: shallow clones expose only fetched commits.
+* Single-operator, loopback tool: no RBAC or tenant model.
+* Rule count (38 + Python taint families) is below the 100-rule target.

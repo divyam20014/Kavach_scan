@@ -20,6 +20,6 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     css: false,
     include: ["src/**/*.test.{ts,tsx}"],
-    testTimeout: 15000, // multi-step form flows in jsdom are slow under load
+    testTimeout: 30000, // multi-step form flows in jsdom are slow when test files run in parallel (6-12 s alone, >15 s under load)
   },
 });

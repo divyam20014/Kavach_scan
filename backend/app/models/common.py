@@ -156,6 +156,7 @@ class ScanModule(StrEnum):
     ATTACK_SURFACE = "attack_surface"  # Option B
     API_SECURITY = "api_security"  # Option C
     REPO_SCAN = "repo_scan"  # repository scanning: custom secrets/SAST/dependency-CVE engines
+    CODEGUARD = "codeguard"  # Kavach CodeGuard: source code security analysis
     SELF_TEST = "self_test"  # job-system self-test; no network activity; dev/test only
 
 

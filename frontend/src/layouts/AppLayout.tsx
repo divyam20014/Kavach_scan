@@ -42,7 +42,13 @@ type NavSection = { label: string; items: { to: string; label: string; icon: str
 // at all (the chooser itself has nothing to navigate to).
 function navSectionsFor(mode: AppMode): NavSection[] {
   if (mode === "repo") {
-    return [{ label: "Workspace", items: [{ to: "/repo-scan", label: "Repository Scan", icon: "repo" }] }];
+    return [{ label: "Workspace", items: [
+          { to: "/repo-scan", label: "Repository Scan", icon: "repo" },
+          { to: "/codeguard", label: "CodeGuard", icon: "findings", end: true },
+          { to: "/codeguard/rules", label: "CodeGuard rules", icon: "audit" },
+        ],
+      },
+    ];
   }
   if (mode === "vapt") {
     return [
@@ -81,7 +87,7 @@ function navSectionsFor(mode: AppMode): NavSection[] {
  * `/projects/<id>/scans/<id>` once a scan starts). `/projects` (the list) and
  * `/projects/new` are NOT project-scoped and stay VAPT-only. */
 function isRepoScope(path: string): boolean {
-  if (path === "/repo-scan") return true;
+  if (path === "/repo-scan" || path === "/codeguard" || path.startsWith("/codeguard/")) return true;
   const parts = path.split("/").filter(Boolean);
   return parts[0] === "projects" && parts[1] !== undefined && parts[1] !== "new";
 }

@@ -123,6 +123,7 @@ MODULE_LABELS = {
     ScanModule.ATTACK_SURFACE: "Attack surface mapper (Option B)",
     ScanModule.API_SECURITY: "API security testing (Option C)",
     ScanModule.REPO_SCAN: "Repository scanner (secrets / SAST / dependencies)",
+    ScanModule.CODEGUARD: "Kavach CodeGuard (taint / authn / authz / API / secrets / history)",
     ScanModule.SELF_TEST: "Job system self-test (no network traffic)",
 }
 MODULE_PHASE = {
@@ -130,6 +131,7 @@ MODULE_PHASE = {
     ScanModule.ATTACK_SURFACE: "06",
     ScanModule.API_SECURITY: "07",
     ScanModule.REPO_SCAN: "roadmap-phase-2",
+    ScanModule.CODEGUARD: "codeguard",
 }
 
 
@@ -734,6 +736,7 @@ class JobManager:
 def default_runners(
     settings: RuntimeSettings, repo: StorageRepository | None = None
 ) -> dict[ScanModule, Runner]:
+    from app.codeguard.runner import CodeGuardRunner
     from app.cve.matcher import StoredCveCatalog
     from app.jobs.selftest import SelfTestRunner
     from app.scanners.apisec.runner import ApiSecRunner
@@ -755,6 +758,10 @@ def default_runners(
         ScanModule.ATTACK_SURFACE: SurfaceRunner(),
         ScanModule.API_SECURITY: ApiSecRunner(),
         ScanModule.REPO_SCAN: RepoScanRunner(
+            git_availability=git_availability,
+            cve_catalog=cve_catalog or NoCveCatalog(),
+        ),
+        ScanModule.CODEGUARD: CodeGuardRunner(
             git_availability=git_availability,
             cve_catalog=cve_catalog or NoCveCatalog(),
         ),

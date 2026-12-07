@@ -1,0 +1,288 @@
+"""Python taint engine: positive (must flag) and negative (must not flag) cases."""
+
+from __future__ import annotations
+
+import textwrap
+
+import pytest
+
+from app.codeguard.model import SourceFile
+from app.codeguard.taint_python import analyze
+
+
+def run(*sources: str):
+    files = [
+        SourceFile(f"m{i}.py", "python", textwrap.dedent(s), len(s)) for i, s in enumerate(sources)
+    ]
+    findings, warnings, _ = analyze(files)
+    return findings, warnings
+
+
+def classes(findings):
+    return sorted(f.extra["vuln_class"] for f in findings)
+
+
+POSITIVE = {
+    "sqli_fstring_flask": ("sql_injection", """
+        from flask import Flask, request
+        import sqlite3
+        app = Flask(__name__)
+        @app.route("/u")
+        def u():
+            uid = request.args.get("id")
+            cur = sqlite3.connect("x").cursor()
+            cur.execute(f"SELECT * FROM users WHERE id = {uid}")
+    """),
+    "sqli_concat_fastapi": ("sql_injection", """
+        from fastapi import FastAPI
+        app = FastAPI()
+        @app.get("/items")
+        def items(name: str, db=None):
+            q = "SELECT * FROM items WHERE name = '" + name + "'"
+            db.execute(q)
+    """),
+    "cmdi_shell_true": ("command_injection", """
+        import subprocess
+        from flask import request, Flask
+        app = Flask(__name__)
+        @app.post("/ping")
+        def ping():
+            host = request.form["host"]
+            subprocess.run("ping -c1 " + host, shell=True)
+    """),
+    "cmdi_os_system": ("command_injection", """
+        import os
+        from flask import request
+        def h():
+            os.system("ls " + request.args["d"])
+    """),
+    "eval_request": ("code_injection", """
+        from flask import request
+        def h():
+            return eval(request.args.get("expr"))
+    """),
+    "path_open": ("path_traversal", """
+        from fastapi import FastAPI
+        app = FastAPI()
+        @app.get("/f")
+        def f(name: str):
+            return open("/data/" + name).read()
+    """),
+    "ssrf_requests": ("ssrf", """
+        import requests
+        from flask import request
+        def h():
+            url = request.args.get("url")
+            return requests.get(url).text
+    """),
+    "pickle_body": ("deserialization", """
+        import pickle
+        from flask import request
+        def h():
+            return pickle.loads(request.data)
+    """),
+    "yaml_unsafe": ("deserialization", """
+        import yaml
+        from flask import request
+        def h():
+            return yaml.load(request.data)
+    """),
+    "redirect_open": ("open_redirect", """
+        from flask import redirect, request
+        def h():
+            return redirect(request.args.get("next"))
+    """),
+    "ssti": ("ssti", """
+        from flask import render_template_string, request
+        def h():
+            return render_template_string("Hello " + request.args["n"])
+    """),
+    "django_xss": ("xss", """
+        from django.http import HttpResponse
+        def view(request):
+            return HttpResponse("<b>" + request.GET["q"] + "</b>")
+    """),
+    "tuple_and_reassign": ("sql_injection", """
+        from flask import request
+        def h(cur):
+            a, b = request.args["a"], 1
+            q = "select " + a
+            q2 = q
+            cur.execute(q2)
+    """),
+    "interproc_service": ("sql_injection", """
+        from flask import request
+        from m1 import find_user
+        def controller():
+            return find_user(request.args["name"])
+    """, """
+        def find_user(name):
+            return run_query("select * from u where n = '%s'" % name)
+        def run_query(sql):
+            conn.execute(sql)
+    """),
+    "return_flow": ("command_injection", """
+        import os
+        from flask import request
+        def build(x):
+            return "echo " + x
+        def h():
+            os.system(build(request.args["x"]))
+    """),
+    "nosql": ("nosql_injection", """
+        from flask import request
+        def h(collection):
+            return collection.find_one(request.json)
+    """),
+}
+
+NEGATIVE = {
+    "sqli_parameterised": """
+        from flask import Flask, request
+        def u(cur):
+            uid = request.args.get("id")
+            cur.execute("SELECT * FROM users WHERE id = %s", (uid,))
+    """,
+    "sqli_int_cast": """
+        from flask import request
+        def u(cur):
+            uid = int(request.args.get("id"))
+            cur.execute(f"SELECT * FROM users WHERE id = {uid}")
+    """,
+    "fastapi_int_param": """
+        from fastapi import FastAPI
+        app = FastAPI()
+        @app.get("/i")
+        def i(item_id: int, db=None):
+            db.execute(f"select * from t where id = {item_id}")
+    """,
+    "flask_int_converter": """
+        from flask import Flask
+        app = Flask(__name__)
+        @app.route("/i/<int:item_id>")
+        def i(item_id, cur=None):
+            cur.execute("select * from t where id = " + str(item_id))
+    """,
+    "cmd_list_no_shell": """
+        import subprocess
+        from flask import request
+        def h():
+            subprocess.run(["ping", "-c1", request.args["h"]], check=True)
+    """,
+    "cmd_shlex_quote": """
+        import os, shlex
+        from flask import request
+        def h():
+            os.system("ls " + shlex.quote(request.args["d"]))
+    """,
+    "path_secure_filename": """
+        from werkzeug.utils import secure_filename
+        from flask import request
+        def h():
+            name = secure_filename(request.args["n"])
+            return open("/data/" + name).read()
+    """,
+    "allowlist_guard": """
+        import os
+        from flask import request
+        ALLOWED = {"a", "b"}
+        def h():
+            cmd = request.args["c"]
+            if cmd not in ALLOWED:
+                raise ValueError("no")
+            os.system("run " + cmd)
+    """,
+    "yaml_safe": """
+        import yaml
+        from flask import request
+        def h():
+            return yaml.safe_load(request.data)
+    """,
+    "yaml_safeloader": """
+        import yaml
+        from flask import request
+        def h():
+            return yaml.load(request.data, Loader=yaml.SafeLoader)
+    """,
+    "xss_escaped": """
+        import html
+        from django.http import HttpResponse
+        def view(request):
+            return HttpResponse("<b>" + html.escape(request.GET["q"]) + "</b>")
+    """,
+    "constant_query": """
+        def h(cur):
+            cur.execute("SELECT 1")
+    """,
+    "env_constant_not_http": """
+        import os
+        def h():
+            os.system("ls /tmp")
+    """,
+    "interproc_sanitised": """
+        import os, shlex
+        from flask import request
+        def run(cmd):
+            os.system("tool " + cmd)
+        def h():
+            run(shlex.quote(request.args["x"]))
+    """,
+    "ambiguous_callee_not_guessed": """
+        import os
+        from flask import request
+        def run(cmd):
+            os.system(cmd)
+        def h():
+            run(request.args["x"])
+    """,
+    "ssrf_literal": """
+        import requests
+        def h():
+            return requests.get("https://api.example.com/x").text
+    """,
+}
+
+
+@pytest.mark.parametrize("name", sorted(POSITIVE))
+def test_positive(name: str) -> None:
+    expected, *srcs = POSITIVE[name]
+    findings, warnings = run(*srcs)
+    assert not warnings
+    assert expected in classes(findings), (name, classes(findings))
+    f = next(x for x in findings if x.extra["vuln_class"] == expected)
+    assert f.trace and f.trace[0].kind == "source" or f.extra["source_kind"] != "http"
+    assert f.trace[-1].kind == "sink"
+    assert f.confidence in {"probable", "potential", "needs_review"}  # never "confirmed"
+
+
+@pytest.mark.parametrize("name", sorted(NEGATIVE))
+def test_negative(name: str) -> None:
+    src = NEGATIVE[name]
+    if name == "ambiguous_callee_not_guessed":
+        # `run` defined twice across files -> call is not resolved, so no guessed path
+        findings, _ = run(src, "def run(cmd):\n    pass\n")
+    else:
+        findings, _ = run(src)
+    assert findings == [], [(f.rule_id, f.line, f.code) for f in findings]
+
+
+def test_interprocedural_trace_spans_files_and_ends_at_sink() -> None:
+    _, *srcs = POSITIVE["interproc_service"]
+    findings, _ = run(*srcs)
+    f = next(x for x in findings if x.extra["vuln_class"] == "sql_injection")
+    kinds = [s.kind for s in f.trace]
+    assert kinds[0] == "source" and kinds[-1] == "sink" and "call" in kinds
+    assert {s.path for s in f.trace} == {"m0.py", "m1.py"}
+    assert f.extra["interprocedural"] == "true"
+
+
+def test_unparseable_file_is_reported_not_silent() -> None:
+    findings, warnings = run("def broken(:\n")
+    assert findings == [] and any("not parseable" in w for w in warnings)
+
+
+def test_fingerprint_is_stable_across_line_shifts() -> None:
+    src = textwrap.dedent(POSITIVE["sqli_fstring_flask"][1])
+    a, _ = run(src)
+    b, _ = run("\n\n# comment\n" + src)
+    assert a[0].fingerprint == b[0].fingerprint and a[0].line != b[0].line

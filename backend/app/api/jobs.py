@@ -186,6 +186,11 @@ RESULT_FILES = {
     "profile": "profile.json",
     # repo_scan (secrets / SAST / dependencies)
     "repo_scan_summary": "repo_scan_summary.json",
+    # codeguard
+    "codeguard_summary": "codeguard_summary.json",
+    "codeguard_findings": "codeguard_findings.json",
+    "codeguard_api_inventory": "codeguard_api_inventory.json",
+    "codeguard_coverage": "codeguard_coverage.json",
     # repo_scan, generate_sbom: package inventory (name/version/ecosystem/declared license)
     "sbom": "sbom.json",
     # attack surface (Phase 06)

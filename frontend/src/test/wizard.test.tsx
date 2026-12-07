@@ -107,7 +107,9 @@ describe("project wizard validation", () => {
   });
 });
 
-describe("project wizard submission", () => {
+// These drive the whole multi-step wizard; several take 6-12 s alone on a dev machine (the same on the
+// pre-CodeGuard baseline), so the global 15 s limit is too tight once the machine is under load.
+describe("project wizard submission", { timeout: 40_000 }, () => {
   it("creates a project with the normalized scope and attested authorization", async () => {
     const { calls } = apiFor();
     const u = user();

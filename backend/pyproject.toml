@@ -47,6 +47,8 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "BLE"]
 ignore = ["UP046", "UP047"]
 
 [tool.ruff.lint.per-file-ignores]
+"app/codeguard/**" = ["E501", "S101"]  # dense rule/pattern tables; wrapping them hurts readability
+"app/api/codeguard.py" = ["E501"]
 "tests/**" = ["S101", "S603", "S607", "S108", "E501"]  # long literal fixtures are clearer inline
 
 [tool.mypy]

@@ -1,0 +1,193 @@
+"""Safe repository walk, language/framework/manifest detection and coverage statistics."""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+import re
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from app.codeguard.model import SourceFile
+
+MAX_FILE_BYTES = 2_000_000
+MAX_FILES = 30_000
+MAX_TOTAL_BYTES = 400_000_000
+SKIP_DIRS = frozenset({
+    ".git", "node_modules", "__pycache__", ".venv", "venv", "env", "dist", "build", ".tox",
+    ".mypy_cache", ".pytest_cache", "vendor", "bower_components", ".next", "target", "bin", "obj",
+    ".gradle", ".idea", ".vscode", "site-packages", "coverage", ".nuxt",
+})
+
+EXT_LANG = {
+    ".py": "python", ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript",
+    ".cjs": "javascript", ".ts": "typescript", ".tsx": "typescript", ".java": "java",
+    ".cs": "csharp", ".php": "php",
+}
+UNSUPPORTED_SOURCE_EXT = {
+    ".go": "go", ".rb": "ruby", ".rs": "rust", ".kt": "kotlin", ".swift": "swift",
+    ".c": "c", ".cpp": "c++", ".h": "c", ".scala": "scala", ".m": "objective-c",
+}
+CONFIG_NAMES = {
+    "dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml",
+    "nginx.conf", ".env", "web.config", "appsettings.json", "application.properties",
+    "application.yml", "application.yaml", "settings.py", "php.ini", ".htaccess",
+}
+CONFIG_EXT = {".yml", ".yaml", ".conf", ".properties", ".env", ".ini", ".tf", ".json", ".toml"}
+MANIFESTS = {
+    "requirements.txt", "pyproject.toml", "pipfile.lock", "pipfile", "package.json",
+    "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "pom.xml", "build.gradle",
+    "build.gradle.kts", "gradle.lockfile", "packages.config", "composer.json", "composer.lock",
+    "poetry.lock", "go.mod",
+}
+
+_FRAMEWORK_HINTS: dict[str, list[tuple[str, re.Pattern[str]]]] = {
+    "python": [
+        ("fastapi", re.compile(r"^\s*(from|import)\s+fastapi\b", re.M)),
+        ("flask", re.compile(r"^\s*(from|import)\s+flask\b", re.M)),
+        ("django", re.compile(r"^\s*(from|import)\s+django\b", re.M)),
+    ],
+    "javascript": [
+        ("express", re.compile(r"""require\(\s*['"]express['"]\s*\)|from\s+['"]express['"]""")),
+    ],
+    "typescript": [
+        ("nestjs", re.compile(r"""from\s+['"]@nestjs/""")),
+        ("express", re.compile(r"""from\s+['"]express['"]|require\(\s*['"]express['"]\s*\)""")),
+        ("react", re.compile(r"""from\s+['"]react['"]""")),
+    ],
+    "java": [
+        ("spring", re.compile(r"import\s+org\.springframework\.")),
+        ("spring-security", re.compile(r"import\s+org\.springframework\.security\.")),
+    ],
+    "csharp": [
+        ("aspnetcore", re.compile(r"Microsoft\.AspNetCore|\[ApiController\]|ControllerBase")),
+        ("entityframework", re.compile(r"Microsoft\.EntityFrameworkCore|DbContext")),
+    ],
+    "php": [
+        ("laravel", re.compile(r"Illuminate\\|Route::(get|post|put|delete|patch)")),
+        ("symfony", re.compile(r"Symfony\\|#\[Route\(|@Route\(")),
+    ],
+}
+
+
+@dataclass
+class Inventory:
+    root: str
+    files: list[SourceFile] = field(default_factory=list)  # language source files
+    config_files: list[SourceFile] = field(default_factory=list)
+    manifests: list[str] = field(default_factory=list)
+    frameworks: dict[str, list[str]] = field(default_factory=dict)  # language -> frameworks
+    language_files: Counter[str] = field(default_factory=Counter)
+    language_lines: Counter[str] = field(default_factory=Counter)
+    unsupported: Counter[str] = field(default_factory=Counter)
+    skipped: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    truncated: bool = False
+
+    def coverage(self) -> dict[str, object]:
+        total = sum(self.language_files.values())
+        return {
+            "analyzed_files": total,
+            "languages": {
+                lang: {
+                    "files": n,
+                    "lines": self.language_lines[lang],
+                    "share_pct": round(100.0 * n / total, 1) if total else 0.0,
+                    "frameworks": self.frameworks.get(lang, []),
+                }
+                for lang, n in sorted(self.language_files.items(), key=lambda kv: -kv[1])
+            },
+            "config_files": len(self.config_files),
+            "manifests": sorted(self.manifests),
+            "unsupported_source_files": dict(self.unsupported),
+            "skipped": self.skipped[:50],
+            "truncated": self.truncated,
+        }
+
+    def all_frameworks(self) -> set[str]:
+        return {fw for fws in self.frameworks.values() for fw in fws}
+
+
+def _looks_binary(blob: bytes) -> bool:
+    return b"\x00" in blob[:4096]
+
+
+def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None,
+                    exclude: tuple[str, ...] = ()) -> Inventory:
+    inv = Inventory(root=str(root))
+    total_bytes = 0
+    seen = 0
+    fw_found: dict[str, set[str]] = {}
+    root = root.resolve()
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        checkpoint()
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in SKIP_DIRS and not os.path.islink(os.path.join(dirpath, d))
+        )
+        for name in sorted(filenames):
+            full = Path(dirpath, name)
+            rel = full.relative_to(root).as_posix()
+            if exclude and any(fnmatch.fnmatch(rel, pat) or rel.startswith(pat.rstrip('*/') + '/') for pat in exclude):
+                inv.skipped.append(f"{rel}: excluded by scan configuration")
+                continue
+            if full.is_symlink():
+                inv.skipped.append(f"{rel}: symlink not followed")
+                continue
+            seen += 1
+            if seen > MAX_FILES:
+                inv.truncated = True
+                inv.warnings.append(f"file limit {MAX_FILES} reached; remaining files not analysed")
+                inv.frameworks = {k: sorted(v) for k, v in fw_found.items()}
+                return inv
+            lower = name.lower()
+            ext = full.suffix.lower()
+            if lower in MANIFESTS:
+                inv.manifests.append(rel)
+            lang = EXT_LANG.get(ext, "")
+            is_config = (
+                lower in CONFIG_NAMES
+                or lower.startswith(("dockerfile", ".env"))
+                or lower.endswith(".dockerfile")
+                or (ext in CONFIG_EXT and not lang)
+            )
+            if not lang and not is_config:
+                if ext in UNSUPPORTED_SOURCE_EXT:
+                    inv.unsupported[UNSUPPORTED_SOURCE_EXT[ext]] += 1
+                continue
+            try:
+                size = full.stat().st_size
+            except OSError as exc:
+                inv.skipped.append(f"{rel}: unreadable ({exc.__class__.__name__})")
+                continue
+            if size > MAX_FILE_BYTES:
+                inv.skipped.append(f"{rel}: {size} bytes exceeds {MAX_FILE_BYTES} limit")
+                continue
+            if total_bytes + size > MAX_TOTAL_BYTES:
+                inv.truncated = True
+                inv.warnings.append("total byte budget reached; remaining files not analysed")
+                inv.frameworks = {k: sorted(v) for k, v in fw_found.items()}
+                return inv
+            try:
+                blob = full.read_bytes()
+            except OSError as exc:
+                inv.skipped.append(f"{rel}: unreadable ({exc.__class__.__name__})")
+                continue
+            if _looks_binary(blob):
+                inv.skipped.append(f"{rel}: binary content")
+                continue
+            total_bytes += size
+            text = blob.decode("utf-8", errors="replace")
+            if lang:
+                inv.files.append(SourceFile(rel, lang, text, size))
+                inv.language_files[lang] += 1
+                inv.language_lines[lang] += text.count("\n") + 1
+                for fw, pat in _FRAMEWORK_HINTS.get(lang, []):
+                    if pat.search(text):
+                        fw_found.setdefault(lang, set()).add(fw)
+            if is_config:
+                inv.config_files.append(SourceFile(rel, "config", text, size))
+    inv.frameworks = {k: sorted(v) for k, v in fw_found.items()}
+    return inv

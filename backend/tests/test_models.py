@@ -97,6 +97,10 @@ def test_allowed_modules_permits_all_four_scan_modules() -> None:
                 "attack_surface",
                 "api_security",
                 "repo_scan",
+                "codeguard",
+                "self_test",
+                "codeguard",
+                "self_test",
                 "self_test",
                 "self_test",
             ]

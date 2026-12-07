@@ -15,7 +15,18 @@ from typing import Any
 from fastapi import FastAPI
 
 from app import __version__
-from app.api import apisec, findings, health, imports, jobs, projects, reports, scope, surface
+from app.api import (
+    apisec,
+    codeguard,
+    findings,
+    health,
+    imports,
+    jobs,
+    projects,
+    reports,
+    scope,
+    surface,
+)
 from app.api import settings as settings_api
 from app.core.config import PRODUCT_NAME
 from app.core.correlation import CorrelationIdMiddleware
@@ -109,6 +120,7 @@ def create_app(
     app.include_router(jobs.router)
     app.include_router(surface.router)
     app.include_router(apisec.router)
+    app.include_router(codeguard.router)
     app.include_router(imports.router)
     app.include_router(findings.router)
     app.include_router(reports.router)

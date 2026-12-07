@@ -1,0 +1,63 @@
+# CodeGuard — Progress Log
+
+Legend: **Tested** = implemented and covered by passing automated tests. **Partial** = works but incomplete (stated).
+**Not implemented** = nothing exists. **Adapted** = delivered differently because the repo's architecture forbids the brief's stack.
+
+Last updated: 2026-12-07. Last completed milestone: **M10 (AST + taint), with M5/6/7/8/9/11/12 delivered in reduced scope** (see table).
+
+## Architecture decision (read first)
+The brief assumed PostgreSQL, Celery, Redis, MinIO, Docker and multi-user RBAC. None exist here and static-guard tests forbid DB/broker
+code. CodeGuard therefore runs on the existing filesystem storage, `JobManager`, and canonical `Finding` model. See
+`CODEGUARD_ARCHITECTURE_ASSESSMENT.md`. No fake RBAC/tenancy was added; the isolation unit is the project.
+
+## Milestone status
+| # | Milestone | Status |
+|---|---|---|
+| 1 | Discovery + assessment doc | **Tested** (doc written; baseline 758 static-guard tests green before changes) |
+| 2 | DB + migrations | **Adapted**: no DB. Findings use existing storage; per-scan evidence in scan outputs. No new migrations needed (new `ScanModule` value; `allowed_modules` cap 5→8, backward compatible). |
+| 3 | Repository ingestion + isolation | **Partial**: local path and https URL (reuses existing SSRF guard, shallow clone, credential alias). Safe walk (no symlink follow, size/count caps, binary skip). **Not implemented**: ZIP upload, GitHub/GitLab/Bitbucket-specific connectors, branch/tag/commit selection, scheduled/incremental scans. |
+| 4 | Language/framework detection | **Tested**: 6 languages, framework hints, manifests, coverage %, unsupported-file reporting. |
+| 5 | Rule framework | **Partial**: 38 versioned data-only rules with fixtures, validator, lab, API browse/test. **Not implemented**: persistent custom rules (create/edit/import/export/rollback/audit). Target 100 rules not met. |
+| 6 | SAST/injection | **Tested** (Python AST taint 13 classes; lexical for JS/TS, Java, C#, PHP). |
+| 7 | Authn/authz | **Tested** for fixtures in FastAPI, Flask, Django/DRF, Express, NestJS, Spring, ASP.NET, Laravel (Symfony extractor present, lightly tested). Not detected: tenant isolation, session fixation, OTP replay/expiry. |
+| 8 | Secrets + git history | **Tested** incl. real `git log` run through the job. |
+| 9 | Dependencies + config | Config rules **Tested**. Dependencies **Partial**: reuses existing manifest parsers + local CVE catalog; skips loudly without a catalog. Not covered: pom.xml, gradle, csproj, composer, yarn/pnpm locks (existing parsers don't support them). |
+| 10 | AST + taint | **Tested**. Interprocedural: Python only, name-based call resolution. |
+| 11 | API inventory | **Tested** (inventory, auth, authz evidence, uploads, outbound calls, rate-limit hints). |
+| 12 | Correlation / FP mgmt | **Tested**: stable fingerprints, dedupe, inline suppression requiring a reason, unauthenticated-reachability severity bump, reopen-on-reappearance, analyst FP/accepted-risk preserved across rescans. |
+| 13 | Frontend | **Partial / Tested**: `/codeguard` (KPIs from real records, start form with engines/exclusions/history/authorization, limitations), `/codeguard/rules` (catalog, detail drawer, rule lab, snippet tester), CodeGuard tabs on the scan page (summary with partial-analysis alert and engine status, findings with source→sink trace, API inventory, coverage, compare). 4 Vitest tests. **Not implemented**: custom-rule editor, dedicated report page, finding-detail highlighting beyond the flagged/trace lines. KPI finding counts cover the first 200 findings (the page says so when truncated). |
+| 14 | Reporting + comparison | **Partial**: scan comparison API **Tested**; CodeGuard findings flow into existing reports. No dedicated CodeGuard report. |
+| 15 | QA/security validation | **Partial**: unit/positive/negative/integration tests below. No performance/concurrency measurements taken. |
+| 16 | Docker/deployment docs | **Not applicable / not done.** Only this doc, assessment, limitations. |
+
+## Files added/changed
+Added: `backend/app/codeguard/{__init__,model,inventory,taint_python,taint_lexical,rules,secrets,api_security,gitlog,correlate,engine,runner}.py`,
+`backend/app/api/codeguard.py`, tests `backend/tests/test_codeguard_{taint,lexical,rules,secrets,api_security,engine,job,api}.py`, docs in `docs/codeguard/`.
+Changed: `models/common.py` (ScanModule.CODEGUARD), `models/project.py` (allowed_modules cap 8), `jobs/manager.py` (label + runner),
+`api/jobs.py` (result files), `main.py` (router), `tests/test_health.py` (route allow-list), `pyproject.toml` (E501 ignore for dense rule tables in `app/codeguard`).
+
+## Tests (measured)
+CodeGuard suites all passing locally (taint 35, lexical 33, rules 87, secrets 7, api-security 15, engine 16, job 13, api 7).
+Ruff and strict mypy: clean on `app/codeguard` and `app/api/codeguard.py`.
+Full backend regression (2026-12-07, after fixes): **2458 passed, 1 skipped** (skip is a POSIX-permission test on Windows).
+Frontend (2026-12-07): tsc and eslint clean; full vitest run **18 files / 117 tests passed**. Earlier full runs had timeouts in wizard and webscan tests;
+those tests take 6-12 s alone (same on the pre-CodeGuard baseline, measured in a separate worktree) and exceeded the old 15 s limit under parallel load,
+so `testTimeout` in `vite.config.ts` is now 30 s (wizard submission tests 40 s). The repo-mode nav assertion was updated for the two CodeGuard entries.
+
+### Detection quality on controlled fixtures (not a benchmark)
+Recall: every vulnerability planted in the vulnerable fixture repo is found (asserted by `test_vulnerable_repo_detection_recall`).
+Precision: the secure-twin repo yields zero findings from every engine except dependencies/git (asserted). These are small hand-built
+fixtures written by the same author as the rules; they prove regression safety, not real-world precision/recall. No external corpus
+was evaluated.
+
+## Outstanding defects / known gaps
+- `/ping`-style paths are treated as intentionally public (name heuristic); a real sensitive route with such a name is not flagged.
+- Lexical engines cannot link a source in one function to a sink in another.
+- Ad-hoc rule tester guards ReDoS only by pattern-shape heuristics; Python `re` has no timeout.
+- URL clones are shallow, so history analysis there sees only fetched commits (a warning is emitted).
+
+## Next exact tasks
+2. Persistent custom rules via `StorageRepository` (new record type + audit), then import/export/rollback.
+3. Frontend: custom-rule editor; richer finding detail.
+4. Dedicated report section; ZIP ingestion through storage; manifest parsers for pom/gradle/csproj/composer/yarn/pnpm.
+5. Performance measurements on small/medium/large repos.

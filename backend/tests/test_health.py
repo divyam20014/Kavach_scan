@@ -16,6 +16,13 @@ SYSTEM_ROUTES = {
     "/api/diagnostics/storage",
     "/api/diagnostics/integrity-check",
     "/api/diagnostics/support-bundle",
+    # CodeGuard
+    "/api/codeguard/engines",
+    "/api/codeguard/rules",
+    "/api/codeguard/rules/lab",
+    "/api/codeguard/rules/test",
+    "/api/codeguard/rules/{rule_id}",
+    "/api/projects/{project_id}/codeguard/compare",
     # Phase 02
     "/api/projects",
     "/api/projects/{project_id}",

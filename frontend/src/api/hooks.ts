@@ -1,6 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, request } from "./client";
 import type {
+  CodeGuardCatalog,
+  CodeGuardCompare,
+  CodeGuardRule,
+  CodeGuardRuleList,
+  RuleLabResult,
+  RuleTestRequest,
+  RuleTestResult,
   Asset,
   EventPage,
   KillSwitchState,
@@ -333,7 +340,7 @@ export function useWebScanProfile(projectId: string, params: ScanParams, enabled
 }
 
 /** Web scanner outputs (summary / coverage / pages); available once the job wrote them. */
-export function useScanResult<T>(projectId: string, scanId: string, kind: "summary" | "repo_scan_summary" | "coverage" | "pages" | "changes" | "sbom", enabled: boolean) {
+export function useScanResult<T>(projectId: string, scanId: string, kind: "summary" | "repo_scan_summary" | "coverage" | "pages" | "changes" | "sbom" | "codeguard_summary" | "codeguard_findings" | "codeguard_api_inventory" | "codeguard_coverage", enabled: boolean) {
   return useQuery({
     queryKey: ["scan-result", projectId, scanId, kind],
     queryFn: () => api.get<T>(`/api/projects/${enc(projectId)}/scans/${enc(scanId)}/results/${kind}`),
@@ -583,6 +590,54 @@ export function useDeleteCveCatalog() {
   const invalidate = useInvalidateAll();
   return useMutation({
     mutationFn: () => api.delete<void>("/api/cve-catalog"),
+    onSuccess: invalidate,
+  });
+}
+
+
+// ---------------------------------------------------------------- CodeGuard
+
+export function useCodeGuardCatalog() {
+  return useQuery({ queryKey: ["codeguard-catalog"], queryFn: () => api.get<CodeGuardCatalog>("/api/codeguard/engines") });
+}
+
+export function useCodeGuardRules(query: Record<string, string | undefined>) {
+  return useQuery({ queryKey: ["codeguard-rules", query], queryFn: () => api.get<CodeGuardRuleList>("/api/codeguard/rules", query) });
+}
+
+export function useCodeGuardRule(ruleId: string | null) {
+  return useQuery({
+    queryKey: ["codeguard-rule", ruleId],
+    queryFn: () => api.get<CodeGuardRule>(`/api/codeguard/rules/${enc(ruleId ?? "")}`),
+    enabled: Boolean(ruleId),
+  });
+}
+
+export function useRunRuleLab() {
+  return useMutation({ mutationFn: (ruleId?: string) => api.post<RuleLabResult>("/api/codeguard/rules/lab", ruleId ? { rule_id: ruleId } : {}) });
+}
+
+export function useTestRule() {
+  return useMutation({ mutationFn: (body: RuleTestRequest) => api.post<RuleTestResult>("/api/codeguard/rules/test", body) });
+}
+
+export function useCodeGuardCompare(projectId: string, base: string, head: string) {
+  return useQuery({
+    queryKey: ["codeguard-compare", projectId, base, head],
+    queryFn: () => api.get<CodeGuardCompare>(`/api/projects/${enc(projectId)}/codeguard/compare`, { base, head }),
+    enabled: Boolean(base && head && base !== head),
+    retry: false,
+  });
+}
+
+export function useCreateAndStartCodeGuardScan() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: async (args: { project: RepoScanProjectCreate; scan: StartScanRequest }) => {
+      const project = await api.post<Project>("/api/projects", args.project);
+      const scan = await api.post<ScanJob>(`/api/projects/${enc(project.project_id)}/scans`, args.scan);
+      return { project, scan };
+    },
     onSuccess: invalidate,
   });
 }

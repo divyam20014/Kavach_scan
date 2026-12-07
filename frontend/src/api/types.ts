@@ -22,7 +22,7 @@ export type ScanState =
   | "interrupted"
   | "blocked_scope"
   | "expired_authorization";
-export type ScanModule = "web_app" | "attack_surface" | "api_security" | "repo_scan" | "self_test";
+export type ScanModule = "web_app" | "attack_surface" | "api_security" | "repo_scan" | "codeguard" | "self_test";
 export type ProjectStatus = "active" | "archived";
 export type AuthorizationStatus = "missing" | "not_started" | "active" | "expiring_soon" | "expired";
 export type AssetType = "domain" | "hostname" | "ip" | "port" | "service" | "url" | "api_operation";
@@ -43,6 +43,7 @@ export const SCAN_MODULES: { value: ScanModule; label: string }[] = [
   { value: "attack_surface", label: "Attack surface mapper (Option B)" },
   { value: "api_security", label: "API security testing (Option C)" },
   { value: "repo_scan", label: "Repository scanner (secrets / SAST / dependencies)" },
+  { value: "codeguard", label: "Kavach CodeGuard (taint / authn / authz / API / secrets / config / history)" },
 ];
 
 export interface RecordError {
@@ -1055,3 +1056,151 @@ export interface CveCatalogMetadata {
   warnings: string[];
 }
 
+
+
+// ---------------------------------------------------------------- CodeGuard
+
+export interface CodeGuardEngineInfo {
+  name: string;
+  description: string;
+}
+export interface CodeGuardCatalog {
+  engine_version: string;
+  rule_catalog: string;
+  engines: CodeGuardEngineInfo[];
+  rule_count: number;
+  taint_rule_families: { id: string; description: string; classes: string[] }[];
+  limitations: string[];
+}
+export interface CodeGuardRule {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  severity: string;
+  confidence: string;
+  languages: string[];
+  frameworks: string[];
+  kind: string;
+  cwe: string[];
+  owasp: string[];
+  remediation: string;
+  version: number;
+  author: string;
+  modified: string;
+  enabled: boolean;
+  fixtures: { positive: number; negative: number };
+  engine: string;
+  detection?: Record<string, unknown>;
+  fixture_cases?: { filename: string; code: string; expect: boolean }[];
+  secure_example?: string;
+}
+export interface CodeGuardRuleList {
+  catalog_version: string;
+  total: number;
+  items: CodeGuardRule[];
+}
+export interface RuleLabResult {
+  passed: boolean;
+  total: number;
+  failed: string[];
+  results: { rule_id: string; passed: boolean; fixtures: number; failures: string[] }[];
+}
+export interface RuleTestRequest {
+  rule: { kind: "regex" | "pycall"; pattern?: string; call?: string; severity?: string };
+  filename: string;
+  code: string;
+}
+export interface RuleTestResult {
+  matches: { line: number; code: string; severity: string; confidence: string }[];
+  note: string;
+}
+export interface CodeGuardEngineStatus {
+  name: string;
+  status: "completed" | "failed" | "skipped";
+  findings: number;
+  files_analyzed: number;
+  duration_ms: number;
+  warnings: string[];
+  error: string;
+  description: string;
+}
+export interface CodeGuardSummary {
+  engine_version: string;
+  rule_catalog: string;
+  engines: CodeGuardEngineStatus[];
+  failed_engines: string[];
+  findings_total: number;
+  findings_by_severity: Record<string, number>;
+  findings_created: number;
+  findings_reobserved: number;
+  duplicates_merged: number;
+  suppressed: { rule_id: string; path: string; line: number; reason: string }[];
+  endpoints: number;
+  rules_enabled: number;
+  exclusions: string[];
+  disabled_rules: string[];
+  history_note: string;
+  limitations: string[];
+  completeness: "complete" | "partial";
+}
+export interface CodeGuardTraceStep {
+  path: string;
+  line: number;
+  kind: string;
+  description: string;
+  code: string;
+}
+export interface CodeGuardEvidence {
+  fingerprint: string;
+  rule_id: string;
+  engine: string;
+  title: string;
+  message: string;
+  severity: string;
+  confidence: string;
+  path: string;
+  line: number;
+  cwe: number[];
+  owasp: string[];
+  code: string;
+  trace: CodeGuardTraceStep[];
+  remediation: string;
+  secure_example: string;
+  impact: string;
+  explanation: string;
+  extra: Record<string, string>;
+}
+export interface CodeGuardFindingsFile {
+  findings: CodeGuardEvidence[];
+}
+export interface CodeGuardEndpoint {
+  method: string;
+  path: string;
+  framework: string;
+  file: string;
+  line: number;
+  handler: string;
+  auth: "required" | "public" | "none-detected" | "unknown";
+  auth_evidence: string;
+  authz: "role-check" | "ownership-check" | "none-detected";
+  params: string[];
+  notes: string[];
+}
+export interface CodeGuardCoverage {
+  analyzed_files: number;
+  languages: Record<string, { files: number; lines: number; share_pct: number; frameworks: string[] }>;
+  config_files: number;
+  manifests: string[];
+  unsupported_source_files: Record<string, number>;
+  skipped: string[];
+  truncated: boolean;
+}
+export interface CodeGuardCompare {
+  base: string;
+  head: string;
+  new: { fingerprint: string; rule_id: string; title: string; severity: string; confidence: string; path: string; line: number }[];
+  fixed: { fingerprint: string; rule_id: string; title: string; severity: string; confidence: string; path: string; line: number }[];
+  unchanged: number;
+  summary: { new: number; fixed: number; unchanged: number };
+}
