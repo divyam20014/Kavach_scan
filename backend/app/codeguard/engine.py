@@ -55,7 +55,7 @@ LIMITATIONS = [
     "Unsupported source languages (Go, Ruby, Rust, Kotlin, ...) are listed in coverage and are not analysed.",
     "Dependency results depend entirely on the advisory catalog the operator imported; there is no bundled or auto-downloaded database.",
     "Dynamic features (reflection, metaprogramming, eval'd route registration, DI containers) are not modelled.",
-    "Tenant-isolation, session-fixation, OTP replay/expiry and business-logic flaws are not detected.",
+    "Tenant isolation, session fixation and one-time-code handling are covered only by heuristic rules that point at code to review (tenant ids read from the request, unscoped object lookups, a login that does not rotate the session, a code check with no visible expiry or attempt limit); they cannot prove a flaw, and business-logic flaws are not detected.",
 ]
 
 

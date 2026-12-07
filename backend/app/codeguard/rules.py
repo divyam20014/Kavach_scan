@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 from app.codeguard.model import EngineFinding, SourceFile
 
-CATALOG_VERSION = "2026.12.0"
+CATALOG_VERSION = "2026.12.1"
 
 
 @dataclass(frozen=True)
@@ -118,7 +118,7 @@ RULES: tuple[Rule, ...] = (
           _fx("a.js", "const token = Math.random().toString(36);\n", True),
           _fx("a.js", "const jitter = Math.random() * 100;\n", False),
           _fx("A.java", "String sessionId = String.valueOf(new Random().nextLong());\n", True)),
-         pattern=r"(?i)(?=.*(pass(word)?|secret|token|otp|nonce|salt|session|api_?key|csrf|reset))"
+         pattern=r"(?i)^(?=.*(pass(word)?|secret|token|otp|nonce|salt|session|api_?key|csrf|reset))"
                  r"(?=.*(\brandom\.(random|randint|choice|getrandbits|randrange|choices)\(|Math\.random\(\)|"
                  r"new\s+Random\(|\bmt_rand\(|\brand\())",
          unless=r"SecureRandom|secrets\.|crypto\.|RandomNumberGenerator|random_bytes|random_int"),
@@ -497,6 +497,10 @@ RULES: tuple[Rule, ...] = (
          pattern=r"(?i)^\s*(APP_DEBUG|DEBUG|FLASK_DEBUG|DJANGO_DEBUG)\s*=\s*(true|1|yes|on)\b",
          files=r"(^|/)\.env(\.\w+)?$", exclude_files=r"example|sample|template|test"),
 )
+
+from app.codeguard.rules_extra import EXTRA_RULES  # noqa: E402,I001  (imports Rule/_fx defined above)
+
+RULES = RULES + EXTRA_RULES
 
 RULES_BY_ID = {r.id: r for r in RULES}
 
