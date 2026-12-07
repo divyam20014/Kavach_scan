@@ -15,8 +15,10 @@ from pydantic import Field, field_validator
 
 from app.api.deps import Repository
 from app.codeguard import ENGINE_VERSION, engine
+from app.codeguard.custom_rules import live_rules
 from app.codeguard.rules import (
     CATALOG_VERSION,
+    REDOS_SHAPE,
     RULES,
     RULES_BY_ID,
     Fixture,
@@ -33,8 +35,6 @@ router = APIRouter(prefix="/api", tags=["codeguard"])
 
 MAX_SNIPPET = 20_000
 MAX_PATTERN = 600
-# Nested/stacked quantifiers are the classic catastrophic-backtracking shape; refuse them outright.
-_REDOS = re.compile(r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*[+*{]|\.\*.*\.\*.*\.\*|\(\?:?[^)]*\|[^)]*\)\s*[+*]\s*[+*]")
 
 
 def _rule_view(r: Rule, *, detail: bool = False) -> dict[str, Any]:
@@ -45,6 +45,7 @@ def _rule_view(r: Rule, *, detail: bool = False) -> dict[str, Any]:
         "author": r.author, "modified": r.modified, "enabled": r.enabled,
         "fixtures": {"positive": sum(1 for f in r.fixtures if f.expect), "negative": sum(1 for f in r.fixtures if not f.expect)},
         "engine": engine.RULE_ENGINE.get(r.category, ""),
+        "source": "builtin" if r.id in RULES_BY_ID else "custom",
     }
     if detail:
         out["detection"] = {"pattern": r.pattern, "unless": r.unless, "require_file": r.require_file, "unless_file": r.unless_file,
@@ -53,6 +54,11 @@ def _rule_view(r: Rule, *, detail: bool = False) -> dict[str, Any]:
         out["fixture_cases"] = [{"filename": f.filename, "code": f.code, "expect": f.expect} for f in r.fixtures]
         out["secure_example"] = r.secure_example
     return out
+
+
+def _custom_rules(repo: Repository) -> tuple[Rule, ...]:
+    """Live custom rules for browsing/lab. An unreadable store is an error, not an empty list."""
+    return live_rules(repo.get_codeguard_rules(), include_disabled=True)
 
 
 class EngineInfo(StrictModel):
@@ -73,13 +79,14 @@ def list_engines() -> dict[str, Any]:
 
 @router.get("/codeguard/rules")
 def list_rules(
+    repo: Repository,
     q: Annotated[str, Query(max_length=100)] = "",
     category: Annotated[str, Query(max_length=40)] = "",
     language: Annotated[str, Query(max_length=20)] = "",
     severity: Annotated[str, Query(max_length=20)] = "",
 ) -> dict[str, Any]:
     items = []
-    for r in RULES:
+    for r in (*RULES, *_custom_rules(repo)):
         if category and r.category != category:
             continue
         if language and language not in r.languages and "*" not in r.languages:
@@ -93,8 +100,8 @@ def list_rules(
 
 
 @router.get("/codeguard/rules/{rule_id}")
-def get_rule(rule_id: str) -> dict[str, Any]:
-    r = RULES_BY_ID.get(rule_id)
+def get_rule(rule_id: str, repo: Repository) -> dict[str, Any]:
+    r = RULES_BY_ID.get(rule_id) or next((c for c in _custom_rules(repo) if c.id == rule_id), None)
     if r is None:
         raise NotFoundError("Rule not found")
     return _rule_view(r, detail=True)
@@ -105,10 +112,10 @@ class LabRequest(StrictModel):
 
 
 @router.post("/codeguard/rules/lab")
-def run_rule_lab(body: LabRequest) -> dict[str, Any]:
-    rules = RULES
+def run_rule_lab(body: LabRequest, repo: Repository) -> dict[str, Any]:
+    rules = (*RULES, *_custom_rules(repo))
     if body.rule_id:
-        r = RULES_BY_ID.get(body.rule_id)
+        r = next((c for c in rules if c.id == body.rule_id), None)
         if r is None:
             raise NotFoundError("Rule not found")
         rules = (r,)
@@ -152,7 +159,7 @@ class RuleTestRequest(StrictModel):
 def test_rule(body: RuleTestRequest) -> dict[str, Any]:
     d = body.rule
     for label, rx in (("pattern", d.pattern), ("unless", d.unless), ("call", d.call)):
-        if rx and _REDOS.search(rx):
+        if rx and REDOS_SHAPE.search(rx):
             raise ValidationFailedError(f"{label} contains a nested/stacked quantifier that risks catastrophic backtracking; simplify it")
         if rx:
             try:

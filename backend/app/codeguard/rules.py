@@ -640,6 +640,13 @@ def run_rules(files: list[SourceFile], rules: tuple[Rule, ...] = RULES) -> tuple
     return out, per_rule
 
 
+# Nested/stacked quantifiers are the classic catastrophic-backtracking shape. Python's `re` has no
+# timeout, so user-supplied patterns are refused outright when they look like this.
+REDOS_SHAPE = re.compile(
+    r"\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*[+*{]|\.\*.*\.\*.*\.\*|\(\?:?[^)]*\|[^)]*\)\s*[+*]\s*[+*]"
+)
+
+
 def validate_rule(rule: Rule) -> list[str]:
     """Static validation used by the lab and by import: no rule is accepted that fails this."""
     problems: list[str] = []

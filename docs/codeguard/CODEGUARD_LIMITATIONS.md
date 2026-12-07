@@ -10,4 +10,4 @@
 * Dependencies: depends on the locally imported advisory catalog. Parsed: requirements.txt, poetry.lock, Pipfile.lock, package-lock.json, yarn.lock, pnpm-lock.yaml, go.mod, composer.lock, pom.xml, Gradle scripts, .csproj, NuGet lock. Only exact versions are used. Advisory matching is by catalog product name, so Maven/NuGet/Composer matches need the catalog to use the same identifiers. Parent-POM/BOM-managed versions, Gradle version catalogs and Gradle variable versions are reported as skipped.
 * History: shallow clones expose only fetched commits.
 * Single-operator, loopback tool: no RBAC or tenant model.
-* Rule count (38 + Python taint families) is below the 100-rule target.
+* Rule count (38 + Python taint families) is below the 100-rule target. Custom rules are regex or Python-call matchers only; patterns with nested quantifiers are refused because Python's `re` has no timeout, and the check is a shape heuristic, not a proof.

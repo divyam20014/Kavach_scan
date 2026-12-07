@@ -26,6 +26,7 @@ from app.core.redaction import redact_text
 from app.core.settings import RuntimeSettings
 from app.models.asset import Asset
 from app.models.audit import AuditAction
+from app.models.codeguard_rules import CustomRuleStore
 from app.models.common import (
     Page,
     Record,
@@ -1131,6 +1132,42 @@ class StorageRepository:
             self._write_model(path, state)
         return state
 
+    # ------------------------------------------------------------------ CodeGuard custom rules
+
+    def get_codeguard_rules(self) -> CustomRuleStore:
+        """The workspace's custom-rule store. A missing file is an empty store; an unreadable or
+        invalid one raises, so a scan can report it instead of running without the rules."""
+        path = self.paths.path("control", "codeguard_rules.json")
+        if not path.exists():
+            return CustomRuleStore()
+        return self._read_model(path, "codeguard_rules", CustomRuleStore)  # type: ignore[no-any-return]
+
+    def update_codeguard_rules(
+        self,
+        mutate: Callable[[CustomRuleStore], CustomRuleStore],
+        *,
+        expected_revision: int | None = None,
+    ) -> CustomRuleStore:
+        """Read-modify-write under the store lock. `mutate` validates and returns the new store;
+        raising from it aborts with nothing written. Concurrent edits are refused when
+        `expected_revision` no longer matches."""
+        path = self.paths.path("control", "codeguard_rules.json")
+        with self._lock(path):
+            current = self.get_codeguard_rules()
+            if expected_revision is not None and expected_revision != current.revision:
+                raise RevisionConflictError(
+                    f"Custom rules changed (now revision {current.revision}); reload and retry"
+                )
+            updated = mutate(current.model_copy(deep=True))
+            try:
+                updated = CustomRuleStore.model_validate(
+                    {**updated.model_dump(mode="json"), "revision": current.revision + 1}
+                )
+            except ValidationError as exc:
+                raise InvalidRecordError(_summarize_validation(exc)) from exc
+            self._write_model(path, updated)
+        return updated
+
     def all_scan_summaries(self) -> list[tuple[str, str, dict[str, Any]]]:
         """(project_id, scan_id, summary) for every readable scan in every project."""
         rows: list[tuple[str, str, dict[str, Any]]] = []
@@ -1472,6 +1509,9 @@ class StorageRepository:
         settings = self.paths.path("settings", "settings.json")
         if settings.is_file():
             yield "settings", settings
+        rules_file = self.paths.path("control", "codeguard_rules.json")
+        if rules_file.is_file() and not is_link_like(rules_file):
+            yield "codeguard_rules", rules_file
         for pid in sorted(self._project_ids()):
             project_file = self.paths.path("projects", pid, "project.json")
             if project_file.is_file() and not is_link_like(project_file):
@@ -1569,6 +1609,7 @@ _MODELS: dict[str, type[BaseModel]] = {
     "report": ReportMetadata,
     "settings": AppSettings,
     "cve_catalog": CveCatalogRecord,
+    "codeguard_rules": CustomRuleStore,
 }
 assert set(_MODELS) | {"audit"} == set(CURRENT_VERSIONS)  # noqa: S101 - import-time consistency check
 RecordKind = Literal[

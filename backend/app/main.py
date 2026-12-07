@@ -18,6 +18,7 @@ from app import __version__
 from app.api import (
     apisec,
     codeguard,
+    codeguard_rules,
     findings,
     health,
     imports,
@@ -121,6 +122,7 @@ def create_app(
     app.include_router(surface.router)
     app.include_router(apisec.router)
     app.include_router(codeguard.router)
+    app.include_router(codeguard_rules.router)
     app.include_router(imports.router)
     app.include_router(findings.router)
     app.include_router(reports.router)

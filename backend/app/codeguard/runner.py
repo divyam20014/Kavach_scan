@@ -16,21 +16,25 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
 from pydantic import Field
 
 from app.codeguard import ENGINE_VERSION, engine, gitlog
+from app.codeguard.custom_rules import live_rules
 from app.codeguard.model import EngineFinding
 from app.codeguard.rules import CATALOG_VERSION, RULES
 from app.core.redaction import redact, redact_text
 from app.jobs.context import JobContext, JobStop, RunResult
+from app.models.codeguard_rules import CUSTOM_ID_PATTERN
 from app.models.common import AnalystStatus, Confidence, Severity, StrictModel, new_id
 from app.models.finding import DedupEvent, Finding, FindingSource
 from app.models.project import ScanPolicy
 from app.scanners.repo_scan.findings import RepoScanFindingWriter, _cwe_mappings
 from app.scanners.repo_scan.runner import RepoScanRunner
+from app.storage.errors import StorageError
 
 log = logging.getLogger("app.codeguard")
 
@@ -86,7 +90,11 @@ def validate_parameters(params: dict[str, Any], policy: ScanPolicy) -> list[str]
                     errors.append(f"{key} entries must be short relative patterns without '..' (got {str(item)[:40]!r})")
                     break
     ids = {r.id for r in RULES}
-    errors.extend(f"unknown rule id {r!r}" for r in (params.get("disabled_rules") or []) if isinstance(r, str) and r not in ids)
+    # custom rules live in the store, which validation cannot see; accept their id shape
+    errors.extend(
+        f"unknown rule id {r!r}" for r in (params.get("disabled_rules") or [])
+        if isinstance(r, str) and r not in ids and not re.fullmatch(CUSTOM_ID_PATTERN, r)
+    )
     gm = params.get("git_history_max_commits")
     if isinstance(gm, int) and not isinstance(gm, bool) and not 1 <= gm <= gitlog.MAX_COMMITS:
         errors.append(f"git_history_max_commits must be between 1 and {gitlog.MAX_COMMITS}")
@@ -195,7 +203,15 @@ class CodeGuardRunner(RepoScanRunner):
         profile = build_profile(dict(ctx.scan.parameters))
         git_exe = self.git_availability()
         has_history = (repo_path / ".git").is_dir()
-        rules = tuple(r for r in RULES if r.id not in set(profile.disabled_rules))
+        # Custom rules are part of the scan's rule set. An unreadable store is reported (summary,
+        # warning, partial completeness) rather than silently scanning without the operator's rules.
+        custom: tuple[Any, ...] = ()
+        custom_error = ""
+        try:
+            custom = live_rules(ctx.repo.get_codeguard_rules())
+        except StorageError as exc:
+            custom_error = f"custom rules could not be loaded and were NOT applied: {exc}"
+        rules = tuple(r for r in (*RULES, *custom) if r.id not in set(profile.disabled_rules))
         history_note = ""
 
         def git_log() -> str | None:
@@ -249,6 +265,8 @@ class CodeGuardRunner(RepoScanRunner):
                 warnings.append(f"{st.name}: engine did not complete ({st.error}) -- results for this engine are missing")
         if history_note:
             warnings.append(f"git_history: {history_note}")
+        if custom_error:
+            warnings.append(custom_error)
         for w in warnings[:40]:
             ctx.warn(w)
         summary = {
@@ -262,9 +280,11 @@ class CodeGuardRunner(RepoScanRunner):
             "duplicates_merged": result.duplicates_merged,
             "suppressed": [s.__dict__ for s in result.suppressed],
             "endpoints": len(result.endpoints), "versions": {k: v for k, v in result.versions.items() if k != "rules"},
-            "rules_enabled": len(rules), "exclusions": profile.exclude_paths, "disabled_rules": profile.disabled_rules,
+            "rules_enabled": len(rules),
+            "custom_rules": [{"id": r.id, "version": r.version} for r in custom if r in rules],
+            "custom_rules_error": custom_error, "exclusions": profile.exclude_paths, "disabled_rules": profile.disabled_rules,
             "history_note": history_note, "limitations": result.limitations,
-            "completeness": "partial" if result.failed_engines or any(s.status == "skipped" for s in result.statuses) else "complete",
+            "completeness": "partial" if result.failed_engines or custom_error or any(s.status == "skipped" for s in result.statuses) else "complete",
         }
         ctx.write_output("codeguard_summary.json", _json(summary))
         ctx.write_output("codeguard_findings.json", _json({"findings": [_evidence(f) for f in result.findings[:5000]]}))

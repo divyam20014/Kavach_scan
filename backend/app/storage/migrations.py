@@ -26,6 +26,7 @@ CURRENT_VERSIONS: dict[str, int] = {
     "settings": 2,
     "audit": 1,
     "cve_catalog": 1,
+    "codeguard_rules": 1,
 }
 
 Migration = Callable[[dict[str, Any]], dict[str, Any]]

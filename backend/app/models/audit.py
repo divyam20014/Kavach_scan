@@ -47,6 +47,7 @@ class AuditAction(StrEnum):
     CVE_CATALOG_REMOVED = "cve_catalog_removed"
     INTEGRATION_SELFTEST_RUN = "integration_selftest_run"
     SUPPORT_BUNDLE_EXPORTED = "support_bundle_exported"
+    CODEGUARD_RULE_CHANGED = "codeguard_rule_changed"  # custom rule edits
 
 
 class AuditEvent(StrictModel):

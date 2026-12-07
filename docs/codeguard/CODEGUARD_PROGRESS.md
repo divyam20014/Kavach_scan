@@ -17,7 +17,7 @@ code. CodeGuard therefore runs on the existing filesystem storage, `JobManager`,
 | 2 | DB + migrations | **Adapted**: no DB. Findings use existing storage; per-scan evidence in scan outputs. No new migrations needed (new `ScanModule` value; `allowed_modules` cap 5→8, backward compatible). |
 | 3 | Repository ingestion + isolation | **Partial**: local path and https URL (reuses existing SSRF guard, shallow clone, credential alias). Safe walk (no symlink follow, size/count caps, binary skip). **Not implemented**: ZIP upload, GitHub/GitLab/Bitbucket-specific connectors, branch/tag/commit selection, scheduled/incremental scans. |
 | 4 | Language/framework detection | **Tested**: 6 languages, framework hints, manifests, coverage %, unsupported-file reporting. |
-| 5 | Rule framework | **Partial**: 38 versioned data-only rules with fixtures, validator, lab, API browse/test. **Not implemented**: persistent custom rules (create/edit/import/export/rollback/audit). Target 100 rules not met. |
+| 5 | Rule framework | **Partial**: 38 versioned data-only rules with fixtures, validator, lab, API browse/test. Persistent custom rules (backend, 2026-12-07, 27 tests): `/api/codeguard/custom-rules` save/list/detail+history/enable/disable/rollback/delete/validate/import/export, stored in `control/codeguard_rules.json` (append-only versions, last 20 kept per rule, optimistic concurrency, max 100 rules), every change audited (`codeguard_rule_changed`, failures too). A rule is saved only if it compiles, passes the ReDoS shape guard, does not match the empty string, uses the `CG-CUS-nnn` namespace and passes its own positive/negative fixtures through the real engine. Enabled custom rules run in scans; the summary records `custom_rules` (id+version); an unreadable store makes the scan partial with a warning. **Not implemented**: frontend editor for custom rules (API only), `absent` rule kind for custom rules. Target 100 built-in rules not met (38). |
 | 6 | SAST/injection | **Tested** (Python AST taint 13 classes; lexical for JS/TS, Java, C#, PHP). |
 | 7 | Authn/authz | **Tested** for fixtures in FastAPI, Flask, Django/DRF, Express, NestJS, Spring, ASP.NET, Laravel (Symfony extractor present, lightly tested). Not detected: tenant isolation, session fixation, OTP replay/expiry. |
 | 8 | Secrets + git history | **Tested** incl. real `git log` run through the job. |
@@ -57,7 +57,7 @@ was evaluated.
 - URL clones are shallow, so history analysis there sees only fetched commits (a warning is emitted).
 
 ## Next exact tasks
-2. Persistent custom rules via `StorageRepository` (new record type + audit), then import/export/rollback.
+2. Custom-rule editor UI.
 3. Frontend: custom-rule editor; richer finding detail.
 4. Dedicated report section; ZIP ingestion through storage.
 5. Performance measurements on small/medium/large repos.

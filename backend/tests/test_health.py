@@ -17,6 +17,13 @@ SYSTEM_ROUTES = {
     "/api/diagnostics/integrity-check",
     "/api/diagnostics/support-bundle",
     # CodeGuard
+    "/api/codeguard/custom-rules",
+    "/api/codeguard/custom-rules/export",
+    "/api/codeguard/custom-rules/import",
+    "/api/codeguard/custom-rules/validate",
+    "/api/codeguard/custom-rules/{rule_id}",
+    "/api/codeguard/custom-rules/{rule_id}/enabled",
+    "/api/codeguard/custom-rules/{rule_id}/rollback",
     "/api/codeguard/engines",
     "/api/codeguard/rules",
     "/api/codeguard/rules/lab",
