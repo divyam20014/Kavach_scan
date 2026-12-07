@@ -27,7 +27,7 @@ code. CodeGuard therefore runs on the existing filesystem storage, `JobManager`,
 | 12 | Correlation / FP mgmt | **Tested**: stable fingerprints, dedupe, inline suppression requiring a reason, unauthenticated-reachability severity bump, reopen-on-reappearance, analyst FP/accepted-risk preserved across rescans. |
 | 13 | Frontend | **Partial / Tested**: `/codeguard` (KPIs from real records, start form with engines/exclusions/history/authorization, limitations), `/codeguard/rules` (catalog, detail drawer, rule lab, snippet tester), CodeGuard tabs on the scan page (summary with partial-analysis alert and engine status, findings with source→sink trace, API inventory, coverage, compare). 4 Vitest tests. **Not implemented**: custom-rule editor, dedicated report page, finding-detail highlighting beyond the flagged/trace lines. KPI finding counts cover the first 200 findings (the page says so when truncated). |
 | 14 | Reporting + comparison | **Partial**: scan comparison API **Tested**; CodeGuard findings flow into existing reports. No dedicated CodeGuard report. |
-| 15 | QA/security validation | **Partial**: unit/positive/negative/integration tests below. No performance/concurrency measurements taken. |
+| 15 | QA/security validation | **Partial**: unit/positive/negative/integration tests below. Performance measured 2026-12-07 (below); concurrency not measured. |
 | 16 | Docker/deployment docs | **Not applicable / not done.** Only this doc, assessment, limitations. |
 
 ## Files added/changed
@@ -49,6 +49,22 @@ Recall: every vulnerability planted in the vulnerable fixture repo is found (ass
 Precision: the secure-twin repo yields zero findings from every engine except dependencies/git (asserted). These are small hand-built
 fixtures written by the same author as the rules; they prove regression safety, not real-world precision/recall. No external corpus
 was evaluated.
+
+## Performance (measured 2026-12-07)
+Single process, Windows 11 dev machine, nothing else running, `run_scan` called directly with the default engines on generated repos
+(each module = one Flask-style Python file + one Express-style JS file; synthetic, **not representative of real repositories**).
+Dependencies and git-history engines were skipped (no advisory catalog, no `.git`), so they are not timed.
+
+| Size | Files | Lines | Wall time, 2 runs | Python-heap peak* |
+|---|---|---|---|---|
+| small | 50 | 775 | 1.44 s (first run, includes import warm-up), 0.55 s | 10.8 MB |
+| medium | 500 | 7,750 | 5.33 s, 5.74 s | 12.0 MB |
+| large | 2,000 | 31,000 | 23.01 s, 25.93 s | 47.5 MB |
+
+*`tracemalloc` peak of Python allocations only, from a separate run (`tracemalloc` slows the scan roughly 2.5x, so those runs are not the timings above); process RSS was not measured.
+Time grows roughly linearly with file count here (about 11-13 ms per file). On the large repo the `sast` rule engine was the slowest engine (8.5-11.1 s),
+then `authentication` (3.5-4.2 s) and `injection` (2.7-2.8 s); the remainder is inventory and correlation. Not measured: real-world repos, very large repos
+(10k+ files), concurrent scans, the git-history engine on long histories.
 
 ## Outstanding defects / known gaps
 - `/ping`-style paths are treated as intentionally public (name heuristic); a real sensitive route with such a name is not flagged.

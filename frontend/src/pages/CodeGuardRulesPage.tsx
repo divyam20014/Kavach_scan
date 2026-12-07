@@ -2,6 +2,7 @@ import { Alert, Badge, Button, Card, Drawer, Group, Select, Stack, Table, Text, 
 import { useState } from "react";
 import { useCodeGuardRule, useCodeGuardRules, useRunRuleLab, useTestRule } from "../api/hooks";
 import { PageHeader } from "../components/PageHeader";
+import { CustomRulesCard } from "./CodeGuardCustomRules";
 import { EmptyState, ErrorAlert, QueryState } from "../components/QueryState";
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info"];
@@ -168,7 +169,7 @@ export function CodeGuardRulesPage() {
                   <Table.Tbody>
                     {d.items.map((r) => (
                       <Table.Tr key={r.id}>
-                        <Table.Td>{r.id}</Table.Td>
+                        <Table.Td>{r.id}{r.source === "custom" && <Badge ml={6} size="xs" variant="light">custom</Badge>}</Table.Td>
                         <Table.Td>{r.name}</Table.Td>
                         <Table.Td>{r.category}</Table.Td>
                         <Table.Td>{r.severity}</Table.Td>
@@ -183,6 +184,7 @@ export function CodeGuardRulesPage() {
             }
           </QueryState>
         </Card>
+        <CustomRulesCard />
         <RuleLab />
         <RuleTester />
       </Stack>

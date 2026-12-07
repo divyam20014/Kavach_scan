@@ -1091,6 +1091,7 @@ export interface CodeGuardRule {
   enabled: boolean;
   fixtures: { positive: number; negative: number };
   engine: string;
+  source?: "builtin" | "custom";
   detection?: Record<string, unknown>;
   fixture_cases?: { filename: string; code: string; expect: boolean }[];
   secure_example?: string;
@@ -1203,4 +1204,70 @@ export interface CodeGuardCompare {
   fixed: { fingerprint: string; rule_id: string; title: string; severity: string; confidence: string; path: string; line: number }[];
   unchanged: number;
   summary: { new: number; fixed: number; unchanged: number };
+}
+
+export interface CustomRuleFixture {
+  filename: string;
+  code: string;
+  expect: boolean;
+}
+export interface CustomRuleDefinition {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  severity: string;
+  confidence: string;
+  languages: string[];
+  kind: "regex" | "pycall";
+  pattern: string;
+  unless: string;
+  call: string;
+  kw_equals: Record<string, string>;
+  arg0_nonconst: boolean;
+  cwe: number[];
+  owasp: string[];
+  remediation: string;
+  fixtures: CustomRuleFixture[];
+}
+export interface CustomRuleSummary {
+  id: string;
+  name: string;
+  category: string;
+  severity: string;
+  kind: string;
+  version: number;
+  enabled: boolean;
+  saved_at: string;
+  actor: string;
+  note: string;
+}
+export interface CustomRuleList {
+  revision: number;
+  limit: number;
+  items: CustomRuleSummary[];
+}
+export interface CustomRuleHistoryEntry {
+  version: number;
+  operation: string;
+  enabled: boolean;
+  deleted: boolean;
+  saved_at: string;
+  actor: string;
+  note: string;
+}
+export interface CustomRuleDetail {
+  revision: number;
+  deleted: boolean;
+  current: (CustomRuleSummary & { definition: CustomRuleDefinition }) | null;
+  history: CustomRuleHistoryEntry[];
+}
+export interface CustomRuleValidation {
+  valid: boolean;
+  problems: string[];
+}
+export interface CustomRuleExport {
+  format: string;
+  revision: number;
+  rules: CustomRuleDefinition[];
 }

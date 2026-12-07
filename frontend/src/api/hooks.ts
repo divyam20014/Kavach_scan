@@ -2,6 +2,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, request } from "./client";
 import type {
   CodeGuardCatalog,
+  CustomRuleDefinition,
+  CustomRuleDetail,
+  CustomRuleExport,
+  CustomRuleList,
+  CustomRuleSummary,
+  CustomRuleValidation,
   CodeGuardCompare,
   CodeGuardRule,
   CodeGuardRuleList,
@@ -640,4 +646,90 @@ export function useCreateAndStartCodeGuardScan() {
     },
     onSuccess: invalidate,
   });
+}
+
+
+const CUSTOM_RULES = "/api/codeguard/custom-rules";
+
+/** Custom-rule edits change what the rule browser, lab and future scans see. */
+function useInvalidateRules() {
+  const qc = useQueryClient();
+  return () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: ["codeguard-custom-rules"] }),
+      qc.invalidateQueries({ queryKey: ["codeguard-custom-rule"] }),
+      qc.invalidateQueries({ queryKey: ["codeguard-rules"] }),
+      qc.invalidateQueries({ queryKey: ["codeguard-rule"] }),
+    ]);
+}
+
+export function useCustomRules() {
+  return useQuery({ queryKey: ["codeguard-custom-rules"], queryFn: () => api.get<CustomRuleList>(CUSTOM_RULES) });
+}
+
+export function useCustomRule(ruleId: string | null) {
+  return useQuery({
+    queryKey: ["codeguard-custom-rule", ruleId],
+    queryFn: () => api.get<CustomRuleDetail>(`${CUSTOM_RULES}/${enc(ruleId ?? "")}`),
+    enabled: Boolean(ruleId),
+  });
+}
+
+export function useSaveCustomRule() {
+  const invalidate = useInvalidateRules();
+  return useMutation({
+    mutationFn: (args: { definition: CustomRuleDefinition; enabled: boolean; note: string; expectedRevision?: number }) =>
+      request<CustomRuleSummary>("PUT", `${CUSTOM_RULES}/${enc(args.definition.id)}`, {
+        body: { definition: args.definition, enabled: args.enabled, note: args.note, expected_revision: args.expectedRevision },
+      }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useValidateCustomRule() {
+  return useMutation({
+    mutationFn: (definition: CustomRuleDefinition) => api.post<CustomRuleValidation>(`${CUSTOM_RULES}/validate`, { definition }),
+  });
+}
+
+export function useSetCustomRuleEnabled() {
+  const invalidate = useInvalidateRules();
+  return useMutation({
+    mutationFn: (args: { id: string; enabled: boolean; expectedRevision?: number }) =>
+      api.post<CustomRuleSummary>(`${CUSTOM_RULES}/${enc(args.id)}/enabled`, { enabled: args.enabled, expected_revision: args.expectedRevision }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRollbackCustomRule() {
+  const invalidate = useInvalidateRules();
+  return useMutation({
+    mutationFn: (args: { id: string; version: number; expectedRevision?: number }) =>
+      api.post<CustomRuleSummary>(`${CUSTOM_RULES}/${enc(args.id)}/rollback`, { version: args.version, expected_revision: args.expectedRevision }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteCustomRule() {
+  const invalidate = useInvalidateRules();
+  return useMutation({
+    mutationFn: (args: { id: string; expectedRevision?: number }) =>
+      api.delete<{ revision: number; deleted: string }>(`${CUSTOM_RULES}/${enc(args.id)}`, { expected_revision: args.expectedRevision }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useImportCustomRules() {
+  const invalidate = useInvalidateRules();
+  return useMutation({
+    mutationFn: (args: { rules: CustomRuleDefinition[]; replace: boolean; expectedRevision?: number }) =>
+      api.post<{ revision: number; imported: CustomRuleSummary[] }>(`${CUSTOM_RULES}/import`, {
+        rules: args.rules, replace: args.replace, expected_revision: args.expectedRevision,
+      }),
+    onSuccess: invalidate,
+  });
+}
+
+export function fetchCustomRuleExport() {
+  return api.get<CustomRuleExport>(`${CUSTOM_RULES}/export`);
 }
