@@ -37,7 +37,13 @@ from app.jobs.context import JobContext, JobStop, RunResult
 from app.models.project import Project, ScanPolicy
 from app.scanners.repo_scan.dependency_scanner import scan as scan_dependencies
 from app.scanners.repo_scan.findings import RepoScanFindingWriter
-from app.scanners.repo_scan.git_clone import GIT_CLONE_ENV, GitCloneArgvError, build_clone_argv
+from app.scanners.repo_scan.git_clone import (
+    GIT_CLONE_ENV,
+    GitCloneArgvError,
+    build_clone_argv,
+    build_commit_checkout_argvs,
+    is_commit_ref,
+)
 from app.scanners.repo_scan.git_credentials import (
     ASKPASS_HELPER_SOURCE,
     build_credential_env,
@@ -148,7 +154,9 @@ class RepoScanRunner:
             raise stop
         return RunResult()
 
-    def _clone_repository(self, ctx: JobContext, project: Project) -> Path | None:
+    def _clone_repository(
+        self, ctx: JobContext, project: Project, ref: str | None = None
+    ) -> Path | None:
         """Clone `project.repository_url` into an ephemeral, per-scan work directory. The
         SSRF guard is re-run here, immediately before the clone attempt, never once at
         project-configuration time -- narrowing the DNS-rebinding window `git_ssrf_guard`'s
@@ -195,29 +203,46 @@ class RepoScanRunner:
 
         dest_dir = ctx.repo.scan_work_subdir(ctx.project_id, ctx.scan_id, "git_clone_repo")
         try:
-            argv = build_clone_argv(
-                git_executable,
-                project.repository_url,
-                dest_dir,
-                timeout_seconds=CLONE_TIMEOUT_SECONDS,
-            )
+            if ref and is_commit_ref(ref):
+                argvs = build_commit_checkout_argvs(
+                    git_executable,
+                    project.repository_url,
+                    dest_dir,
+                    ref,
+                    timeout_seconds=CLONE_TIMEOUT_SECONDS,
+                )
+            else:
+                argvs = [
+                    build_clone_argv(
+                        git_executable,
+                        project.repository_url,
+                        dest_dir,
+                        timeout_seconds=CLONE_TIMEOUT_SECONDS,
+                        ref=ref,
+                    )
+                ]
         except GitCloneArgvError as exc:
             ctx.error(f"could not build the clone command: {exc}")
             return None
-        result = ctx.run_process(
-            argv,
-            allowed_executables=[git_executable],
-            timeout=CLONE_TIMEOUT_SECONDS + 30,
-            max_output_bytes=MAX_PROCESS_OUTPUT_BYTES,
-            extra_env=env,
-        )
-        ctx.checkpoint()
-        if result.timed_out:
-            ctx.error(f"git clone did not finish within {CLONE_TIMEOUT_SECONDS}s")
-            return None
-        if result.exit_code != 0:
-            ctx.error(f"git clone exited with status {result.exit_code}")
-            return None
+        what = f"ref {ref!r}" if ref else "the default branch"
+        for argv in argvs:
+            result = ctx.run_process(
+                argv,
+                allowed_executables=[git_executable],
+                timeout=CLONE_TIMEOUT_SECONDS + 30,
+                max_output_bytes=MAX_PROCESS_OUTPUT_BYTES,
+                extra_env=env,
+            )
+            ctx.checkpoint()
+            if result.timed_out:
+                ctx.error(f"git did not finish within {CLONE_TIMEOUT_SECONDS}s")
+                return None
+            if result.exit_code != 0:
+                ctx.error(
+                    f"git exited with status {result.exit_code} while fetching {what}; "
+                    "the ref may not exist or the host may not serve it"
+                )
+                return None
         return dest_dir
 
     def _run_secrets(

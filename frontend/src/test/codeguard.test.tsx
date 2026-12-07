@@ -104,6 +104,81 @@ describe("CodeGuard overview", () => {
   });
 });
 
+describe("CodeGuard repository sources", () => {
+  const fillAuth = async (u: ReturnType<typeof userEvent.setup>) => {
+    await u.type(screen.getByLabelText(/^Name/), "Repo");
+    await u.type(screen.getByLabelText(/^Organization/), "Acme");
+    await u.type(screen.getByLabelText(/^Target owner/), "Acme");
+    await u.type(screen.getByLabelText(/^Authorized by/), "CISO");
+    await u.click(screen.getByRole("checkbox", { name: /Operator attestation/ }));
+  };
+  const handlers = (queued: ScanJob) => ({
+    ...base,
+    "GET /api/codeguard/engines": { body: catalog },
+    "GET /api/scans": { body: emptyPage() },
+    "GET /api/findings": { body: emptyPage() },
+    "POST /api/projects": { status: 201, body: { project_id: PID, name: "Repo" } },
+    [`GET /api/projects/${PID}/scans/${SID}`]: { body: { scan: queued, active: true, terminal: false, elapsed_seconds: null } },
+  });
+
+  it("sends the chosen branch, tag or commit with a URL clone and rejects an unsafe ref", async () => {
+    const queued = scan({ state: "queued" });
+    const { calls } = mockApi({ ...handlers(queued), [`POST /api/projects/${PID}/scans`]: { status: 202, body: queued } });
+    renderAt("/codeguard");
+    const u = userEvent.setup();
+    await u.click(await screen.findByText("Clone from a URL (https)"));
+    await u.type(screen.getByLabelText(/^Repository URL/), "https://example.test/acme/app.git");
+    await u.type(screen.getByLabelText(/^Branch, tag or commit/), "--upload-pack=x");
+    await fillAuth(u);
+    await u.click(screen.getByRole("button", { name: "Start scan" }));
+    expect(await screen.findByText(/Use a branch, tag or full 40-character commit id/)).toBeInTheDocument();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+
+    const ref = screen.getByLabelText(/^Branch, tag or commit/);
+    await u.clear(ref);
+    await u.type(ref, "release/1.2");
+    await u.click(screen.getByRole("button", { name: "Start scan" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/scans"))).toBe(true));
+    const body = calls.find((c) => c.method === "POST" && c.path.endsWith("/scans"))!.body as { parameters: { git_ref: string } };
+    expect(body.parameters.git_ref).toBe("release/1.2");
+  });
+
+  it("uploads a ZIP into a repository-less project, then scans it by upload id", async () => {
+    const queued = scan({ state: "queued" });
+    const UPLOAD = "src_" + "a".repeat(32);
+    const { calls } = mockApi({
+      ...handlers(queued),
+      [`POST /api/projects/${PID}/sources`]: { status: 201, body: { upload_id: UPLOAD, project_id: PID, filename: "r.zip", sha256: "0".repeat(64), size_bytes: 3, file_count: 1, extracted_bytes: 3, skipped_count: 0, skipped: [], created_at: "" } },
+      [`POST /api/projects/${PID}/scans`]: { status: 202, body: queued },
+    });
+    renderAt("/codeguard");
+    const u = userEvent.setup({ applyAccept: false });
+    await u.click(await screen.findByText("Upload a ZIP"));
+    await fillAuth(u);
+    await u.click(screen.getByRole("button", { name: "Start scan" }));
+    expect(await screen.findByText("Choose a .zip file")).toBeInTheDocument();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    await u.upload(input, new File(["PK"], "notes.txt", { type: "text/plain" }));
+    await u.click(screen.getByRole("button", { name: "Start scan" }));
+    expect(await screen.findByText("Only .zip archives are accepted")).toBeInTheDocument();
+
+    await u.upload(input, new File(["PK"], "r.zip", { type: "application/zip" }));
+    await u.click(screen.getByRole("button", { name: "Start scan" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/scans"))).toBe(true));
+    const project = calls.find((c) => c.method === "POST" && c.path === "/api/projects")!.body as { repository_path: string; repository_url: string };
+    expect(project.repository_path).toBe("");
+    expect(project.repository_url).toBe("");
+    expect(calls.filter((c) => c.path.endsWith("/sources"))).toHaveLength(1);
+    const scanBody = calls.find((c) => c.method === "POST" && c.path.endsWith("/scans"))!.body as { parameters: { upload_id: string } };
+    expect(scanBody.parameters.upload_id).toBe(UPLOAD);
+    // upload happens before the scan is requested
+    const order = calls.filter((c) => c.method === "POST").map((c) => c.path.split("/").pop());
+    expect(order).toEqual(["projects", "sources", "scans"]);
+  });
+});
+
 describe("CodeGuard rules page", () => {
   it("lists rules, opens a detail drawer and reports real rule-lab results", async () => {
     const rule = {

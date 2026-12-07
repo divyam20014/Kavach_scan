@@ -117,6 +117,18 @@ def _triage_index(repo: StorageRepository, project_id: str) -> dict[str, Finding
     return index
 
 
+def _source_label(source: Any, fallback: str) -> str:
+    """What was actually scanned, taken from the scan's own record when it has one."""
+    if not isinstance(source, dict):
+        return fallback
+    kind = source.get("kind")
+    if kind == "upload":
+        return f"uploaded archive {source.get('filename', '')} (sha256 {str(source.get('sha256', ''))[:12]})"
+    if kind == "git_url":
+        return f"{source.get('url', '')} @ {source.get('ref', '')}"
+    return str(source.get("path") or fallback)
+
+
 def build_report(
     repo: StorageRepository, project_id: str, scan_id: str, options: ReportOptions
 ) -> CodeGuardReport:
@@ -207,7 +219,9 @@ def build_report(
         for c in rf.evidence.get("cwe") or []:
             counts["cwe"][f"CWE-{c}"] = counts["cwe"].get(f"CWE-{c}", 0) + 1
 
-    repository = project.repository_url or project.repository_path or ""
+    repository = _source_label(
+        summary.get("source"), project.repository_url or project.repository_path or ""
+    )
     return CodeGuardReport(
         options=options,
         generated_at=datetime.now(UTC),

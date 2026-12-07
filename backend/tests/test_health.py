@@ -25,6 +25,8 @@ SYSTEM_ROUTES = {
     "/api/codeguard/custom-rules/{rule_id}/enabled",
     "/api/codeguard/custom-rules/{rule_id}/rollback",
     "/api/codeguard/engines",
+    "/api/projects/{project_id}/sources",
+    "/api/projects/{project_id}/sources/{upload_id}",
     "/api/projects/{project_id}/scans/{scan_id}/codeguard/report",
     "/api/projects/{project_id}/scans/{scan_id}/codeguard/report/preview",
     "/api/projects/{project_id}/scans/{scan_id}/codeguard/reports",

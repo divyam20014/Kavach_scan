@@ -35,6 +35,7 @@ from app.models.common import (
     StrictModel,
     UtcDatetime,
     is_valid_id,
+    new_id,
     utc_now,
 )
 from app.models.cve_catalog import CveCatalogRecord
@@ -45,6 +46,7 @@ from app.models.project import Project
 from app.models.report import ReportMetadata
 from app.models.scan import ScanJob
 from app.models.settings import AppSettings
+from app.models.source_upload import SkippedEntry, SourceUpload
 from app.storage.atomic import (
     atomic_write_bytes,
     cleanup_temp_files,
@@ -58,6 +60,7 @@ from app.storage.errors import (
     AlreadyExistsError,
     CorruptRecordError,
     DataRootError,
+    InvalidIdError,
     InvalidRecordError,
     RecordNotFoundError,
     RecordTooLargeError,
@@ -70,6 +73,7 @@ from app.storage.jsonl import JsonlLog, TextLog
 from app.storage.locking import ClaimLock, InstanceLock, exclusive
 from app.storage.migrations import CURRENT_VERSIONS, STORAGE_VERSION, migrate
 from app.storage.paths import SafePaths, is_link_like, resolve_data_root, validate_id
+from app.storage.source_upload import SourceArchiveError, extract_source_archive
 
 M = TypeVar("M", bound=Record)
 
@@ -90,6 +94,7 @@ JOB_SUBDIRS = ("spool", "claims")
 MAX_BLOB_BYTES = 10 * 1024 * 1024
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # TBD-009
 MAX_PAGE_SIZE = 500
+MAX_SOURCE_UPLOADS_PER_PROJECT = 20
 _SEVERITY_RANK = {s.value: i for i, s in enumerate(Severity)}  # critical=0 ... informational=4
 _OWN_ROOT_ENTRIES = {InstanceLock.LOCK_NAME, InstanceLock.INFO_NAME, ".instance.lock.lock"}
 
@@ -976,6 +981,94 @@ class StorageRepository:
             return read_bytes_bounded(path, MAX_BLOB_BYTES)
         except FileNotFoundError as exc:
             raise RecordNotFoundError("Report file not found") from exc
+
+    # ------------------------------------------------------------------ uploaded source trees
+
+    def _source_dir(self, project_id: str, upload_id: str) -> Path:
+        return self.paths.path(
+            "projects",
+            validate_id("project", project_id),
+            "sources",
+            validate_id("source", upload_id),
+        )
+
+    def create_source_upload(self, project_id: str, raw: bytes, filename: str) -> SourceUpload:
+        """Safely extract an uploaded source ZIP beside the project and record what happened.
+
+        `meta.json` is written last, so a directory without it is an incomplete upload that
+        listing ignores. Any rejection removes the partial tree. Raises `InvalidRecordError`
+        for a hostile or unusable archive."""
+        self._require_project_writable(project_id)
+        existing = self.list_source_uploads(project_id)
+        if len(existing) >= MAX_SOURCE_UPLOADS_PER_PROJECT:
+            raise RecordTooLargeError(
+                f"A project can hold at most {MAX_SOURCE_UPLOADS_PER_PROJECT} uploaded sources; "
+                "delete one first"
+            )
+        upload_id = new_id("source")
+        directory = self._source_dir(project_id, upload_id)
+        tree = directory / "tree"
+        with self._lock(directory):
+            ensure_dir(tree, parents=True)
+            try:
+                extracted = extract_source_archive(raw, tree)
+            except SourceArchiveError as exc:
+                self._rmtree(directory)
+                raise InvalidRecordError(str(exc)) from exc
+            except BaseException:
+                self._rmtree(directory)
+                raise
+            meta = SourceUpload(
+                upload_id=upload_id,
+                project_id=project_id,
+                filename=filename[:200],
+                sha256=_sha256(raw),
+                size_bytes=len(raw),
+                file_count=extracted.file_count,
+                extracted_bytes=extracted.extracted_bytes,
+                skipped_count=extracted.skipped_total,
+                skipped=[SkippedEntry(path=n, reason=r) for n, r in extracted.skipped],
+            )
+            self._atomic_write(directory / "meta.json", meta.model_dump_json(indent=2).encode())
+        return meta
+
+    def get_source_upload(self, project_id: str, upload_id: str) -> SourceUpload:
+        path = self._source_dir(project_id, upload_id) / "meta.json"
+        try:
+            data = read_bytes_bounded(path, self.settings.max_record_bytes)
+        except FileNotFoundError as exc:
+            raise RecordNotFoundError("Uploaded source not found") from exc
+        try:
+            return SourceUpload.model_validate_json(data)
+        except ValidationError as exc:
+            raise CorruptRecordError("Uploaded source metadata is invalid") from exc
+
+    def list_source_uploads(self, project_id: str) -> list[SourceUpload]:
+        root = self.paths.path("projects", validate_id("project", project_id), "sources")
+        if not root.is_dir():
+            return []
+        found: list[SourceUpload] = []
+        for child in sorted(root.iterdir()):
+            try:
+                found.append(self.get_source_upload(project_id, child.name))
+            except (RecordNotFoundError, InvalidIdError, CorruptRecordError):
+                continue  # incomplete, foreign or damaged: never listed, never scanned
+        return sorted(found, key=lambda u: u.created_at, reverse=True)
+
+    def source_upload_tree(self, project_id: str, upload_id: str) -> Path:
+        """The extracted tree of a recorded upload (raises if it was never completed)."""
+        self.get_source_upload(project_id, upload_id)
+        tree = self._source_dir(project_id, upload_id) / "tree"
+        if not tree.is_dir() or is_link_like(tree):
+            raise RecordNotFoundError("Uploaded source tree is missing")
+        return tree
+
+    def delete_source_upload(self, project_id: str, upload_id: str) -> None:
+        directory = self._source_dir(project_id, upload_id)
+        with self._lock(directory):
+            self.get_source_upload(project_id, upload_id)
+            self._assert_no_links(directory)
+            self._rmtree(directory)
 
     # ------------------------------------------------------------------ job storage (Phase 04)
 

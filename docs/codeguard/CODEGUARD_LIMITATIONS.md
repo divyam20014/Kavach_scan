@@ -1,5 +1,6 @@
 # CodeGuard — Limitations
 
+* Repository sources: local path, https clone (branch, tag or full 40-character commit id; a host that refuses to serve a bare commit id fails the scan), or an uploaded .zip. Abbreviated commit ids are treated as names. A ref cannot be applied to a local path (the checkout is never switched). Uploaded archives skip files over 10 MB and names Windows cannot create; both are listed. Uploaded sources are not included in project backups.
 * Static analysis only. Nothing is executed. Findings are evidence-backed leads; confidence is never "confirmed".
 * Interprocedural taint: Python only; calls resolve by unique name, `self.method`, or imported name. Ambiguous names are left unresolved.
 * JS/TS, Java, C#, PHP: lexical, intraprocedural analysis; confidence capped at "potential".

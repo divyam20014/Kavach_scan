@@ -29,10 +29,11 @@ from app.codeguard.rules import CATALOG_VERSION, RULES
 from app.core.redaction import redact, redact_text
 from app.jobs.context import JobContext, JobStop, RunResult
 from app.models.codeguard_rules import CUSTOM_ID_PATTERN
-from app.models.common import AnalystStatus, Confidence, Severity, StrictModel, new_id
+from app.models.common import AnalystStatus, Confidence, Severity, StrictModel, is_valid_id, new_id
 from app.models.finding import DedupEvent, Finding, FindingSource
 from app.models.project import ScanPolicy
 from app.scanners.repo_scan.findings import RepoScanFindingWriter, _cwe_mappings
+from app.scanners.repo_scan.git_clone import GitCloneArgvError, validate_git_ref
 from app.scanners.repo_scan.runner import RepoScanRunner
 from app.storage.errors import StorageError
 
@@ -44,6 +45,8 @@ PARAMETERS: dict[str, tuple[type, str]] = {
     "disabled_rules": (list, "Rule ids to disable for this scan"),
     "include_git_history": (bool, "Analyse git history when the repository has one"),
     "git_history_max_commits": (int, "Upper bound on commits read from history"),
+    "git_ref": (str, "Branch, tag or commit to scan when the project clones from a URL"),
+    "upload_id": (str, "Scan an uploaded source archive instead of the project repository"),
 }
 GIT_LOG_MAX_BYTES = 24 * 1024 * 1024
 GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_PAGER": "cat", "GIT_CONFIG_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0"}
@@ -58,6 +61,8 @@ class CodeGuardProfile(StrictModel):
     disabled_rules: list[str] = Field(default_factory=list, max_length=200)
     include_git_history: bool = True
     git_history_max_commits: int = Field(default=gitlog.MAX_COMMITS, ge=1, le=gitlog.MAX_COMMITS)
+    git_ref: str = Field(default="", max_length=200)
+    upload_id: str = Field(default="", max_length=40)
 
 
 def validate_parameters(params: dict[str, Any], policy: ScanPolicy) -> list[str]:
@@ -75,6 +80,8 @@ def validate_parameters(params: dict[str, Any], policy: ScanPolicy) -> list[str]
             errors.append(f"{name} must be an integer")
         elif kind is list and not isinstance(value, list):
             errors.append(f"{name} must be a list")
+        elif kind is str and not isinstance(value, str):
+            errors.append(f"{name} must be text")
     eng = params.get("engines")
     if isinstance(eng, list):
         if not eng:
@@ -95,6 +102,17 @@ def validate_parameters(params: dict[str, Any], policy: ScanPolicy) -> list[str]
         f"unknown rule id {r!r}" for r in (params.get("disabled_rules") or [])
         if isinstance(r, str) and r not in ids and not re.fullmatch(CUSTOM_ID_PATTERN, r)
     )
+    ref = params.get("git_ref")
+    if isinstance(ref, str) and ref:
+        try:
+            validate_git_ref(ref)
+        except GitCloneArgvError as exc:
+            errors.append(str(exc))
+    up = params.get("upload_id")
+    if isinstance(up, str) and up and not is_valid_id("source", up):
+        errors.append("upload_id is not a valid uploaded-source id")
+    if ref and up:
+        errors.append("git_ref applies to a repository URL and cannot be combined with upload_id")
     gm = params.get("git_history_max_commits")
     if isinstance(gm, int) and not isinstance(gm, bool) and not 1 <= gm <= gitlog.MAX_COMMITS:
         errors.append(f"git_history_max_commits must be between 1 and {gitlog.MAX_COMMITS}")
@@ -185,22 +203,43 @@ class CodeGuardRunner(RepoScanRunner):
     def run(self, ctx: JobContext) -> RunResult:  # noqa: C901
         project = ctx.repo.get_project(ctx.project_id)
         ctx.stage("preparing", 2)
-        if project.repository_url:
-            repo_path = self._clone_repository(ctx, project)
-            if repo_path is None:
+        profile = build_profile(dict(ctx.scan.parameters))
+        source: dict[str, Any]
+        if profile.upload_id:
+            try:
+                upload = ctx.repo.get_source_upload(ctx.project_id, profile.upload_id)
+                repo_path = ctx.repo.source_upload_tree(ctx.project_id, profile.upload_id)
+            except StorageError as exc:
+                ctx.error(f"uploaded source {profile.upload_id} is not available: {exc}")
+                return RunResult(failed=True, errors=["uploaded source not found"])
+            shallow = False
+            source = {"kind": "upload", "upload_id": upload.upload_id, "filename": upload.filename,
+                      "sha256": upload.sha256, "files": upload.file_count, "skipped": upload.skipped_count}
+            if upload.skipped_count:
+                ctx.warn(f"{upload.skipped_count} archive entries were not extracted and are not analysed "
+                         f"(e.g. {upload.skipped[0].path}: {upload.skipped[0].reason})")
+        elif project.repository_url:
+            cloned = self._clone_repository(ctx, project, profile.git_ref or None)
+            if cloned is None:
                 return RunResult(failed=True, errors=["repository clone failed"])
+            repo_path = cloned
             shallow = True
+            source = {"kind": "git_url", "url": project.repository_url, "ref": profile.git_ref or "(default branch)"}
         elif project.repository_path:
+            if profile.git_ref:
+                ctx.error("git_ref needs a project that clones from a repository URL; a local path is scanned "
+                          "as it is and is never checked out to another revision")
+                return RunResult(failed=True, errors=["git_ref is not applicable to a local repository path"])
             repo_path = Path(project.repository_path)
             if not repo_path.is_dir():
                 ctx.error(f"configured repository path is not a directory: {project.repository_path}")
                 return RunResult(failed=True, errors=["repository path not found"])
             shallow = (repo_path / ".git" / "shallow").exists()
+            source = {"kind": "local_path", "path": project.repository_path}
         else:
-            ctx.error("no repository path or repository URL is configured for this project")
+            ctx.error("no repository path, repository URL or uploaded source is available for this scan")
             return RunResult(failed=True, errors=["no repository configured"])
 
-        profile = build_profile(dict(ctx.scan.parameters))
         git_exe = self.git_availability()
         has_history = (repo_path / ".git").is_dir()
         # Custom rules are part of the scan's rule set. An unreadable store is reported (summary,
@@ -283,7 +322,7 @@ class CodeGuardRunner(RepoScanRunner):
             "rules_enabled": len(rules),
             "custom_rules": [{"id": r.id, "version": r.version} for r in custom if r in rules],
             "custom_rules_error": custom_error, "exclusions": profile.exclude_paths, "disabled_rules": profile.disabled_rules,
-            "history_note": history_note, "limitations": result.limitations,
+            "history_note": history_note, "limitations": result.limitations, "source": source,
             "completeness": "partial" if result.failed_engines or custom_error or any(s.status == "skipped" for s in result.statuses) else "complete",
         }
         ctx.write_output("codeguard_summary.json", _json(summary))

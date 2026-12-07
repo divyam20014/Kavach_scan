@@ -53,6 +53,7 @@ ID_PREFIXES = {
     "report": "rpt",
     "event": "evt",
     "comment": "cmt",
+    "source": "src",
 }
 _ID_RE = {kind: re.compile(rf"^{p}_[0-9a-f]{{32}}$") for kind, p in ID_PREFIXES.items()}
 

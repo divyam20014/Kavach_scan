@@ -11,6 +11,7 @@ import type {
   CodeGuardCompare,
   CodeGuardReportPreview,
   CodeGuardReportRequest,
+  SourceUpload,
   CodeGuardRule,
   CodeGuardRuleList,
   RuleLabResult,
@@ -667,9 +668,15 @@ export function useCodeGuardCompare(projectId: string, base: string, head: strin
 export function useCreateAndStartCodeGuardScan() {
   const invalidate = useInvalidateAll();
   return useMutation({
-    mutationFn: async (args: { project: RepoScanProjectCreate; scan: StartScanRequest }) => {
+    mutationFn: async (args: { project: RepoScanProjectCreate; scan: StartScanRequest; archive?: File }) => {
       const project = await api.post<Project>("/api/projects", args.project);
-      const scan = await api.post<ScanJob>(`/api/projects/${enc(project.project_id)}/scans`, args.scan);
+      let scanRequest = args.scan;
+      if (args.archive) {
+        // The archive is extracted server-side as inert data; the scan then names it by id.
+        const upload = await _uploadMultipart<SourceUpload>(`/api/projects/${enc(project.project_id)}/sources`, args.archive);
+        scanRequest = { ...args.scan, parameters: { ...args.scan.parameters, upload_id: upload.upload_id } };
+      }
+      const scan = await api.post<ScanJob>(`/api/projects/${enc(project.project_id)}/scans`, scanRequest);
       return { project, scan };
     },
     onSuccess: invalidate,

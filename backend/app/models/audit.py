@@ -48,6 +48,8 @@ class AuditAction(StrEnum):
     INTEGRATION_SELFTEST_RUN = "integration_selftest_run"
     SUPPORT_BUNDLE_EXPORTED = "support_bundle_exported"
     CODEGUARD_RULE_CHANGED = "codeguard_rule_changed"  # custom rule edits
+    SOURCE_UPLOADED = "source_uploaded"  # source ZIP extracted for CodeGuard
+    SOURCE_DELETED = "source_deleted"
 
 
 class AuditEvent(StrictModel):

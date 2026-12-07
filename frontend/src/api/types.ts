@@ -976,6 +976,19 @@ export interface ReportSummary {
   scan_id?: string;
 }
 
+export interface SourceUpload {
+  upload_id: string;
+  project_id: string;
+  filename: string;
+  sha256: string;
+  size_bytes: number;
+  file_count: number;
+  extracted_bytes: number;
+  skipped_count: number;
+  skipped: { path: string; reason: string }[];
+  created_at: string;
+}
+
 export interface CodeGuardReportRequest {
   title: string;
   classification_label: string;

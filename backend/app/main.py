@@ -27,6 +27,7 @@ from app.api import (
     projects,
     reports,
     scope,
+    sources,
     surface,
 )
 from app.api import settings as settings_api
@@ -55,11 +56,14 @@ def _upload_path_limits() -> list[PathLimit]:
     from app.cve.parser import MAX_CATALOG_BYTES
     from app.imports.safety import MAX_UPLOAD_BYTES
     from app.scanners.apisec.spec import MAX_SPEC_BYTES
+    from app.storage.source_upload import MAX_ARCHIVE_BYTES as MAX_SOURCE_BYTES
 
     return [
         (lambda m, p: m == "POST" and p.endswith("/imports"), MAX_UPLOAD_BYTES),
         (lambda m, p: m == "POST" and p.endswith("/api-specs"), MAX_SPEC_BYTES),
         (lambda m, p: m == "POST" and p == "/api/cve-catalog/import", MAX_CATALOG_BYTES),
+        # multipart framing adds a little to the 100 MB archive itself
+        (lambda m, p: m == "POST" and p.endswith("/sources"), MAX_SOURCE_BYTES + 1024 * 1024),
         (
             lambda m, p: m == "POST" and p in ("/api/backup/preview", "/api/backup/restore"),
             MAX_ARCHIVE_BYTES,
@@ -125,6 +129,7 @@ def create_app(
     app.include_router(codeguard.router)
     app.include_router(codeguard_rules.router)
     app.include_router(codeguard_report.router)
+    app.include_router(sources.router)
     app.include_router(imports.router)
     app.include_router(findings.router)
     app.include_router(reports.router)
