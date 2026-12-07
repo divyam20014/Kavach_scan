@@ -39,8 +39,8 @@ Changed: `models/common.py` (ScanModule.CODEGUARD), `models/project.py` (allowed
 ## Tests (measured)
 CodeGuard suites all passing locally (taint 35, lexical 33, rules 87, secrets 7, api-security 15, engine 16, job 13, api 7).
 Ruff and strict mypy: clean on `app/codeguard` and `app/api/codeguard.py`.
-Full backend regression (2026-12-07, at commit 12e29d7 with manifest parsers and custom rules): **2518 passed, 1 skipped** in 13m30s (skip is a POSIX-permission test on Windows). The earlier run before those two changes had 2458 passed, 1 skipped.
-Frontend (2026-12-07, at commit ede4d91 plus faster editor tests): tsc and eslint clean; full vitest run **19 files / 127 tests passed** in one pass with `--maxWorkers=3` (259 s). A run with the default worker count twice failed to start workers for two files under load while still exiting 0 and reporting only the files that ran, so check the file count, not just the pass count. Earlier full runs had timeouts in wizard and webscan tests;
+Full backend regression (2026-12-07, at commit 016d6dd with the dedicated report): **2541 passed, 1 skipped** in 19m16s (skip is a POSIX-permission test on Windows). The previous run, at commit 12e29d7 (manifest parsers and custom rules), had 2518 passed, 1 skipped in 13m30s; the earlier run before those had 2458 passed, 1 skipped.
+Frontend (2026-12-07, with the report tab, before commit 016d6dd): tsc and eslint clean; full vitest run **20 files / 129 tests passed** in one pass with `--maxWorkers=3` (267 s). The previous run was 19 files / 127 tests in 259 s. A run with the default worker count twice failed to start workers for two files under load while still exiting 0 and reporting only the files that ran, so check the file count, not just the pass count. Earlier full runs had timeouts in wizard and webscan tests;
 those tests take 6-12 s alone (same on the pre-CodeGuard baseline, measured in a separate worktree) and exceeded the old 15 s limit under parallel load,
 so `testTimeout` in `vite.config.ts` is now 30 s (wizard submission tests 40 s). The repo-mode nav assertion was updated for the two CodeGuard entries.
 
