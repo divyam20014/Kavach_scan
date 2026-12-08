@@ -220,7 +220,45 @@ GO = LangSpec(
     assign=_c(rf"^\s*(?:var\s+)?({IDENT}(?:\s*,\s*{IDENT})*)\s*:?=(?!=)\s*(.+?);?\s*$"),
 )
 
-SPECS: dict[str, LangSpec] = {"go": GO, "javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP}
+RUBY = LangSpec(
+    sources=_c(r"\bparams\b|\brequest\.(params|query_parameters|request_parameters|headers|env|body|cookies|query_string|"
+               r"referer|raw_post|original_url|url|path|fullpath|GET|POST)\b|\bcookies\[|\bARGV\b|\bENV\[\s*['\"]HTTP_"),
+    sinks=(
+        LexSink("sql_injection", _c(r"\b(find_by_sql|exec_query|select_all|select_value|select_rows|count_by_sql)\b\s*\(?|"
+                                    r"\.(where|order|group|having|joins|pluck|update_all|delete_all|execute|from|reorder|"
+                                    r"not)\s*\(?"), "SQL execution", True),
+        LexSink("command_injection", _c(r"\b(system|exec|spawn|popen|popen3|capture2|capture3|capture2e)\b\s*\(?|%x[\{\(\[]|"
+                                       r"`[^`]*#\{|\bOpen3\.\w+|\bIO\.popen\b"), "shell command"),
+        LexSink("code_injection", _c(r"\b(eval|instance_eval|class_eval|module_eval)\b\s*\(?|\.constantize\b|"
+                                     r"\.(send|public_send|__send__)\s*\(|\bconst_get\s*\("), "dynamic code"),
+        LexSink("path_traversal", _c(r"\b(File|IO|FileUtils|Dir|Pathname)\.(read|open|write|readlines|foreach|binread|delete|rm|"
+                                     r"rm_rf|unlink|new|join|exist\?|expand_path|glob)\b\s*\(?|\bsend_file\b\s*\(?|"
+                                     r"\bsend_data\b\s*\(?"), "file access"),
+        LexSink("ssrf", _c(r"\bNet::HTTP(\.(get|get_response|post|post_form|start|new))?\b\s*\(?|\bURI\.open\b\s*\(?|"
+                           r"\b(HTTParty|Faraday|RestClient|Typhoeus|Excon)\.\w+\s*\(?"), "outbound HTTP request"),
+        LexSink("xss", _c(r"^(?=.*\.html_safe\b)|\braw\b\s*\(?|\brender\s+html:|\bsafe_concat\b\s*\("), "HTML output"),
+        LexSink("open_redirect", _c(r"\bredirect_to\b\s*\(?"), "redirect"),
+        LexSink("ssti", _c(r"\brender\s+inline:|\bERB\.new\b\s*\(?"), "template compilation"),
+        LexSink("deserialization", _c(r"\b(YAML|Psych)\.(load|unsafe_load|load_file)\b|\bMarshal\.(load|restore)\b|\bOj\.load\b"),
+                "deserialization"),
+    ),
+    sanitizers=(
+        (_c(r"\.(to_i|to_f|to_r|to_c)\b|\b(Integer|Float)\s*\("), _NUM),
+        (_c(r"\b(html_escape|sanitize|strip_tags|escape_javascript)\s*\(|\bERB::Util\.(h|html_escape)\b|\bCGI\.(escape|escapeHTML)\b|"
+            r"\bRack::Utils\.escape_html\b|\bURI\.encode_www_form_component\b|\bh\s*\("),
+         frozenset({"xss", "ssti", "open_redirect", "ssrf"})),
+        (_c(r"\bFile\.basename\b|\.basename\b"), frozenset({"path_traversal"})),
+        (_c(r"\bShellwords\.(escape|shellescape)\b|\.shellescape\b"), frozenset({"command_injection"})),
+        (_c(r"\bsanitize_sql\w*\s*\(|\.quote\s*\("), frozenset({"sql_injection"})),
+    ),
+    func_start=_c(r"^\s*def\s+\w"),
+    assign=_c(r"^\s*(@{0,2}[A-Za-z_]\w*)\s*(?:\|\||&&|\+)?=(?![=~>])\s*(.+?)\s*$"),
+    comment="#",
+)
+
+SPECS: dict[str, LangSpec] = {
+    "go": GO, "ruby": RUBY, "javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP,
+}
 INT_TYPES = re.compile(r"\b(int|long|short|double|float|decimal|bool|boolean|Integer|Long|Guid|UUID|number|Number|boolean)\b")
 CONTROL = re.compile(r"^\s*(if|for|while|switch|catch|else|return|try|do|using|lock|foreach)\b")
 
@@ -417,8 +455,12 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
     if sk.vuln == "sql_injection":
         # first argument is a pure literal (placeholders) -> parameterised
         h = hay.strip()
-        if re.fullmatch(r"(['\"`])(?:(?!\1).)*\1", h) and "${" not in h:
+        if re.fullmatch(r"(['\"`])(?:(?!\1).)*\1", h) and "${" not in h and "#{" not in h:
             return True
+        if sf.language == "ruby" and re.match(r"\s*\w+:\s", h):  # hash conditions are parameterised
+            return True
+    if sk.vuln == "open_redirect" and sf.language == "ruby" and re.search(r"only_path:\s*true", stmt):
+        return True
     if sk.vuln == "xss" and sf.language in ("javascript", "typescript") and "res.send" in stmt:
         # JSON/object responses are not HTML
         if re.search(r"res\.send\(\s*\{|res\.json|\.status\(\d+\)\.json", stmt):
