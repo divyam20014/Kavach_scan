@@ -27,6 +27,26 @@ def _spawn(code: str, *args: str) -> subprocess.Popen[str]:
     )
 
 
+def _kill_tree(proc: subprocess.Popen[str]) -> None:
+    """Simulate a crash: kill the child and everything it spawned.
+
+    On Windows venvs Popen's pid is the launcher shim, so Popen.kill() alone leaves the
+    interpreter that holds the lock alive for a load-dependent time.
+    """
+    if sys.platform == "win32":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False
+        )
+    proc.kill()
+    proc.wait()
+
+
+def _wait_until_free(data: Path, timeout: float = 15) -> None:
+    deadline = time.monotonic() + timeout
+    while InstanceLock.probe(data) != "free" and time.monotonic() < deadline:
+        time.sleep(0.1)
+
+
 def _wait_for_line(proc: subprocess.Popen[str], expected: str, timeout: float = 30) -> None:
     """Wait for a line from the child without ever blocking past `timeout`.
 
@@ -107,8 +127,8 @@ def test_second_instance_refused_across_processes_and_recovers_after_crash(tmp_p
         assert re.search(r"\(pid \d+, started \d{4}-\d\d-\d\dT", info.value.message)
         assert InstanceLock.probe(data) == "held"
     finally:
-        holder.kill()  # simulated crash: no clean release
-        holder.wait()
+        _kill_tree(holder)  # simulated crash: no clean release
+    _wait_until_free(data)
     assert InstanceLock.probe(data) == "free"
     with StorageRepository.open(RuntimeSettings(data_dir=str(data))) as repo:
         assert repo.instance_lock.held
@@ -135,9 +155,8 @@ def test_record_lock_released_when_holder_process_killed(tmp_path: Path) -> None
             with exclusive(unit, 0.2):
                 pass
     finally:
-        holder.kill()
-        holder.wait()
-    with exclusive(unit, 5):
+        _kill_tree(holder)
+    with exclusive(unit, 15):
         pass
 
 
