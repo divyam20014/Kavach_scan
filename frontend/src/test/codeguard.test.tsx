@@ -153,16 +153,16 @@ describe("CodeGuard repository sources", () => {
     });
     renderAt("/codeguard");
     const u = userEvent.setup({ applyAccept: false });
-    await u.click(await screen.findByText("Upload a ZIP"));
+    await u.click(await screen.findByText("Upload an archive"));
     await fillAuth(u);
     await u.click(screen.getByRole("button", { name: "Start scan" }));
-    expect(await screen.findByText("Choose a .zip file")).toBeInTheDocument();
+    expect(await screen.findByText("Choose a source archive")).toBeInTheDocument();
     expect(calls.some((c) => c.method === "POST")).toBe(false);
 
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     await u.upload(input, new File(["PK"], "notes.txt", { type: "text/plain" }));
     await u.click(screen.getByRole("button", { name: "Start scan" }));
-    expect(await screen.findByText("Only .zip archives are accepted")).toBeInTheDocument();
+    expect(await screen.findByText(/Only \.zip, \.tar/)).toBeInTheDocument();
 
     await u.upload(input, new File(["PK"], "r.zip", { type: "application/zip" }));
     await u.click(screen.getByRole("button", { name: "Start scan" }));

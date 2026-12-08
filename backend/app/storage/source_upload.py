@@ -1,13 +1,15 @@
-"""Safe extraction of an uploaded source ZIP into a project's `sources/` directory.
+"""Safe extraction of an uploaded source archive into a project's `sources/` directory.
+
+Accepted formats: ZIP, tar, tar.gz, tar.bz2 and tar.xz (recognised by content, not file name).
 
 The archive is untrusted. Nothing in it is ever executed, imported or installed; files are only
 written as inert data that the scan engines later read.
 
 Whole-archive rejections (hostile or broken input; nothing is kept):
-  * not a ZIP, corrupt, or larger than MAX_ARCHIVE_BYTES
+  * not a ZIP or tar archive, corrupt, or larger than MAX_ARCHIVE_BYTES
   * more than MAX_ENTRIES entries, or more than MAX_EXTRACTED_BYTES actually decompressed
   * an absolute, drive-qualified, NUL-bearing or `..` path
-  * a symlink or any other special file entry
+  * a symlink, hard link or any other special file entry
   * two entries that collide after case folding (they would overwrite each other on Windows)
 
 Per-entry skips (recorded, never silent): a file larger than MAX_FILE_BYTES, an entry whose path
@@ -20,12 +22,18 @@ archive headers, which an attacker controls.
 
 from __future__ import annotations
 
+import bz2
+import gzip
 import io
+import lzma
 import re
+import shutil
 import stat
+import tarfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from zlib import error as zlib_error
 
 MAX_ARCHIVE_BYTES = 100 * 1024 * 1024
 MAX_ENTRIES = 20_000
@@ -75,14 +83,129 @@ def _unsupported_name(parts: list[str]) -> str | None:
     return None
 
 
+class _BoundedReader(io.RawIOBase):
+    """Decompressed byte stream that refuses to produce more than MAX_EXTRACTED_BYTES in total,
+    counting every byte, including the ones a tar reader skips over."""
+
+    def __init__(self, inner: io.BufferedIOBase | gzip.GzipFile | bz2.BZ2File | lzma.LZMAFile):
+        self._inner = inner
+        self._total = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer: bytearray | memoryview) -> int:  # type: ignore[override]
+        data = self._inner.read(len(buffer))
+        self._total += len(data)
+        if self._total > MAX_EXTRACTED_BYTES:
+            raise SourceArchiveError(
+                f"archive expands beyond {MAX_EXTRACTED_BYTES // (1024 * 1024)} MB"
+            )
+        buffer[: len(data)] = data
+        return len(data)
+
+
+def _open_decompressed(raw: bytes) -> _BoundedReader | None:
+    """A bounded stream of the (decompressed) tar bytes, or None when `raw` is not a tar family."""
+    source = io.BytesIO(raw)
+    if raw[:2] == bytes([0x1F, 0x8B]):
+        return _BoundedReader(gzip.GzipFile(fileobj=source))
+    if raw[:3] == b"BZh":
+        return _BoundedReader(bz2.BZ2File(source))
+    if raw[:6] == bytes([0xFD]) + b"7zXZ" + bytes([0]):
+        return _BoundedReader(lzma.LZMAFile(source))
+    if raw[257:262] == b"ustar":
+        return _BoundedReader(source)
+    return None
+
+
+def _unwrap_single_directory(dest: Path) -> None:
+    """GitHub-style archives wrap everything in one directory; lift its contents up."""
+    children = list(dest.iterdir())
+    if len(children) != 1 or not children[0].is_dir():
+        return
+    holder = dest.with_name(dest.name + ".unwrap")
+    children[0].rename(holder)
+    for item in list(holder.iterdir()):
+        shutil.move(str(item), str(dest / item.name))
+    holder.rmdir()
+
+
+def _extract_tar(stream: _BoundedReader, dest: Path) -> ExtractResult:
+    result = ExtractResult()
+    root = dest.resolve()
+    seen: set[str] = set()
+    names = 0
+    try:
+        tf = tarfile.open(fileobj=stream, mode="r|")  # noqa: SIM115 - closed in `finally`
+    except (tarfile.TarError, OSError, EOFError, lzma.LZMAError, zlib_error) as exc:
+        raise SourceArchiveError(f"malformed tar archive: {exc}") from exc
+    try:
+        for member in tf:
+            names += 1
+            if names > MAX_ENTRIES:
+                raise SourceArchiveError(f"archive has more than {MAX_ENTRIES} entries")
+            if member.isdir():
+                _parts(member.name)  # a hostile directory name still rejects the archive
+                continue
+            if not member.isreg():
+                raise SourceArchiveError(
+                    f"archive entries must be regular files: {member.name[:80]!r}"
+                )
+            parts = _parts(member.name)
+            key = "/".join(parts).casefold()
+            if key in seen:
+                raise SourceArchiveError(
+                    f"archive has duplicate or case-colliding entries: {member.name[:80]!r}"
+                )
+            seen.add(key)
+            shown = "/".join(parts)
+            if member.size > MAX_FILE_BYTES:
+                result.skip(shown, f"file larger than {MAX_FILE_BYTES // (1024 * 1024)} MB")
+                continue
+            why = _unsupported_name(parts)
+            if why:
+                result.skip(shown, why)
+                continue
+            target = root.joinpath(*parts)
+            if not target.resolve().is_relative_to(root):
+                raise SourceArchiveError(
+                    f"archive entry escapes the extraction directory: {shown[:80]!r}"
+                )
+            src = tf.extractfile(member)
+            if src is None:
+                raise SourceArchiveError(f"archive member {shown[:80]!r} cannot be read")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            written = 0
+            with src, open(target, "wb") as out:
+                while chunk := src.read(_CHUNK):
+                    written += len(chunk)
+                    out.write(chunk)
+            result.extracted_bytes += written
+            result.file_count += 1
+    except SourceArchiveError:
+        raise
+    except (tarfile.TarError, OSError, EOFError, lzma.LZMAError, zlib_error) as exc:
+        raise SourceArchiveError(f"malformed or truncated tar archive: {exc}") from exc
+    finally:
+        tf.close()
+    if result.file_count == 0:
+        raise SourceArchiveError("archive contains no extractable files")
+    _unwrap_single_directory(root)
+    return result
+
+
 def extract_source_archive(raw: bytes, dest: Path) -> ExtractResult:
-    """Extract `raw` (a ZIP) beneath `dest` (which must already exist and be empty)."""
+    """Extract `raw` (ZIP or tar family) beneath `dest` (which must already exist and be empty)."""
     if len(raw) > MAX_ARCHIVE_BYTES:
         raise SourceArchiveError(
             f"archive exceeds the {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB limit"
         )
     if raw[:4] != b"PK\x03\x04":
-        raise SourceArchiveError("not a ZIP archive")
+        stream = _open_decompressed(raw)
+        if stream is None:
+            raise SourceArchiveError("not a ZIP or tar archive")
+        return _extract_tar(stream, dest)
     try:
         zf = zipfile.ZipFile(io.BytesIO(raw))
     except zipfile.BadZipFile as exc:
