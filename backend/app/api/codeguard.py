@@ -128,8 +128,9 @@ def run_rule_lab(body: LabRequest, repo: Repository) -> dict[str, Any]:
 class RuleDefinition(StrictModel):
     id: Annotated[str, Field(pattern=r"^CG-[A-Z0-9]{2,10}-\d{3}$")] = "CG-TEST-001"
     name: Annotated[str, Field(min_length=1, max_length=120)] = "ad-hoc rule"
-    kind: Literal["regex", "pycall"] = "regex"
+    kind: Literal["regex", "pycall", "absent"] = "regex"
     pattern: Annotated[str, Field(max_length=MAX_PATTERN)] = ""
+    files: Annotated[str, Field(max_length=MAX_PATTERN)] = ""
     unless: Annotated[str, Field(max_length=MAX_PATTERN)] = ""
     call: Annotated[str, Field(max_length=200)] = ""
     kw_equals: dict[str, str] = Field(default_factory=dict, max_length=5)
@@ -158,7 +159,7 @@ class RuleTestRequest(StrictModel):
 @router.post("/codeguard/rules/test")
 def test_rule(body: RuleTestRequest) -> dict[str, Any]:
     d = body.rule
-    for label, rx in (("pattern", d.pattern), ("unless", d.unless), ("call", d.call)):
+    for label, rx in (("pattern", d.pattern), ("unless", d.unless), ("call", d.call), ("files", d.files)):
         if rx and REDOS_SHAPE.search(rx):
             raise ValidationFailedError(f"{label} contains a nested/stacked quantifier that risks catastrophic backtracking; simplify it")
         if rx:
@@ -171,7 +172,7 @@ def test_rule(body: RuleTestRequest) -> dict[str, Any]:
     rule = Rule(
         id=d.id, name=d.name, description=d.name, category="injection", severity=d.severity, confidence=d.confidence,
         languages=tuple(d.languages), kind=d.kind, cwe=tuple(d.cwe), owasp=tuple(d.owasp), remediation=d.remediation,
-        fixtures=(Fixture("x", "", True), Fixture("y", "", False)), pattern=d.pattern, unless=d.unless, call=d.call,
+        fixtures=(Fixture("x", "", True), Fixture("y", "", False)), pattern=d.pattern, files=d.files, unless=d.unless, call=d.call,
         kw_equals=tuple(d.kw_equals.items()), arg0_nonconst=d.arg0_nonconst)
     problems = [p for p in validate_rule(rule) if "fixture" not in p]
     if problems:

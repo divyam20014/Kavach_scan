@@ -60,6 +60,7 @@ def to_rule(
         remediation=defn.remediation,
         fixtures=tuple(Fixture(f.filename, f.code, f.expect) for f in defn.fixtures),
         pattern=defn.pattern,
+        files=defn.files,
         unless=defn.unless,
         call=defn.call,
         kw_equals=tuple(defn.kw_equals.items()),
@@ -74,7 +75,7 @@ def to_rule(
 def validate_definition(defn: CustomRuleDefinition) -> list[str]:
     """Every reason the definition cannot be saved; an empty list means it is acceptable."""
     problems: list[str] = []
-    checked = (("pattern", defn.pattern), ("unless", defn.unless), ("call", defn.call))
+    checked = (("pattern", defn.pattern), ("unless", defn.unless), ("call", defn.call), ("files", defn.files))
     for label, rx in checked:
         if not rx:
             continue
@@ -88,10 +89,17 @@ def validate_definition(defn: CustomRuleDefinition) -> list[str]:
         except re.error as exc:
             problems.append(f"{label} does not compile: {exc}")
             continue
-        if label != "unless" and compiled.search(""):
+        if label not in ("unless", "files") and compiled.search(""):
             problems.append(f"{label} matches the empty string and would fire on every line")
     if defn.kind == "regex" and not defn.pattern:
         problems.append("a regex rule needs a pattern")
+    if defn.kind == "absent":
+        if not defn.pattern:
+            problems.append("an absent rule needs a pattern naming the control that must be present")
+        if not defn.files:
+            problems.append("an absent rule needs a files path pattern, otherwise it would fire on every file")
+        if defn.unless:
+            problems.append("an absent rule does not use an unless pattern")
     if defn.kind == "pycall":
         if not defn.call:
             problems.append("a pycall rule needs a call pattern")

@@ -46,8 +46,9 @@ class CustomRuleDefinition(StrictModel):
     languages: list[Annotated[str, Field(max_length=20)]] = Field(
         default_factory=lambda: ["*"], min_length=1, max_length=10
     )
-    kind: Literal["regex", "pycall"] = "regex"
+    kind: Literal["regex", "pycall", "absent"] = "regex"
     pattern: Annotated[str, Field(max_length=MAX_PATTERN)] = ""
+    files: Annotated[str, Field(max_length=MAX_PATTERN)] = ""  # path regex (absent rules)
     unless: Annotated[str, Field(max_length=MAX_PATTERN)] = ""
     call: Annotated[str, Field(max_length=200)] = ""
     kw_equals: dict[str, str] = Field(default_factory=dict, max_length=5)

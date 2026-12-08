@@ -24,7 +24,7 @@ const base = {
 
 const def: CustomRuleDefinition = {
   id: "CG-CUS-001", name: "Debug token", description: "", category: "information_disclosure", severity: "medium",
-  confidence: "potential", languages: ["*"], kind: "regex", pattern: "debug_token", unless: "", call: "", kw_equals: {},
+  confidence: "potential", languages: ["*"], kind: "regex", pattern: "debug_token", files: "", unless: "", call: "", kw_equals: {},
   arg0_nonconst: false, cwe: [798], owasp: ["A07:2021-Identification and Authentication Failures"], remediation: "Use env vars.",
   fixtures: [
     { filename: "a.py", code: "debug_token = 'x'", expect: true },
@@ -49,6 +49,13 @@ describe("form helpers", () => {
     const r = definitionFromForm(formFromDefinition(def, true));
     expect(r.errors).toEqual({});
     expect(r.definition).toEqual(def);
+  });
+
+  it("builds absent definitions with a file pattern and requires both fields", () => {
+    const f = { ...formFromDefinition(def, true), kind: "absent" as const, pattern: "restart:", files: "docker-compose\.ya?ml$", unless: "ignored" };
+    expect(definitionFromForm(f).definition).toMatchObject({ kind: "absent", pattern: "restart:", files: "docker-compose\.ya?ml$" });
+    expect(definitionFromForm({ ...f, files: "" }).errors.files).toBeTruthy();
+    expect(definitionFromForm({ ...f, pattern: "" }).errors.pattern).toBeTruthy();
   });
 
   it("reports every missing or malformed field and the fixture rules", () => {

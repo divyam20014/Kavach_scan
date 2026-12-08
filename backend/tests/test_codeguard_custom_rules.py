@@ -390,3 +390,69 @@ def test_unreadable_store_makes_the_scan_partial_and_says_so(
     )
     assert summary["completeness"] == "partial" and "NOT applied" in summary["custom_rules_error"]
     assert any("NOT applied" in w for w in scan.warnings)
+
+
+# ------------------------------------------------------------------ absent rules
+
+
+def absent(**over: Any) -> CustomRuleDefinition:
+    base: dict[str, Any] = dict(
+        rule_id="CG-CUS-003",
+        name="Compose file lacks a restart policy",
+        category="configuration",
+        kind="absent",
+        pattern=r"(?m)^\s*restart:\s*\S+",
+        files=r"(^|/)docker-compose\.ya?ml$",
+        languages=["config"],
+        fixtures=[
+            {"filename": "docker-compose.yml", "code": "services:\n  a:\n    image: x\n", "expect": True},
+            {
+                "filename": "docker-compose.yml",
+                "code": "services:\n  a:\n    image: x\n    restart: always\n",
+                "expect": False,
+            },
+        ],
+    )
+    return model(**{**base, **over})
+
+
+def test_a_valid_absent_rule_passes_validation_and_fires_once_per_file() -> None:
+    d = absent()
+    assert cr.validate_definition(d) == []
+    from app.codeguard.rules import scan_snippet
+
+    rule = cr.to_rule(d)
+    hits = scan_snippet("docker-compose.yml", "services:\n  a:\n    image: x\n", (rule,))
+    assert [h.rule_id for h in hits] == ["CG-CUS-003"]
+    assert scan_snippet("other.yml", "services:\n  a:\n    image: x\n", (rule,)) == []  # outside `files`
+
+
+@pytest.mark.parametrize(
+    ("over", "needle"),
+    [
+        ({"files": ""}, "files path pattern"),
+        ({"pattern": ""}, "needs a pattern"),
+        ({"unless": "x"}, "unless"),
+        ({"pattern": r"(a+)+$"}, "catastrophic"),
+        ({"files": r"(a+)+$"}, "catastrophic"),
+        ({"files": "(unclosed"}, "does not compile"),
+    ],
+)
+def test_bad_absent_rules_are_rejected(over: dict[str, Any], needle: str) -> None:
+    try:
+        d = absent(**over)
+    except ValidationError:
+        return
+    problems = cr.validate_definition(d)
+    assert problems and any(needle in p for p in problems), problems
+
+
+def test_absent_rules_run_through_the_rule_engine_over_a_real_tree(tmp_path: Path) -> None:
+    from app.codeguard.inventory import build_inventory
+    from app.codeguard.rules import run_rules
+
+    (tmp_path / "docker-compose.yml").write_text("services:\n  a:\n    image: x\n", encoding="utf-8")
+    rule = cr.to_rule(absent())
+    inv = build_inventory(tmp_path)
+    findings, per_rule = run_rules(inv.files + inv.config_files, (rule,))
+    assert [f.rule_id for f in findings] == ["CG-CUS-003"] and per_rule["CG-CUS-003"] == 1

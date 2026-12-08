@@ -1255,8 +1255,9 @@ export interface CustomRuleDefinition {
   severity: string;
   confidence: string;
   languages: string[];
-  kind: "regex" | "pycall";
+  kind: "regex" | "pycall" | "absent";
   pattern: string;
+  files?: string;
   unless: string;
   call: string;
   kw_equals: Record<string, string>;

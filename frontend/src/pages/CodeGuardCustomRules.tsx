@@ -22,7 +22,7 @@ const ID_RE = /^CG-CUS-\d{3}$/;
 interface FixtureForm { filename: string; code: string; expect: boolean }
 export interface RuleForm {
   id: string; name: string; description: string; category: string; severity: string; confidence: string;
-  languages: string; kind: "regex" | "pycall"; pattern: string; unless: string; call: string; kwEquals: string;
+  languages: string; kind: "regex" | "pycall" | "absent"; pattern: string; files: string; unless: string; call: string; kwEquals: string;
   arg0Nonconst: boolean; cwe: string; owasp: string; remediation: string; fixtures: FixtureForm[];
   enabled: boolean; note: string;
 }
@@ -30,7 +30,7 @@ export interface RuleForm {
 export function blankForm(id: string): RuleForm {
   return {
     id, name: "", description: "", category: "injection", severity: "medium", confidence: "potential", languages: "*",
-    kind: "regex", pattern: "", unless: "", call: "", kwEquals: "", arg0Nonconst: false, cwe: "", owasp: "", remediation: "",
+    kind: "regex", pattern: "", files: "", unless: "", call: "", kwEquals: "", arg0Nonconst: false, cwe: "", owasp: "", remediation: "",
     fixtures: [
       { filename: "example.py", code: "", expect: true },
       { filename: "example.py", code: "", expect: false },
@@ -42,7 +42,7 @@ export function blankForm(id: string): RuleForm {
 export function formFromDefinition(d: CustomRuleDefinition, enabled: boolean): RuleForm {
   return {
     id: d.id, name: d.name, description: d.description, category: d.category, severity: d.severity, confidence: d.confidence,
-    languages: d.languages.join(", "), kind: d.kind, pattern: d.pattern, unless: d.unless, call: d.call,
+    languages: d.languages.join(", "), kind: d.kind, pattern: d.pattern, files: d.files ?? "", unless: d.unless, call: d.call,
     kwEquals: Object.entries(d.kw_equals).map(([k, v]) => `${k}=${v}`).join("\n"), arg0Nonconst: d.arg0_nonconst,
     cwe: d.cwe.join(", "), owasp: d.owasp.join(", "), remediation: d.remediation, fixtures: d.fixtures.map((f) => ({ ...f })),
     enabled, note: "",
@@ -61,6 +61,8 @@ export function definitionFromForm(f: RuleForm): { definition?: CustomRuleDefini
   const owasp = f.owasp.split(",").map((x) => x.trim()).filter(Boolean);
   if (owasp.length === 0) errors.owasp = "Enter at least one OWASP category";
   if (f.kind === "regex" && !f.pattern) errors.pattern = "A regex rule needs a pattern";
+  if (f.kind === "absent" && !f.pattern) errors.pattern = "An absent rule needs a pattern for the control that must be present";
+  if (f.kind === "absent" && !f.files) errors.files = "An absent rule needs a file path pattern";
   if (f.kind === "pycall" && !f.call) errors.call = "A Python-call rule needs a call pattern";
   const kw: Record<string, string> = {};
   for (const line of f.kwEquals.split("\n").map((x) => x.trim()).filter(Boolean)) {
@@ -77,7 +79,7 @@ export function definitionFromForm(f: RuleForm): { definition?: CustomRuleDefini
     definition: {
       id: f.id, name: f.name.trim(), description: f.description.trim(), category: f.category, severity: f.severity,
       confidence: f.confidence, languages: f.languages.split(",").map((x) => x.trim()).filter(Boolean).length ? f.languages.split(",").map((x) => x.trim()).filter(Boolean) : ["*"],
-      kind: f.kind, pattern: f.kind === "regex" ? f.pattern : "", unless: f.kind === "regex" ? f.unless : "",
+      kind: f.kind, pattern: f.kind === "pycall" ? "" : f.pattern, files: f.kind === "absent" ? f.files : "", unless: f.kind === "regex" ? f.unless : "",
       call: f.kind === "pycall" ? f.call : "", kw_equals: f.kind === "pycall" ? kw : {}, arg0_nonconst: f.kind === "pycall" && f.arg0Nonconst,
       cwe, owasp, remediation: f.remediation.trim(), fixtures: f.fixtures,
     },
@@ -134,10 +136,17 @@ function RuleEditor({ initial, creating, revision, onClose }: { initial: RuleFor
       </Group>
       <div>
         <Text size="sm" fw={500} mb={4}>Matcher</Text>
-        <SegmentedControl value={f.kind} onChange={(v) => set("kind", v as "regex" | "pycall")}
-          data={[{ label: "Regular expression (per line)", value: "regex" }, { label: "Python function call", value: "pycall" }]} />
+        <SegmentedControl value={f.kind} onChange={(v) => set("kind", v as "regex" | "pycall" | "absent")}
+          data={[{ label: "Regular expression (per line)", value: "regex" }, { label: "Python function call", value: "pycall" }, { label: "Required control missing (per file)", value: "absent" }]} />
       </div>
-      {f.kind === "regex" ? (
+      {f.kind === "absent" ? (
+        <>
+          <TextInput label="Files to check (path pattern)" required value={f.files} error={errors.files} placeholder="(^|/)docker-compose\.ya?ml$"
+            onChange={(e) => set("files", e.currentTarget.value)} description="Only files whose path matches are checked." />
+          <TextInput label="Control that must be present" required value={f.pattern} error={errors.pattern} onChange={(e) => set("pattern", e.currentTarget.value)}
+            description="Searched across the whole file. The rule reports once per file when this is NOT found." />
+        </>
+      ) : f.kind === "regex" ? (
         <>
           <TextInput label="Pattern" required value={f.pattern} error={errors.pattern} onChange={(e) => set("pattern", e.currentTarget.value)}
             description="Matched against each line. Nested quantifiers such as (a+)+ are refused." />
