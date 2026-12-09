@@ -48,10 +48,10 @@ def _write(root: Path, name: str, text: str) -> None:
 
 def test_ruby_files_are_inventoried_and_no_longer_unsupported(tmp_path: Path) -> None:
     _write(tmp_path, "app.rb", VULN)
-    _write(tmp_path, "x.rs", "fn main() {}\n")
+    _write(tmp_path, "x.swift", "fn main() {}\n")
     cov = build_inventory(tmp_path).coverage()
     assert "ruby" in cov["languages"]
-    assert cov["unsupported_source_files"] == {"rust": 1}
+    assert cov["unsupported_source_files"] == {"swift": 1}
 
 
 def test_ruby_vulnerable_controller_reports_each_class_as_potential_only(tmp_path: Path) -> None:

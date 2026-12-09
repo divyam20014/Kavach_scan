@@ -292,11 +292,40 @@ KOTLIN = LangSpec(
                      rf"(?:\([^)]*\))?\s+(?:val\s+|var\s+)?({IDENT})\s*:\s*([\w<>?.,]+)"),
 )
 
+RUST = LangSpec(
+    sources=_c(r"\b(req|request)\.(query_string|uri|headers|match_info|cookie|cookies|param|path)\s*\(|\b(std::)?env::args\s*\(|"
+               r"\bheaders\(\)\.get\s*\("),
+    sinks=(
+        LexSink("sql_injection", _c(r"(?:\.|::)(execute|query|query_as|query_scalar|query_one|query_row|query_map|execute_batch|"
+                                    r"prepare|sql_query|raw_sql)\s*\("), "SQL execution", True),
+        LexSink("command_injection", _c(r"\bCommand::new\s*\("), "process spawn"),
+        LexSink("command_injection", _c(r"\.(arg|args)\s*\("), "process argument", needs_file=_c(r"\bCommand::new\b")),
+        LexSink("path_traversal", _c(r"\bFile::(open|create)\s*\(|\bfs::(read|read_to_string|write|remove_file|remove_dir_all|copy|rename|"
+                                     r"create_dir_all|metadata)\s*\(|\bNamedFile::open\w*\s*\("), "file access"),
+        LexSink("ssrf", _c(r"\breqwest::(get|blocking::get)\s*\(|\b(client|http_client)\.(get|post|put|delete|request)\s*\(|"
+                           r"\bureq::(get|post|put|delete)\s*\("), "outbound HTTP request"),
+        LexSink("xss", _c(r"\bHtml\s*\(|text/html"), "HTML response"),
+        LexSink("open_redirect", _c(r"\bRedirect::(to|temporary|permanent|see_other)\s*\(|header::LOCATION|\"Location\""),
+                "redirect"),
+    ),
+    sanitizers=(
+        (_c(r"\.parse::<\s*(i|u)(8|16|32|64|128|size)\s*>\s*\(|\.parse::<\s*f(32|64)\s*>\s*\(|\.parse::<\s*bool\s*>\s*\(|"
+            r"Uuid::parse_str\s*\("), _NUM),
+        (_c(r"html_escape::\w+\s*\(|ammonia::clean\s*\(|askama::filters::escape|\bescape_html\s*\("), frozenset({"xss"})),
+        (_c(r"\.file_name\s*\(\s*\)|sanitize_filename::\w+\s*\("), frozenset({"path_traversal"})),
+        (_c(r"urlencoding::encode\s*\(|utf8_percent_encode\s*\("), frozenset({"ssrf", "open_redirect", "command_injection"})),
+    ),
+    func_start=_c(r"^\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+\w+"),
+    assign=_c(rf"^\s*(?:let\s+(?:mut\s+)?)?({IDENT})(?:\s*:\s*[\w<>&:,\s'\[\]]+?)?\s*=(?!=)\s*(.+?);?\s*$"),
+    param_sources=_c(rf"\b({IDENT})\s*:\s*((?:web::|extract::)?(?:Query|Path|Json|Form|Multipart|RawQuery|Bytes)\b[^,)]*)|"
+                     rf"\b(?:Query|Path|Json|Form)\(\s*(?:mut\s+)?({IDENT})\s*\)\s*:\s*([\w:]+<[^,)]*)"),
+)
+
 SPECS: dict[str, LangSpec] = {
-    "go": GO, "ruby": RUBY, "kotlin": KOTLIN, "javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP,
+    "go": GO, "ruby": RUBY, "kotlin": KOTLIN, "rust": RUST, "javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP,
 }
 INT_TYPES = re.compile(r"\b(int|long|short|double|float|decimal|bool|boolean|Integer|Long|Guid|UUID|number|Number|boolean|"
-                       r"Int|Boolean|Double|Float|Short)\b")
+                       r"Int|Boolean|Double|Float|Short|[iu](?:8|16|32|64|128|size)|f32|f64)\b")
 CONTROL = re.compile(r"^\s*(if|for|while|switch|catch|else|return|try|do|using|lock|foreach)\b")
 
 
@@ -439,6 +468,13 @@ def _seed_params(spec: LangSpec, sf: SourceFile, lineno: int, text: str, env: di
     assert spec.param_sources is not None
     for m in spec.param_sources.finditer(text):
         groups = m.groups()
+        if sf.language == "rust":
+            name, typ = groups[0] or groups[2], groups[1] or groups[3]
+            if INT_TYPES.search(typ or ""):
+                continue
+            kind = re.sub(r"^(?:web::|extract::)", "", typ).split("<")[0]
+            env[name] = _Var(f"handler parameter '{name}' ({kind})", lineno, frozenset(), text.strip()[:200])
+            continue
         if sf.language in ("javascript", "typescript"):
             name, typ = groups[1], groups[2] or ""
         elif sf.language == "kotlin":
