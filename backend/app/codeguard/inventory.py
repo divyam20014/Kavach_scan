@@ -25,10 +25,10 @@ EXT_LANG = {
     ".py": "python", ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript",
     ".cjs": "javascript", ".ts": "typescript", ".tsx": "typescript", ".java": "java",
     ".cs": "csharp", ".php": "php", ".go": "go", ".rb": "ruby", ".kt": "kotlin", ".rs": "rust",
+    ".c": "c", ".h": "c", ".cpp": "c++", ".cc": "c++", ".cxx": "c++", ".hpp": "c++", ".hh": "c++",
 }
 UNSUPPORTED_SOURCE_EXT = {
-    ".swift": "swift",
-    ".c": "c", ".cpp": "c++", ".h": "c", ".scala": "scala", ".m": "objective-c",
+    ".swift": "swift", ".scala": "scala", ".m": "objective-c",
 }
 CONFIG_NAMES = {
     "dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml",

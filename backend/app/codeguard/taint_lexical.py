@@ -41,6 +41,11 @@ class LangSpec:
     assign: re.Pattern[str]
     param_sources: re.Pattern[str] | None = None  # annotated handler parameters
     comment: str = "//"
+    # C/C++: input arrives through an output buffer (`fgets(buf, ...)`, `cin >> x`); each
+    # alternative captures the buffer name.
+    out_sources: re.Pattern[str] | None = None
+    # C/C++: `sprintf(dst, fmt, src)`-style calls copy their later arguments into group 1.
+    copy_calls: re.Pattern[str] | None = None
 
 
 _NUM = frozenset(VULN_CLASSES)
@@ -321,8 +326,39 @@ RUST = LangSpec(
                      rf"\b(?:Query|Path|Json|Form)\(\s*(?:mut\s+)?({IDENT})\s*\)\s*:\s*([\w:]+<[^,)]*)"),
 )
 
+CPP = LangSpec(
+    sources=_c(r"\bargv\s*\[|\bgetenv\s*\(|\bgetopt\w*\s*\(|\bFCGX_GetParam\s*\(|\bmg_get_(var|header)\w*\s*\(|"
+               r"\bcgiGetValue\w*\s*\(|\bcgi_param\s*\("),
+    sinks=(
+        LexSink("command_injection", _c(r"(?<![.>\w])(system|popen|_popen|execl|execlp|execle|execv|execvp|execvpe|WinExec|"
+                                        r"ShellExecute\w*|CreateProcess\w*)\s*\("), "shell command"),
+        LexSink("sql_injection", _c(r"(?<![.>\w])(sqlite3_exec|sqlite3_prepare\w*|mysql_query|mysql_real_query|PQexec|SQLExecDirect\w*)\s*\(|"
+                                    r"(?:\.|->)(execute|executeQuery|executeUpdate)\s*\("), "SQL execution"),
+        LexSink("path_traversal", _c(r"(?<![.>\w])(fopen|freopen|open|openat|remove|unlink|rename|opendir|mkdir|rmdir|chdir|"
+                                     r"stat|lstat|readlink|chmod|chown|truncate)\s*\(|\b(?:ifstream|ofstream|fstream)\s+\w+\s*\(|"
+                                     r"\w\.open\s*\(|std::filesystem::\w+\s*\("), "file access"),
+        LexSink("ssrf", _c(r"\bcurl_easy_setopt\s*\([^;]*CURLOPT_URL|(?<![.>\w])(gethostbyname|getaddrinfo)\s*\("),
+                "outbound network request"),
+        LexSink("code_injection", _c(r"(?<![.>\w])(dlopen|LoadLibrary\w*)\s*\("), "dynamic library load"),
+    ),
+    sanitizers=(
+        (_c(r"(?<![.>\w])(atoi|atol|atoll|strtol|strtoul|strtoll|strtoull|strtod|strtof)\s*\(|\bstd::(stoi|stol|stoll|stoul|stoull|stod|stof)\s*\("),
+         _NUM),
+        (_c(r"(?<![.>\w])basename\s*\(|\.filename\s*\(\s*\)"), frozenset({"path_traversal"})),
+        (_c(r"\bcurl_easy_escape\s*\("), frozenset({"ssrf", "command_injection"})),
+    ),
+    func_start=_c(r"^(?!\s*(?:if|for|while|switch|else|return|do|case|typedef|struct|class|enum|namespace|using|catch)\b)"
+                  r"[ \t]*[A-Za-z_][\w:<>,~*&\s]*?[\s*&]+[A-Za-z_~][\w:~]*\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?\{?\s*$"),
+    assign=_c(rf"^\s*(?:[\w:<>,]+[\s*&]+)*({IDENT})(?:\[[^\]]*\])?\s*\+?=(?!=)\s*(.+?);?\s*$"),
+    out_sources=_c(rf"\b(?:std::)?getline\s*\(\s*(?:std::)?cin\s*,\s*({IDENT})|\b(?:std::)?cin\s*>>\s*({IDENT})|"
+                   rf"\b(?:fgets|gets|getline|fread)\s*\(\s*&?({IDENT})|"
+                   rf"\b(?:recv|recvfrom|read|pread)\s*\(\s*[\w.>-]+\s*,\s*(?:\(\w+\s*\*\)\s*)?&?({IDENT})|"
+                   rf"\bscanf\s*\(\s*\"[^\"]*\"\s*,\s*&?({IDENT})"),
+    copy_calls=_c(rf"\b(?:sprintf|snprintf|strcpy|strncpy|strcat|strncat|stpcpy|memcpy)\s*\(\s*&?({IDENT})\s*,(.*)\)"),
+)
+
 SPECS: dict[str, LangSpec] = {
-    "go": GO, "ruby": RUBY, "kotlin": KOTLIN, "rust": RUST, "javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP,
+    "c": CPP, "c++": CPP, "go": GO, "ruby": RUBY, "kotlin": KOTLIN, "rust": RUST, "javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP,
 }
 INT_TYPES = re.compile(r"\b(int|long|short|double|float|decimal|bool|boolean|Integer|Long|Guid|UUID|number|Number|boolean|"
                        r"Int|Boolean|Double|Float|Short|[iu](?:8|16|32|64|128|size)|f32|f64)\b")
@@ -446,6 +482,16 @@ def _analyze_file(sf: SourceFile, spec: LangSpec) -> list[EngineFinding]:
                         continue
                     seen.add((sk.vuln, lineno))
                     findings.append(_finding(sf, sk, t, lineno, raw))
+        if spec.out_sources is not None:
+            for om in spec.out_sources.finditer(stmt):
+                buf = next((g for g in om.groups() if g), None)
+                if buf:
+                    env[buf] = _Var(f"{om.group(0)[:40].strip()} (external input)", lineno, frozenset(), raw)
+        if spec.copy_calls is not None:
+            for cm in spec.copy_calls.finditer(stmt):
+                ct = _taint_in(cm.group(2), spec, env)
+                if ct is not None:
+                    env[cm.group(1)] = _Var(ct.origin, ct.line or lineno, ct.sanitized, raw)
         # assignment propagation
         am = spec.assign.match(stmt)
         if am is not None and not is_func:
