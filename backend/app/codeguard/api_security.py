@@ -421,6 +421,9 @@ _SPRING_VERB = re.compile(r"@(?P<m>Get|Post|Put|Patch|Delete|Request)Mapping(?:\
 _ASP_VERB = re.compile(r"\[Http(?P<m>Get|Post|Put|Patch|Delete)(?:\(\s*\"(?P<p>[^\"]*)\"\s*\))?\]")
 _MIN_API = re.compile(r"\.Map(?P<m>Get|Post|Put|Patch|Delete)\(\s*\"(?P<p>[^\"]*)\"")
 _LARAVEL = re.compile(r"Route::(?P<m>get|post|put|patch|delete|any|resource|apiResource)\(\s*['\"](?P<p>[^'\"]*)['\"]")
+_RAILS_AUTH = re.compile(
+    r"(?i)authenticat|login_required|require_login|require_user|require_auth|authorize|current_user|verify_jwt|check_auth|ensure_auth|doorkeeper")
+_RAILS_ROLE = re.compile(r"(?i)admin|role|permission|staff|superuser|moderator|policy|ability")
 _SYMFONY = re.compile(r"(?:#\[|@)Route\(\s*['\"](?P<p>[^'\"]*)['\"](?P<rest>[^\]\)]*)")
 
 
@@ -445,6 +448,7 @@ class _LexAnalyzer:
         self.permit_all: list[re.Pattern[str]] = []
         self.spring_any_authenticated = False
         self.asp_fallback = False
+        self._rails_idx: tuple[dict[str, SourceFile], dict[str, str]] | None = None
         self._scan_globals()
 
     def _scan_globals(self) -> None:
@@ -495,6 +499,8 @@ class _LexAnalyzer:
             elif sf.language == "php":
                 out.extend(self._laravel(sf))
                 out.extend(self._symfony(sf))
+            elif sf.language == "ruby" and sf.path.endswith("routes.rb"):
+                out.extend(self._rails(sf))
         return out
 
     # -- shared evidence on a handler body
@@ -760,6 +766,186 @@ class _LexAnalyzer:
                         r.params = r.params or _signature_params(cl, mi)
             self._body_evidence(r, body)
             out.append(r)
+        return out
+
+    # -- Ruby on Rails: config/routes.rb joined to the controller's callbacks and action body
+    def _rails_index(self) -> tuple[dict[str, SourceFile], dict[str, str]]:
+        if self._rails_idx is None:
+            classes: dict[str, SourceFile] = {}
+            parents: dict[str, str] = {}
+            for f in self.files:
+                if f.language != "ruby":
+                    continue
+                for m in re.finditer(r"^\s*class\s+([A-Z][\w:]*)\s*<\s*([A-Z][\w:]*)", f.text, re.M):
+                    classes[m.group(1)] = f
+                    parents[m.group(1)] = m.group(2)
+            self._rails_idx = (classes, parents)
+        return self._rails_idx
+
+    @staticmethod
+    def _rails_callbacks(text: str) -> list[tuple[bool, list[str], set[str] | None, set[str] | None, bool]]:
+        """(is_skip, names, only, except, conditional) for each before_action/skip_before_action."""
+        out = []
+        for m in re.finditer(r"^\s*(skip_)?before_(?:action|filter)\b([^\n]*)", text, re.M):
+            rest = m.group(2)
+            names = re.findall(r":([A-Za-z_]\w*[!?]?)", re.split(r"\b(?:only|except|if|unless|prepend)\s*:", rest)[0])
+
+            def opt(key: str, rest: str = rest) -> set[str] | None:
+                om = re.search(rf"\b{key}:\s*(?:\[([^\]]*)\]|(:\w+))", rest)
+                if not om:
+                    return None
+                return set(re.findall(r":(\w+)", om.group(1) or om.group(2)))
+
+            out.append((bool(m.group(1)), names, opt("only"), opt("except"), bool(re.search(r"\b(if|unless):", rest))))
+        return out
+
+    def _rails_action_info(self, cls: str, action: str) -> tuple[list[str], str, str]:
+        """Auth evidence, role evidence and skip evidence for `action` along the controller's class chain."""
+        classes, parents = self._rails_index()
+        chain: list[str] = []
+        cur = cls
+        while cur and cur in classes and cur not in chain and len(chain) < 6:
+            chain.append(cur)
+            cur = parents.get(cur, "")
+        auth: list[str] = []
+        role = ""
+        skipped = ""
+        for c in reversed(chain):  # base class first so a subclass skip wins
+            for is_skip, names, only, exc, cond in self._rails_callbacks(classes[c].text):
+                if (only is not None and action not in only) or (exc is not None and action in exc):
+                    continue
+                for n in names:
+                    is_auth = bool(_RAILS_AUTH.search(n))
+                    if is_skip and is_auth:
+                        skipped = f"skip_before_action :{n}"
+                        auth = []
+                    elif is_auth and not is_skip:
+                        auth.append(f"before_action :{n}" + (" (conditional)" if cond else "") + f" in {c}")
+                        skipped = ""
+                    elif not is_skip and _RAILS_ROLE.search(n):
+                        role = f"before_action :{n} in {c}"
+        return auth, role, skipped
+
+    def _rails_controller_file(self, ns: list[str], ctrl: str) -> tuple[SourceFile | None, str]:
+        classes, _ = self._rails_index()
+        parts = [p for p in ns if p] + ctrl.split("/")
+        cname = "::".join("".join(w.capitalize() for w in p.split("_")) for p in parts) + "Controller"
+        if cname in classes:
+            return classes[cname], cname
+        short = cname.split("::")[-1]
+        for k, f in classes.items():
+            if k.split("::")[-1] == short and f.path.endswith(f"{parts[-1]}_controller.rb"):
+                return f, k
+        return None, cname
+
+    def _rails(self, sf: SourceFile) -> list[_Route]:
+        out: list[_Route] = []
+        lines = sf.text.splitlines()
+        frames: list[dict[str, Any]] = []  # block stack: prefix, module, auth, role
+        std = {"index": ("GET", ""), "create": ("POST", ""), "show": ("GET", "/:id"), "update": ("PATCH", "/:id"),
+               "destroy": ("DELETE", "/:id"), "new": ("GET", "/new"), "edit": ("GET", "/:id/edit")}
+
+        def add(method: str, path: str, ctrl: str, action: str, line_no: int) -> None:
+            prefix = "".join(f["prefix"] for f in frames)
+            ns = [f["module"] for f in frames if f["module"]]
+            auth_block = any(f["auth"] for f in frames)
+            role_block = any(f["role"] for f in frames)
+            full = "/" + "/".join(x for x in (prefix + "/" + path.lstrip("/")).split("/") if x)
+            r = _Route(method, full, "rails", sf.path, line_no, f"{ctrl}#{action}")
+            r.params = re.findall(r":(\w+)", full)
+            if auth_block:
+                r.auth_evidence.append("routes.rb authenticate/authenticated block")
+            if role_block:
+                r.role_evidence = "routes.rb constraints block (admin/role)"
+            cf, cname = self._rails_controller_file(ns, ctrl)
+            body = ""
+            if cf is not None:
+                a, ro, skipped = self._rails_action_info(cname, action)
+                r.auth_evidence.extend(a)
+                if ro:
+                    r.role_evidence = r.role_evidence or ro
+                if skipped and not auth_block:
+                    r.public_evidence = skipped
+                cl = cf.text.splitlines()
+                di = next((k for k, ln in enumerate(cl) if re.match(rf"^\s*def\s+{re.escape(action)}\b", ln)), None)
+                if di is not None:
+                    ind = len(cl[di]) - len(cl[di].lstrip())
+                    end = di + 1
+                    while end < len(cl) and not (re.match(r"^\s*end\b", cl[end]) and len(cl[end]) - len(cl[end].lstrip()) <= ind):
+                        end += 1
+                    body = "\n".join(cl[di: min(end + 1, di + 150)])
+                    r.handler = f"{cname}#{action}"
+            else:
+                r.notes.append("controller file not found in the uploaded source")
+            self._body_evidence(r, body)
+            if re.search(r"params\.permit!|\.(create|update|new|update_attributes)!?\(\s*params\b(?!\s*\.\s*require)", body):
+                r.notes.append("mass-assignment-pattern")
+            if re.search(r"\bsend_file\b|send_data\b|\.attach\(", body):
+                r.notes.append("file-upload")
+            out.append(r)
+
+        for i, line in enumerate(lines):
+            st = re.sub(r"(^|\s)#(\s.*)?$", "", line).strip()
+            if not st:
+                continue
+            if st == "end":
+                if frames:
+                    frames.pop()
+                continue
+            opens = bool(re.search(r"\bdo(\s*\|[^|]*\|)?$", st)) or bool(re.match(r"(if|unless|case|begin)\b", st))
+            frame: dict[str, Any] = {"prefix": "", "module": "", "auth": False, "role": False}
+            m = re.match(r"namespace\s+[:'\"](\w+)", st)
+            if m:
+                frame["prefix"], frame["module"] = "/" + m.group(1), m.group(1)
+            m = re.match(r"scope\b(.*)", st)
+            if m and opens:
+                pm = re.search(r"(?:path:\s*|\(\s*|^\s*)['\"]/?([\w/:-]+)['\"]", m.group(1))
+                mod = re.search(r"module:\s*['\":](\w+)", m.group(1))
+                if pm:
+                    frame["prefix"] = "/" + pm.group(1)
+                if mod:
+                    frame["module"] = mod.group(1)
+            if re.match(r"(authenticate|authenticated)\b", st):
+                frame["auth"] = True
+            if re.match(r"constraints\b", st) and re.search(r"(?i)admin|role|staff|super", st):
+                frame["role"] = True
+            rm = re.match(r"(resources|resource)\s+:(\w+)(.*)", st)
+            if rm:
+                kind, name, rest = rm.groups()
+                plural = kind == "resources"
+                only = re.search(r"only:\s*(?:\[([^\]]*)\]|(:\w+))", rest)
+                exc = re.search(r"except:\s*(?:\[([^\]]*)\]|(:\w+))", rest)
+                acts = list(std) if plural else ["show", "create", "update", "destroy", "new", "edit"]
+                if only:
+                    acts = [a for a in acts if a in re.findall(r":(\w+)", only.group(1) or only.group(2))]
+                if exc:
+                    acts = [a for a in acts if a not in re.findall(r":(\w+)", exc.group(1) or exc.group(2))]
+                pm = re.search(r"path:\s*['\"]([^'\"]+)['\"]", rest)
+                seg = pm.group(1) if pm else name
+                cm = re.search(r"controller:\s*['\"]([\w/]+)['\"]", rest)
+                ctrl = cm.group(1) if cm else name
+                for a in acts:
+                    meth, tail = std[a]
+                    if not plural:
+                        tail = tail.replace("/:id", "")
+                    add(meth, f"{seg}{tail}", ctrl, a, i + 1)
+                if opens:
+                    frame["prefix"] = f"/{seg}/:{name.rstrip('s')}_id" if plural else f"/{seg}"
+                    frames.append(frame)
+                continue
+            vm = re.match(r"(get|post|put|patch|delete|match)\s+['\":]?([^'\",\s]+)['\"]?\s*(?:,\s*(.*)|=>\s*(.*))?$", st)
+            if vm and not opens:
+                meth = vm.group(1).upper() if vm.group(1) != "match" else "ANY"
+                tm = re.search(r"['\"](\w[\w/]*)#(\w+)['\"]", st)
+                if tm:
+                    add(meth, vm.group(2), tm.group(1), tm.group(2), i + 1)
+                else:
+                    r = _Route(meth, "/" + vm.group(2).lstrip("/"), "rails", sf.path, i + 1, "route")
+                    r.notes.append("route target not resolved (lambda, mounted engine or dynamic)")
+                    out.append(r)
+                continue
+            if opens:
+                frames.append(frame)
         return out
 
     def _symfony(self, sf: SourceFile) -> list[_Route]:
