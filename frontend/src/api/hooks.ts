@@ -542,8 +542,9 @@ export function exportUrl(projectId: string, kind: "findings" | "assets", fmt: "
   return `/api/projects/${enc(projectId)}/export/${kind}.${fmt}`;
 }
 
-export function backupExportUrl(projectId: string, includeEvidenceBlobs: boolean): string {
-  return `/api/projects/${enc(projectId)}/backup/export?include_evidence_blobs=${includeEvidenceBlobs}`;
+export function backupExportUrl(projectId: string, includeEvidenceBlobs: boolean, includeSources = false): string {
+  const sources = includeSources ? "&include_sources=true" : "";
+  return `/api/projects/${enc(projectId)}/backup/export?include_evidence_blobs=${includeEvidenceBlobs}${sources}`;
 }
 
 async function _uploadMultipart<T>(url: string, file: File): Promise<T> {

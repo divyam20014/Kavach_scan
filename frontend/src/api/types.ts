@@ -1021,6 +1021,7 @@ export interface BackupPreviewResponse {
   checksum_mismatches: string[];
   project_already_exists: boolean;
   warnings: string[];
+  include_sources?: boolean;
 }
 
 export interface RestoreResponse {

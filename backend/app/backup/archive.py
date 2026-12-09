@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
@@ -30,9 +32,12 @@ from app.models.finding import Finding
 from app.models.import_artifact import ImportArtifact
 from app.models.project import Project
 from app.models.scan import ScanJob
+from app.models.source_upload import SourceUpload
 from app.storage.errors import StorageError
 from app.storage.migrations import STORAGE_VERSION
+from app.storage.paths import is_link_like
 from app.storage.repository import StorageRepository
+from app.storage.source_upload import MAX_ENTRIES as MAX_SOURCE_ENTRIES
 
 MANIFEST_SCHEMA_VERSION = 1
 
@@ -74,9 +79,21 @@ class ArchiveManifest:
     include_evidence_blobs: bool
     counts: dict[str, int]
     checksums: dict[str, str]
+    include_sources: bool = False
+    # "<upload_id>/<path>" of source files left out of the backup (archive-like files cannot be
+    # stored inside a backup archive); capped, with the exact total beside it.
+    sources_omitted: list[str] = field(default_factory=list)
+    sources_omitted_total: int = 0
 
     def as_dict(self) -> dict[str, object]:
-        return {
+        extra: dict[str, object] = {}
+        if self.include_sources:
+            extra = {
+                "include_sources": True,
+                "sources_omitted": self.sources_omitted,
+                "sources_omitted_total": self.sources_omitted_total,
+            }
+        return {**extra,
             "schema_version": self.schema_version,
             "exported_at": self.exported_at,
             "app_version": self.app_version,
@@ -89,7 +106,11 @@ class ArchiveManifest:
 
 
 def export_archive(
-    repo: StorageRepository, project_id: str, *, include_evidence_blobs: bool = True
+    repo: StorageRepository,
+    project_id: str,
+    *,
+    include_evidence_blobs: bool = True,
+    include_sources: bool = False,
 ) -> bytes:
     project = repo.get_project(project_id)
     scans = _iter_all(lambda **kw: repo.list_scans(project_id, **kw))
@@ -134,6 +155,25 @@ def export_archive(
                 continue
             put(f"imports/{imp.import_id}/raw.bin", raw)
 
+        omitted: list[str] = []
+        omitted_total = 0
+        source_uploads = repo.list_source_uploads(project_id) if include_sources else []
+        if source_uploads:
+            budget = _SourceBudget()
+            for up in source_uploads:
+                tree = repo.source_upload_tree(project_id, up.upload_id)
+                for rel, data in _iter_tree_files(tree, budget):
+                    if data[:4] == b"PK\x03\x04":
+                        omitted_total += 1
+                        if len(omitted) < 100:
+                            omitted.append(f"{up.upload_id}/{rel}")
+                        continue
+                    put(f"sources/{up.upload_id}/files/{rel}", data)
+                put(
+                    f"sources/{up.upload_id}/meta.json",
+                    up.model_dump_json(indent=2).encode("utf-8"),
+                )
+
         manifest = ArchiveManifest(
             schema_version=MANIFEST_SCHEMA_VERSION,
             exported_at=datetime.now(project.created_at.tzinfo).isoformat(),
@@ -147,11 +187,48 @@ def export_archive(
                 "assets": len(assets),
                 "evidence": len(evidence),
                 "imports": len(imports),
+                **({"sources": len(source_uploads)} if include_sources else {}),
             },
             checksums=dict(checksums),
+            include_sources=include_sources,
+            sources_omitted=omitted,
+            sources_omitted_total=omitted_total,
         )
         zf.writestr("manifest.json", json.dumps(manifest.as_dict(), indent=2))
     return buf.getvalue()
+
+
+class _SourceBudget:
+    """Bounds what a backup may hold of uploaded sources, before anything is read into memory."""
+
+    MAX_BYTES = 150 * 1024 * 1024  # the backup archive itself is capped at 200 MB (compressed)
+    MAX_FILES = 40_000  # the backup reader accepts 50,000 entries in total
+
+    def __init__(self) -> None:
+        self.bytes = 0
+        self.files = 0
+
+    def take(self, size: int) -> None:
+        self.bytes += size
+        self.files += 1
+        if self.bytes > self.MAX_BYTES or self.files > self.MAX_FILES:
+            raise ValidationFailedError(
+                "uploaded sources are too large to include in a backup "
+                f"(limit {self.MAX_BYTES // (1024 * 1024)} MB or {self.MAX_FILES} files); "
+                "export without sources instead"
+            )
+
+
+def _iter_tree_files(tree: Path, budget: _SourceBudget) -> Iterator[tuple[str, bytes]]:
+    """Regular files under `tree` as (relative path, bytes); links are never followed."""
+    for dirpath, dirnames, filenames in os.walk(tree, followlinks=False):
+        dirnames.sort()
+        for fn in sorted(filenames):
+            path = Path(dirpath) / fn
+            if is_link_like(path) or not path.is_file():
+                continue
+            budget.take(path.stat().st_size)
+            yield path.relative_to(tree).as_posix(), path.read_bytes()
 
 
 @dataclass
@@ -166,6 +243,7 @@ class ArchivePreview:
     checksum_mismatches: list[str]
     project_already_exists: bool
     warnings: list[str] = field(default_factory=list)
+    include_sources: bool = False
 
 
 def _parse_members(raw: bytes) -> tuple[dict[str, ArchiveManifest], dict[str, SafeMember]]:
@@ -196,6 +274,9 @@ def _parse_members(raw: bytes) -> tuple[dict[str, ArchiveManifest], dict[str, Sa
             include_evidence_blobs=bool(raw_manifest["include_evidence_blobs"]),
             counts=dict(raw_manifest["counts"]),
             checksums=dict(raw_manifest["checksums"]),
+            include_sources=bool(raw_manifest.get("include_sources", False)),
+            sources_omitted=[str(x) for x in raw_manifest.get("sources_omitted", [])][:100],
+            sources_omitted_total=int(raw_manifest.get("sources_omitted_total", 0)),
         )
     except (KeyError, TypeError) as exc:
         raise ValidationFailedError(f"manifest.json is missing a required field: {exc}") from exc
@@ -251,7 +332,8 @@ def _check_every_record_belongs_to_this_project(
             ("scans/", "findings/", "assets/", "evidence/")
         ) and name.endswith(".json")
         is_import_record = name.startswith("imports/") and name.endswith("/import.json")
-        is_record = is_json_record or is_import_record
+        is_source_record = name.startswith("sources/") and name.endswith("/meta.json")
+        is_record = is_json_record or is_import_record or is_source_record
         if not is_record:
             continue
         try:
@@ -288,6 +370,11 @@ def preview_archive(repo: StorageRepository, raw: bytes) -> ArchivePreview:
     except StorageError:
         pass
     warnings = []
+    if manifest.include_sources and manifest.sources_omitted_total:
+        warnings.append(
+            f"{manifest.sources_omitted_total} archive-like source file(s) were not included "
+            "in this backup and will be listed as skipped on the restored upload"
+        )
     if manifest.app_version != __version__:
         warnings.append(
             f"archive was exported by app version {manifest.app_version}, this build is "
@@ -309,6 +396,7 @@ def preview_archive(repo: StorageRepository, raw: bytes) -> ArchivePreview:
         checksum_mismatches=mismatches,
         project_already_exists=already_exists,
         warnings=warnings,
+        include_sources=manifest.include_sources,
     )
 
 
@@ -393,4 +481,46 @@ def restore_archive(
             repo.create_import(artifact, raw_blob.data)
             counts["imports"] += 1
 
+    restored_sources = _restore_sources(repo, manifest, by_name)
+    if manifest.include_sources:
+        counts["sources"] = restored_sources
     return RestoreResult(project_id=manifest.project_id, counts=counts)
+
+
+def _restore_sources(
+    repo: StorageRepository, manifest: ArchiveManifest, by_name: dict[str, SafeMember]
+) -> int:
+    grouped: dict[str, dict[str, bytes]] = {}
+    metas: dict[str, SafeMember] = {}
+    for name, member in by_name.items():
+        if not name.startswith("sources/"):
+            continue
+        parts = name.split("/", 3)
+        if len(parts) < 3:
+            raise ValidationFailedError(f"unexpected source entry: {name}")
+        upload_id, kind = parts[1], parts[2]
+        if name not in manifest.checksums:
+            raise ValidationFailedError(f"{name}: not listed in the manifest checksums")
+        if kind == "meta.json" and len(parts) == 3:
+            metas[upload_id] = member
+        elif kind == "files" and len(parts) == 4:
+            grouped.setdefault(upload_id, {})[parts[3]] = member.data
+        else:
+            raise ValidationFailedError(f"unexpected source entry: {name}")
+    if grouped.keys() - metas.keys():
+        raise ValidationFailedError("a source upload in the backup has no meta.json")
+    if len(metas) > 20 or sum(len(v) for v in grouped.values()) > MAX_SOURCE_ENTRIES * 20:
+        raise ValidationFailedError("backup holds too many uploaded sources")
+    for upload_id, member in sorted(metas.items()):
+        label = f"sources/{upload_id}/meta.json"
+        meta = _validate_record(SourceUpload, json.loads(member.data), label)
+        if meta.upload_id != upload_id:
+            raise ValidationFailedError(f"{label} names a different upload id")
+        omitted = [
+            (rest, "archive-like file not included in the backup")
+            for item in manifest.sources_omitted
+            for pid, _, rest in [item.partition("/")]
+            if pid == upload_id
+        ]
+        repo.restore_source_upload(meta, grouped.get(upload_id, {}), omitted)
+    return len(metas)

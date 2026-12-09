@@ -270,12 +270,22 @@ def backup_export(
     project_id: str,
     repo: Repository,
     include_evidence_blobs: Annotated[bool, Query()] = True,
+    include_sources: Annotated[bool, Query()] = False,
 ) -> Response:
-    archive = export_archive(repo, project_id, include_evidence_blobs=include_evidence_blobs)
+    archive = export_archive(
+        repo,
+        project_id,
+        include_evidence_blobs=include_evidence_blobs,
+        include_sources=include_sources,
+    )
     repo.audit.record(
         AuditAction.BACKUP_CREATED,
         project_id=project_id,
-        metadata={"include_evidence_blobs": include_evidence_blobs, "bytes": len(archive)},
+        metadata={
+            "include_evidence_blobs": include_evidence_blobs,
+            "include_sources": include_sources,
+            "bytes": len(archive),
+        },
     )
     return Response(
         content=archive,
@@ -295,6 +305,7 @@ class BackupPreviewResponse(StrictModel):
     checksum_mismatches: list[str]
     project_already_exists: bool
     warnings: list[str]
+    include_sources: bool = False
 
 
 @router.post("/backup/preview", response_model=BackupPreviewResponse)
@@ -317,6 +328,7 @@ async def backup_preview(repo: Repository, file: UploadFile) -> BackupPreviewRes
         checksum_mismatches=preview.checksum_mismatches,
         project_already_exists=preview.project_already_exists,
         warnings=preview.warnings,
+        include_sources=preview.include_sources,
     )
 
 

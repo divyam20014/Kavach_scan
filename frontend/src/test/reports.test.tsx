@@ -72,6 +72,15 @@ describe("Report builder page", () => {
     expect((window as unknown as { __rptpwned?: boolean }).__rptpwned).toBeUndefined();
   });
 
+  it("offers a backup link that includes uploaded sources next to the default one", async () => {
+    mockApi({ ...base, [`GET /api/projects/${PID}/reports`]: { body: [] } });
+    renderAt(`/projects/${PID}/reports`);
+    const plain = await screen.findByRole("link", { name: "Full project backup (.zip)" });
+    const withSources = screen.getByRole("link", { name: "Full project backup with uploaded sources (.zip)" });
+    expect(plain.getAttribute("href")).not.toContain("include_sources");
+    expect(withSources.getAttribute("href")).toContain("include_sources=true");
+  });
+
   it("escapes an injected limitation string from the preview response instead of rendering it as markup", async () => {
     const xss = "<img src=x onerror=alert(1)>no-secure-claim";
     mockApi({

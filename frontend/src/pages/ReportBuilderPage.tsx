@@ -131,6 +131,7 @@ export function ReportBuilderPage() {
             <Anchor href={exportUrl(projectId, "assets", "json")}>Assets JSON</Anchor>
             <Anchor href={exportUrl(projectId, "assets", "csv")}>Assets CSV</Anchor>
             <Anchor href={backupExportUrl(projectId, true)}>Full project backup (.zip)</Anchor>
+            <Anchor href={backupExportUrl(projectId, true, true)}>Full project backup with uploaded sources (.zip)</Anchor>
           </Group>
         </Card>
 

@@ -73,7 +73,20 @@ from app.storage.jsonl import JsonlLog, TextLog
 from app.storage.locking import ClaimLock, InstanceLock, exclusive
 from app.storage.migrations import CURRENT_VERSIONS, STORAGE_VERSION, migrate
 from app.storage.paths import SafePaths, is_link_like, resolve_data_root, validate_id
-from app.storage.source_upload import SourceArchiveError, extract_source_archive
+from app.storage.source_upload import (
+    MAX_ENTRIES as MAX_SOURCE_ENTRIES,
+)
+from app.storage.source_upload import (
+    MAX_EXTRACTED_BYTES as MAX_SOURCE_EXTRACTED_BYTES,
+)
+from app.storage.source_upload import (
+    MAX_FILE_BYTES as MAX_SOURCE_FILE_BYTES,
+)
+from app.storage.source_upload import (
+    SourceArchiveError,
+    check_relative_source_path,
+    extract_source_archive,
+)
 
 M = TypeVar("M", bound=Record)
 
@@ -1031,6 +1044,80 @@ class StorageRepository:
             )
             self._atomic_write(directory / "meta.json", meta.model_dump_json(indent=2).encode())
         return meta
+
+    @staticmethod
+    def _source_rel(name: str) -> str:
+        try:
+            return check_relative_source_path(name)
+        except SourceArchiveError as exc:
+            raise InvalidRecordError(str(exc)) from exc
+
+    def restore_source_upload(
+        self,
+        meta: SourceUpload,
+        files: dict[str, bytes],
+        omitted: list[tuple[str, str]] | None = None,
+    ) -> SourceUpload:
+        """Recreate an uploaded source tree from a project backup.
+
+        The backup is untrusted, so every path goes through the same checks as an upload
+        (no absolute/drive/`..` paths, names this OS can create, no case collisions, size and
+        count limits) and a violation rejects the whole upload. `omitted` lists files the
+        backup left out; they are recorded on the restored upload so the gap stays visible.
+        The recorded counts are recomputed from what was actually written."""
+        self._require_project_writable(meta.project_id)
+        if len(files) > MAX_SOURCE_ENTRIES:
+            raise InvalidRecordError(f"uploaded source has more than {MAX_SOURCE_ENTRIES} files")
+        seen: set[str] = set()
+        total = 0
+        for name, data in files.items():
+            rel = self._source_rel(name)
+            key = rel.casefold()
+            if key in seen:
+                raise InvalidRecordError(
+                    f"uploaded source has case-colliding files: {name[:80]!r}"
+                )
+            seen.add(key)
+            if len(data) > MAX_SOURCE_FILE_BYTES:
+                raise InvalidRecordError(f"uploaded source file is too large: {name[:80]!r}")
+            total += len(data)
+        if total > MAX_SOURCE_EXTRACTED_BYTES:
+            raise InvalidRecordError("uploaded source is larger than the extraction limit")
+        if not files:
+            raise InvalidRecordError("uploaded source has no files")
+        if len(self.list_source_uploads(meta.project_id)) >= MAX_SOURCE_UPLOADS_PER_PROJECT:
+            raise RecordTooLargeError("too many uploaded sources in this project")
+        directory = self._source_dir(meta.project_id, meta.upload_id)
+        tree = directory / "tree"
+        with self._lock(directory):
+            if directory.exists():
+                raise AlreadyExistsError("Uploaded source already exists")
+            ensure_dir(tree, parents=True)
+            try:
+                for name, data in files.items():
+                    target = tree.joinpath(*self._source_rel(name).split("/"))
+                    if not target.resolve().is_relative_to(tree.resolve()):
+                        raise InvalidRecordError(
+                            f"uploaded source path escapes the tree: {name[:80]!r}"
+                        )
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(data)
+                skipped = [SkippedEntry(path=p[:300], reason=r[:200]) for p, r in (omitted or [])]
+                restored = meta.model_copy(
+                    update={
+                        "file_count": len(files),
+                        "extracted_bytes": total,
+                        "skipped_count": meta.skipped_count + len(skipped),
+                        "skipped": (list(meta.skipped) + skipped)[:50],
+                    }
+                )
+                self._atomic_write(
+                    directory / "meta.json", restored.model_dump_json(indent=2).encode()
+                )
+            except BaseException:
+                self._rmtree(directory)
+                raise
+        return restored
 
     def get_source_upload(self, project_id: str, upload_id: str) -> SourceUpload:
         path = self._source_dir(project_id, upload_id) / "meta.json"

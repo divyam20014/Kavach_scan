@@ -83,6 +83,16 @@ def _unsupported_name(parts: list[str]) -> str | None:
     return None
 
 
+def check_relative_source_path(name: str) -> str:
+    """Validate a tree-relative path from an untrusted backup; returns it in `a/b/c` form.
+
+    Raises SourceArchiveError for anything an upload would have rejected or skipped."""
+    parts = _parts(name)
+    if _unsupported_name(parts):
+        raise SourceArchiveError(f"uploaded source path cannot be restored: {name[:80]!r}")
+    return "/".join(parts)
+
+
 class _BoundedReader(io.RawIOBase):
     """Decompressed byte stream that refuses to produce more than MAX_EXTRACTED_BYTES in total,
     counting every byte, including the ones a tar reader skips over."""
