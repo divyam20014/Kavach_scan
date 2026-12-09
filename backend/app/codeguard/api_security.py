@@ -421,6 +421,10 @@ _SPRING_VERB = re.compile(r"@(?P<m>Get|Post|Put|Patch|Delete|Request)Mapping(?:\
 _ASP_VERB = re.compile(r"\[Http(?P<m>Get|Post|Put|Patch|Delete)(?:\(\s*\"(?P<p>[^\"]*)\"\s*\))?\]")
 _MIN_API = re.compile(r"\.Map(?P<m>Get|Post|Put|Patch|Delete)\(\s*\"(?P<p>[^\"]*)\"")
 _LARAVEL = re.compile(r"Route::(?P<m>get|post|put|patch|delete|any|resource|apiResource)\(\s*['\"](?P<p>[^'\"]*)['\"]")
+_GO_ROUTE = re.compile(
+    r"""(?P<v>\w+)\.(?P<m>GET|POST|PUT|PATCH|DELETE|Get|Post|Put|Patch|Delete|Any|Handle|HandleFunc)\(\s*"(?P<p>[^"]*)"\s*(?P<rest>,.*)?\)""")
+_GO_AUTH = re.compile(r"(?i)auth|jwt|token|session|login|bearer|basicauth|apikey|oauth|requireuser|protected")
+_GO_ROLE = re.compile(r"(?i)admin|role|permission|rbac|casbin|policy|scope")
 _RAILS_AUTH = re.compile(
     r"(?i)authenticat|login_required|require_login|require_user|require_auth|authorize|current_user|verify_jwt|check_auth|ensure_auth|doorkeeper")
 _RAILS_ROLE = re.compile(r"(?i)admin|role|permission|staff|superuser|moderator|policy|ability")
@@ -501,6 +505,8 @@ class _LexAnalyzer:
                 out.extend(self._symfony(sf))
             elif sf.language == "ruby" and sf.path.endswith("routes.rb"):
                 out.extend(self._rails(sf))
+            elif sf.language == "go":
+                out.extend(self._go(sf))
         return out
 
     # -- shared evidence on a handler body
@@ -946,6 +952,102 @@ class _LexAnalyzer:
                 continue
             if opens:
                 frames.append(frame)
+        return out
+
+    # -- Go: gin / echo / fiber / chi / gorilla-mux / net/http route registrations
+    def _go(self, sf: SourceFile) -> list[_Route]:
+        if not re.search(r"\.(GET|POST|PUT|PATCH|DELETE|Get|Post|Put|Patch|Delete|Handle|HandleFunc|Group|Route|Any)\(", sf.text):
+            return []
+        out: list[_Route] = []
+        lines = sf.text.splitlines()
+        groups: dict[str, dict[str, Any]] = {}  # router variable -> {prefix, auth, role}
+
+        def info(var: str) -> dict[str, Any]:
+            return groups.setdefault(var, {"prefix": "", "auth": [], "role": ""})
+
+        for i, line in enumerate(lines):
+            st = re.sub(r"\s//.*$", "", line).strip()
+            gm = re.match(r"(\w+)\s*:?=\s*(\w+)\.(?:Group|PathPrefix|Subrouter)\(\s*\"([^\"]*)\"\s*(?:,(.*))?\)", st)
+            if gm:
+                new, parent, prefix, rest = gm.groups()
+                p = info(parent)
+                g = info(new)
+                g["prefix"] = p["prefix"] + prefix
+                g["auth"] = list(p["auth"])
+                g["role"] = p["role"]
+                for mw in re.findall(r"[A-Za-z_][\w.]*(?:\([^)]*\))?", rest or ""):
+                    if _GO_AUTH.search(mw):
+                        g["auth"].append(f"group middleware {mw[:40]}")
+                    elif _GO_ROLE.search(mw):
+                        g["role"] = f"group middleware {mw[:40]}"
+                continue
+            um = re.match(r"(\w+)\.(?:Use|With)\((.*)\)", st)
+            if um:
+                g = info(um.group(1))
+                for mw in re.findall(r"[A-Za-z_][\w.]*(?:\([^)]*\))?", um.group(2)):
+                    if _GO_AUTH.search(mw):
+                        g["auth"].append(f"{um.group(1)}.Use({mw[:40]})")
+                    elif _GO_ROLE.search(mw):
+                        g["role"] = f"{um.group(1)}.Use({mw[:40]})"
+                continue
+            rm = _GO_ROUTE.search(st)
+            if not rm:
+                continue
+            var, verb, path, rest = rm.group("v"), rm.group("m"), rm.group("p"), rm.group("rest") or ""
+            if not rest.strip(", ") or not re.match(r"(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+)?/", path):
+                continue  # not a route registration (HTTP client call, cache lookup, ...)
+            method = verb.upper()
+            if verb in ("Handle", "HandleFunc", "Any", "Match"):
+                method = "ANY"
+                mm = re.match(r"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(/.*)", path)
+                if mm:
+                    method, path = mm.group(1), mm.group(2)
+                ml = re.search(r"\.Methods\(\s*\"(\w+)\"", st)
+                if ml:
+                    method = ml.group(1).upper()
+            g = info(var)
+            full = "/" + "/".join(x for x in (g["prefix"] + "/" + path.lstrip("/")).split("/") if x)
+            args = [a.strip() for a in re.findall(r"[A-Za-z_][\w.]*(?:\([^)]*\))?", rest)]
+            handler_name = args[-1] if args else ""
+            r = _Route(method, full, "go", sf.path, i + 1, handler_name or "handler")
+            r.params = re.findall(r"[:*{](\w+)\}?", path)
+            r.auth_evidence.extend(g["auth"])
+            r.role_evidence = g["role"]
+            for mw in args[:-1]:
+                if _GO_AUTH.search(mw):
+                    r.auth_evidence.append(f"route middleware {mw[:40]}")
+                elif _GO_ROLE.search(mw):
+                    r.role_evidence = f"route middleware {mw[:40]}"
+            if re.search(r"(?i)ratelimit|limiter|throttle", rest):
+                r.notes.append("rate-limited")
+            body = ""
+            short = handler_name.split("(")[0].split(".")[-1]
+            if short:
+                for f in self.files:
+                    if f.language != "go":
+                        continue
+                    fl = f.text.splitlines()
+                    di = next((k for k, ln in enumerate(fl) if re.match(rf"func\s+(?:\([^)]*\)\s*)?{re.escape(short)}\s*\(", ln)), None)
+                    if di is not None:
+                        body = _brace_region(fl, di)
+                        r.handler = f"{short} ({f.path}:{di + 1})"
+                        break
+            if not body:
+                inline = re.search(r"func\s*\(", rest)
+                if inline:
+                    body = _brace_region(lines, i)
+                else:
+                    r.notes.append("handler function not found in the uploaded source")
+            self._body_evidence(r, body)
+            if re.search(r"\bUser(ID|Id)\b|ctx\.Value\(|c\.Get\(\"(user|claims)|claims\b", body) and not r.owner_evidence:
+                r.owner_evidence = "handler reads the authenticated user/claims"
+            if re.search(r"(?i)FormFile|MultipartForm|SaveUploadedFile", body):
+                r.notes.append("file-upload")
+            if re.search(r"http\.(Get|Post|NewRequest)\(|http\.DefaultClient", body):
+                r.notes.append("outbound-http")
+            if re.search(r"ShouldBind\w*\(\s*&?\w*(?:model|entity|user)\b|BodyParser\(&?\w*(?:model|entity|user)\b", body):
+                r.notes.append("mass-assignment-pattern")
+            out.append(r)
         return out
 
     def _symfony(self, sf: SourceFile) -> list[_Route]:
