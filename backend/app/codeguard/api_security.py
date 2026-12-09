@@ -417,7 +417,9 @@ class _PyAnalyzer:
 _EXPRESS_RT = re.compile(
     r"""\b(?P<obj>[A-Za-z_$][\w$]*)\.(?P<m>get|post|put|patch|delete|all)\(\s*(?P<q>['"`])(?P<path>[^'"`]+)(?P=q)\s*(?P<rest>,.*)?$""")
 _NEST_VERB = re.compile(r"@(?P<m>Get|Post|Put|Patch|Delete|All)\(\s*(?:['\"`](?P<p>[^'\"`]*)['\"`])?\s*\)")
-_SPRING_VERB = re.compile(r"@(?P<m>Get|Post|Put|Patch|Delete|Request)Mapping(?:\(\s*(?:value\s*=\s*|path\s*=\s*)?\{?\s*\"(?P<p>[^\"]*)\")?")
+_SPRING_VERB = re.compile(r"@(?P<m>Get|Post|Put|Patch|Delete|Request)Mapping(?:\(\s*(?:value\s*=\s*|path\s*=\s*)?[{\[]?\s*\"(?P<p>[^\"]*)\")?")
+_KTOR_BLOCK = re.compile(r"\b(?P<k>routing|route|authenticate|get|post|put|patch|delete|head|options|\w+)\s*"
+                         r"(?:\((?P<a>(?:\"[^\"]*\"|[^{}\"])*?)\))?\s*\{")
 _ASP_VERB = re.compile(r"\[Http(?P<m>Get|Post|Put|Patch|Delete)(?:\(\s*\"(?P<p>[^\"]*)\"\s*\))?\]")
 _MIN_API = re.compile(r"\.Map(?P<m>Get|Post|Put|Patch|Delete)\(\s*\"(?P<p>[^\"]*)\"")
 _LARAVEL = re.compile(r"Route::(?P<m>get|post|put|patch|delete|any|resource|apiResource)\(\s*['\"](?P<p>[^'\"]*)['\"]")
@@ -473,13 +475,18 @@ class _LexAnalyzer:
                             self.global_auth.setdefault("express", []).append(ev)
                 if re.search(r"useGlobalGuards\(|provide:\s*APP_GUARD", t):
                     self.global_auth.setdefault("nestjs", []).append("global guard (APP_GUARD/useGlobalGuards)")
-            elif sf.language == "java":
-                if re.search(r"anyRequest\(\)\s*\.\s*(authenticated|hasRole|hasAnyRole|fullyAuthenticated)", t):
+            elif sf.language in ("java", "kotlin"):
+                if re.search(r"anyRequest\(\)\s*\.\s*(authenticated|hasRole|hasAnyRole|fullyAuthenticated)", t) or (
+                        sf.language == "kotlin"
+                        and re.search(r"authorize\(\s*anyRequest\s*,\s*(authenticated|hasRole|hasAnyRole|fullyAuthenticated)", t)):
                     self.spring_any_authenticated = True
                     self.global_auth.setdefault("spring", []).append("SecurityFilterChain anyRequest().authenticated()")
                 for m in re.finditer(r"(?:antMatchers|requestMatchers|mvcMatchers)\(([^)]*)\)\s*\.\s*permitAll\(\)", t):
                     for p in re.findall(r"\"([^\"]+)\"", m.group(1)):
                         self.permit_all.append(_ant_to_re(p))
+                if sf.language == "kotlin":
+                    for m in re.finditer(r"authorize\(\s*\"([^\"]+)\"\s*,\s*permitAll\b", t):
+                        self.permit_all.append(_ant_to_re(m.group(1)))
                 if re.search(r"@EnableGlobalMethodSecurity|@EnableMethodSecurity", t):
                     self.global_auth.setdefault("spring-method", []).append("method security enabled")
             elif sf.language == "csharp":
@@ -496,8 +503,10 @@ class _LexAnalyzer:
             if sf.language in ("javascript", "typescript"):
                 out.extend(self._express(sf))
                 out.extend(self._nest(sf))
-            elif sf.language == "java":
+            elif sf.language in ("java", "kotlin"):
                 out.extend(self._spring(sf))
+                if sf.language == "kotlin":
+                    out.extend(self._ktor(sf))
             elif sf.language == "csharp":
                 out.extend(self._aspnet(sf))
             elif sf.language == "php":
@@ -631,7 +640,7 @@ class _LexAnalyzer:
             if re.search(r"\bclass\s+\w+", line):
                 cls_idx = i
                 head = "\n".join(lines[max(0, i - 6): i + 1])
-                pm = re.search(r"@RequestMapping\(\s*(?:value\s*=\s*|path\s*=\s*)?\{?\s*\"([^\"]*)\"", head)
+                pm = re.search(r"@RequestMapping\(\s*(?:value\s*=\s*|path\s*=\s*)?[{\[]?\s*\"([^\"]*)\"", head)
                 prefix = pm.group(1) if pm else ""
                 cls_head = head
                 break
@@ -660,14 +669,24 @@ class _LexAnalyzer:
                 r.public_evidence = "permitAll() matcher in SecurityFilterChain"
             elif self.spring_any_authenticated and not r.auth_evidence:
                 r.auth_evidence.append("SecurityFilterChain anyRequest().authenticated()")
+            kotlin = sf.language == "kotlin"
+            sig_end = (r"\)\s*(?::\s*[\w<>?.,\s]+?)?\s*[{=]" if kotlin else r"\)\s*(throws[^{]*)?\{")
             sig_idx = i
-            while sig_idx < len(lines) and not re.search(r"\)\s*(throws[^{]*)?\{", lines[sig_idx]):
+            while sig_idx < len(lines) and not re.search(sig_end, lines[sig_idx]):
                 sig_idx += 1
             sig = "\n".join(lines[i: sig_idx + 1])
-            r.params = re.findall(r"@(?:PathVariable|RequestParam)(?:\([^)]*\))?\s+[\w<>\[\],.?]+\s+(\w+)", sig)
-            if re.search(r"@AuthenticationPrincipal|Principal\s+\w+|Authentication\s+\w+", sig):
-                r.owner_evidence = r.owner_evidence or "authenticated principal injected"
-            body = _brace_region(lines, sig_idx)
+            if kotlin:
+                r.params = re.findall(r"@(?:PathVariable|RequestParam)(?:\([^)]*\))?\s+(?:val\s+|var\s+)?(\w+)\s*:", sig)
+                if re.search(r"@AuthenticationPrincipal|:\s*(?:Principal|Authentication)\b", sig):
+                    r.owner_evidence = r.owner_evidence or "authenticated principal injected"
+            else:
+                r.params = re.findall(r"@(?:PathVariable|RequestParam)(?:\([^)]*\))?\s+[\w<>\[\],.?]+\s+(\w+)", sig)
+                if re.search(r"@AuthenticationPrincipal|Principal\s+\w+|Authentication\s+\w+", sig):
+                    r.owner_evidence = r.owner_evidence or "authenticated principal injected"
+            if kotlin and "{" not in lines[min(sig_idx, len(lines) - 1)].split("=", 1)[-1] and "=" in lines[min(sig_idx, len(lines) - 1)]:
+                body = "\n".join(lines[sig_idx: sig_idx + 4])  # expression-bodied function
+            else:
+                body = _brace_region(lines, sig_idx)
             self._body_evidence(r, body)
             out.append(r)
         return out
@@ -1048,6 +1067,57 @@ class _LexAnalyzer:
             if re.search(r"ShouldBind\w*\(\s*&?\w*(?:model|entity|user)\b|BodyParser\(&?\w*(?:model|entity|user)\b", body):
                 r.notes.append("mass-assignment-pattern")
             out.append(r)
+        return out
+
+    def _ktor(self, sf: SourceFile) -> list[_Route]:
+        if "io.ktor" not in sf.text:
+            return []
+        out: list[_Route] = []
+        lines = sf.text.splitlines()
+        depth = 0
+        stack: list[dict[str, Any]] = []  # open blocks: depth, kind, prefix, auth, role
+        verbs = {"get", "post", "put", "patch", "delete", "head", "options"}
+        for i, line in enumerate(lines):
+            st = re.sub(r"\s//.*$", "", line)
+            for bm in _KTOR_BLOCK.finditer(st):
+                kind, args = bm.group("k"), (bm.group("a") or "").strip()
+                if re.search(r"\bfun\s+(?:[\w<>?.]+\.)?$", st[:bm.start()]):
+                    continue  # a function definition, not a routing block
+                in_routing = any(b["kind"] in ("routing", "route") for b in stack)
+                pm = re.match(r"\"([^\"]*)\"", args)
+                if kind in verbs:
+                    if not (pm and pm.group(1).startswith("/")) and not (in_routing and not args):
+                        continue
+                    sub = pm.group(1) if pm else ""
+                    prefix = "".join(b["prefix"] for b in stack)
+                    path = _join_path(prefix, sub)
+                    r = _Route(kind.upper(), path, "ktor", sf.path, i + 1, f"{kind} {path}")
+                    r.params = re.findall(r"\{(\w+)[?*]?\}", path)
+                    for b in stack:
+                        r.auth_evidence.extend(b["auth"])
+                        r.role_evidence = r.role_evidence or b["role"]
+                    body = _brace_region(lines, i)
+                    self._body_evidence(r, body)
+                    if re.search(r"call\.principal\b|\bprincipal<|JWTPrincipal|\.principal\(", body) and not r.owner_evidence:
+                        r.owner_evidence = "handler reads the authenticated principal"
+                    if "receiveMultipart" in body:
+                        r.notes.append("file-upload")
+                    out.append(r)
+                    continue
+                entry: dict[str, Any] = {"depth": depth, "kind": kind, "prefix": "", "auth": [], "role": ""}
+                if kind == "route" and pm:
+                    entry["prefix"] = pm.group(1)
+                elif kind == "authenticate" and not re.search(r"optional\s*=\s*true", args):
+                    entry["auth"].append(f"authenticate({args[:40]}) block")
+                elif kind not in ("routing", "route") and (
+                        re.search(r"(?i)role|admin|authoriz|permission|rbac", kind) and "authenticate" != kind):
+                    entry["role"] = f"{kind}({args[:40]}) block"
+                else:
+                    continue
+                stack.append(entry)
+            depth += st.count("{") - st.count("}")
+            while stack and stack[-1]["depth"] >= depth:
+                stack.pop()
         return out
 
     def _symfony(self, sf: SourceFile) -> list[_Route]:
