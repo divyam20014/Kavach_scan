@@ -256,10 +256,47 @@ RUBY = LangSpec(
     comment="#",
 )
 
+KOTLIN = LangSpec(
+    sources=_c(r"\b(request|req)\.(getParameter|getParameterValues|getHeader|getCookies|getQueryString|getInputStream|getReader|"
+               r"getRequestURI|getPathInfo|getParameterMap)\s*\(|\bcall\.(parameters|receive\w*|receiveText|receiveParameters)\b|"
+               r"\bcall\.request\.(queryParameters|headers|cookies|uri|path\(\))|\bcall\.receive<"),
+    sinks=(
+        LexSink("sql_injection", _c(r"(?<!getRuntime\(\))\.(execute|executeQuery|executeUpdate|createQuery|createNativeQuery|"
+                                    r"prepareStatement|queryForObject|queryForList|queryForMap|query|update|batchUpdate|exec)\s*\("),
+                "SQL execution", True),
+        LexSink("command_injection", _c(r"Runtime\.getRuntime\(\)\.exec\s*\(|\bProcessBuilder\s*\("), "shell command"),
+        LexSink("code_injection", _c(r"ScriptEngine\w*\.eval\s*\(|\.eval\s*\(|GroovyShell\w*\.evaluate\s*\("), "dynamic code"),
+        LexSink("path_traversal", _c(r"\bFile(InputStream|OutputStream|Reader|Writer)?\s*\(|Paths\.get\s*\(|"
+                                     r"Files\.(read\w*|write\w*|newInputStream|newOutputStream|delete\w*|copy|move)\s*\(|"
+                                     r"\bFileSystemResource\s*\("), "file access"),
+        LexSink("ssrf", _c(r"\bURL\s*\(|URI\.create\s*\(|restTemplate\.\w+\s*\(|HttpRequest\.newBuilder\s*\(|\.url\s*\(|"
+                           r"\bclient\.(get|post|put|delete|request)\s*\(|webClient\.\w+\s*\("), "outbound HTTP request"),
+        LexSink("xss", _c(r"getWriter\(\)\.(print|println|write|append)\s*\(|"
+                          r"respondText\s*\([^)]*ContentType\.Text\.Html|\.respondHtml\s*\("), "HTML response"),
+        LexSink("open_redirect", _c(r"sendRedirect\s*\(|\bRedirectView\s*\(|respondRedirect\s*\(|\"redirect:\s*(\"\s*\+|\$)"),
+                "redirect"),
+        LexSink("deserialization", _c(r"\.readObject\s*\(|\bYaml\s*\(\s*\)\s*\.load\s*\(|\.fromXML\s*\("), "deserialization"),
+    ),
+    sanitizers=(
+        (_c(r"\.to(Int|Long|Double|Float|Short|Boolean|Byte)(OrNull)?\s*\(\s*\)|UUID\.fromString\s*\(|"
+            r"\.toUInt\s*\(\s*\)"), _NUM),
+        (_c(r"HtmlUtils\.htmlEscape\s*\(|StringEscapeUtils\.escape\w+\s*\(|Encode\.forHtml\w*\s*\(|\.escapeHtml\w*\s*\("),
+         frozenset({"xss"})),
+        (_c(r"FilenameUtils\.getName\s*\(|\)\.name\b|\.getFileName\(\)\.toString\s*\("), frozenset({"path_traversal"})),
+        (_c(r"URLEncoder\.encode\s*\(|\.encodeURLParameter\s*\("), frozenset({"ssrf", "open_redirect", "command_injection"})),
+    ),
+    func_start=_c(r"^\s*(@\w+(\([^)]*\))?\s*)*(?:(?:public|private|protected|internal|override|suspend|inline|open|operator)\s+)*"
+                  r"fun\s+(?:<[^>]+>\s*)?(?:[\w.<>?]+\.)?\w+\s*\("),
+    assign=_c(rf"^\s*(?:(?:val|var)\s+)?({IDENT})(?:\s*:\s*[\w<>?.,\s]+?)?\s*=(?!=)\s*(.+?);?\s*$"),
+    param_sources=_c(rf"@(RequestParam|PathVariable|RequestBody|RequestHeader|CookieValue|ModelAttribute|QueryParam|PathParam|FormParam)"
+                     rf"(?:\([^)]*\))?\s+(?:val\s+|var\s+)?({IDENT})\s*:\s*([\w<>?.,]+)"),
+)
+
 SPECS: dict[str, LangSpec] = {
-    "go": GO, "ruby": RUBY, "javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP,
+    "go": GO, "ruby": RUBY, "kotlin": KOTLIN, "javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP,
 }
-INT_TYPES = re.compile(r"\b(int|long|short|double|float|decimal|bool|boolean|Integer|Long|Guid|UUID|number|Number|boolean)\b")
+INT_TYPES = re.compile(r"\b(int|long|short|double|float|decimal|bool|boolean|Integer|Long|Guid|UUID|number|Number|boolean|"
+                       r"Int|Boolean|Double|Float|Short)\b")
 CONTROL = re.compile(r"^\s*(if|for|while|switch|catch|else|return|try|do|using|lock|foreach)\b")
 
 
@@ -404,6 +441,8 @@ def _seed_params(spec: LangSpec, sf: SourceFile, lineno: int, text: str, env: di
         groups = m.groups()
         if sf.language in ("javascript", "typescript"):
             name, typ = groups[1], groups[2] or ""
+        elif sf.language == "kotlin":
+            name, typ = groups[1], groups[2]
         elif sf.language == "java":
             typ, name = groups[1], groups[2]
         else:
@@ -455,7 +494,8 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
     if sk.vuln == "sql_injection":
         # first argument is a pure literal (placeholders) -> parameterised
         h = hay.strip()
-        if re.fullmatch(r"(['\"`])(?:(?!\1).)*\1", h) and "${" not in h and "#{" not in h:
+        if (re.fullmatch(r"(['\"`])(?:(?!\1).)*\1", h) and "${" not in h and "#{" not in h
+                and not (sf.language == "kotlin" and re.search(r"\$[A-Za-z_]", h))):
             return True
         if sf.language == "ruby" and re.match(r"\s*\w+:\s", h):  # hash conditions are parameterised
             return True

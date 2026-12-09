@@ -24,10 +24,10 @@ SKIP_DIRS = frozenset({
 EXT_LANG = {
     ".py": "python", ".js": "javascript", ".jsx": "javascript", ".mjs": "javascript",
     ".cjs": "javascript", ".ts": "typescript", ".tsx": "typescript", ".java": "java",
-    ".cs": "csharp", ".php": "php", ".go": "go", ".rb": "ruby",
+    ".cs": "csharp", ".php": "php", ".go": "go", ".rb": "ruby", ".kt": "kotlin",
 }
 UNSUPPORTED_SOURCE_EXT = {
-    ".rs": "rust", ".kt": "kotlin", ".swift": "swift",
+    ".rs": "rust", ".swift": "swift",
     ".c": "c", ".cpp": "c++", ".h": "c", ".scala": "scala", ".m": "objective-c",
 }
 CONFIG_NAMES = {
