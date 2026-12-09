@@ -70,10 +70,10 @@ def _write(root: Path, name: str, text: str) -> None:
 
 def test_kotlin_files_are_inventoried_and_no_longer_unsupported(tmp_path: Path) -> None:
     _write(tmp_path, "A.kt", VULN)
-    _write(tmp_path, "x.swift", "fn main() {}\n")
+    _write(tmp_path, "x.scala", "fn main() {}\n")
     cov = build_inventory(tmp_path).coverage()
     assert "kotlin" in cov["languages"]
-    assert cov["unsupported_source_files"] == {"swift": 1}
+    assert cov["unsupported_source_files"] == {"scala": 1}
 
 
 def test_kotlin_spring_controller_reports_each_class_as_potential_only(tmp_path: Path) -> None:

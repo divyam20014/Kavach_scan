@@ -50,9 +50,9 @@ RULE_ENGINE = {"cryptography": "sast", "injection": "sast", "deserialization": "
 LIMITATIONS = [
     "Static analysis only: nothing is executed, so findings are leads with evidence, never proof of exploitability; confidence is never reported as 'confirmed'.",
     "Interprocedural taint tracking is Python-only and resolves calls by name (unique definitions, self.method, imported names); ambiguous names are left unresolved rather than guessed.",
-    "JavaScript/TypeScript, Java, Kotlin, C#, PHP, Go, Ruby, Rust and C/C++ use lexical, intraprocedural analysis (no AST or call graph); findings there are capped at 'potential' confidence.",
+    "JavaScript/TypeScript, Java, Kotlin, C#, PHP, Go, Ruby, Rust, Swift and C/C++ use lexical, intraprocedural analysis (no AST or call graph); findings there are capped at 'potential' confidence.",
     "Authentication/authorization verdicts only see controls expressed in the repository; gateways, proxies, ORM row-level security and runtime policy are invisible and are reported as 'none-detected', never as 'absent'.",
-    "Unsupported source languages (Swift, Scala, Objective-C, ...) are listed in coverage and are not analysed.",
+    "Unsupported source languages (Scala, Objective-C, ...) are listed in coverage and are not analysed.",
     "Dependency results depend entirely on the advisory catalog the operator imported; there is no bundled or auto-downloaded database.",
     "Dynamic features (reflection, metaprogramming, eval'd route registration, DI containers) are not modelled.",
     "Tenant isolation, session fixation and one-time-code handling are covered only by heuristic rules that point at code to review (tenant ids read from the request, unscoped object lookups, a login that does not rotate the session, a code check with no visible expiry or attempt limit); they cannot prove a flaw, and business-logic flaws are not detected.",

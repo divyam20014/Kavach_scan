@@ -48,10 +48,10 @@ def _write(root: Path, name: str, text: str) -> None:
 
 def test_rust_files_are_inventoried_and_no_longer_unsupported(tmp_path: Path) -> None:
     _write(tmp_path, "main.rs", VULN)
-    _write(tmp_path, "x.swift", "print(1)\n")
+    _write(tmp_path, "x.scala", "print(1)\n")
     cov = build_inventory(tmp_path).coverage()
     assert "rust" in cov["languages"]
-    assert cov["unsupported_source_files"] == {"swift": 1}
+    assert cov["unsupported_source_files"] == {"scala": 1}
 
 
 def test_rust_actix_handler_reports_each_class_as_potential_only(tmp_path: Path) -> None:

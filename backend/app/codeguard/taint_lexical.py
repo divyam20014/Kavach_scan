@@ -357,8 +357,47 @@ CPP = LangSpec(
     copy_calls=_c(rf"\b(?:sprintf|snprintf|strcpy|strncpy|strcat|strncat|stpcpy|memcpy)\s*\(\s*&?({IDENT})\s*,(.*)\)"),
 )
 
+_SWIFT_NUM = (r"\b(?:U?Int(?:8|16|32|64)?|Double|Float|Float80|CGFloat|Bool|UUID|Decimal)\s*\(|"
+              r"\bas:\s*(?:U?Int(?:8|16|32|64)?|Double|Float|Bool|UUID)\.self|\.(?:intValue|doubleValue|boolValue|floatValue)\b")
+
+SWIFT = LangSpec(
+    sources=_c(r"\b(req|request)\.(query|content|parameters|headers|cookies|body|url|uri|queryParameters|postParams)\b|"
+               r"\bCommandLine\.arguments\b|\bProcessInfo\.processInfo\.(environment|arguments)\b|"
+               r"\bgetenv\s*\("),
+    sinks=(
+        LexSink("sql_injection", _c(r"\.(execute|query|prepare|run|executeQuery|scalar|exec)\s*\(|"
+                                    r"(?<![.\w])sqlite3_(exec|prepare\w*)\s*\("), "SQL execution", True),
+        LexSink("sql_injection", _c(r"\\\(unsafeRaw:"), "unescaped SQL interpolation"),
+        LexSink("command_injection", _c(r"(?<![.\w])(system|popen|posix_spawn\w*|execv\w*)\s*\(|"
+                                        r"\bProcess\.(run|launchedProcess)\s*\("), "shell command"),
+        LexSink("command_injection", _c(r"\.(launchPath|executableURL|arguments)\s*="), "process invocation",
+                needs_file=_c(r"\bProcess\s*\(|\bNSTask\b")),
+        LexSink("code_injection", _c(r"\bNSExpression\s*\(\s*format|\bNSPredicate\s*\(\s*format|\.evaluateJavaScript\s*\(|"
+                                     r"(?<![.\w])dlopen\s*\("), "dynamic code"),
+        LexSink("path_traversal", _c(r"\bFileManager\.default\.(contents|createFile|removeItem|copyItem|moveItem|"
+                                     r"contentsOfDirectory|createDirectory|attributesOfItem|fileExists)\s*\(|"
+                                     r"\bURL\s*\(\s*fileURLWithPath|\bString\s*\(\s*contentsOfFile|"
+                                     r"\bFileHandle\s*\(\s*for\w+AtPath|\bstreamFile\s*\(|\.fileio\.\w+\s*\("), "file access"),
+        LexSink("ssrf", _c(r"\bURL\s*\(\s*string|\bURLRequest\s*\(\s*url|\bclient\.(get|post|put|delete|send)\s*\(|"
+                           r"\bAF\.(request|download)\s*\(|\.dataTask\s*\("), "outbound HTTP request"),
+        LexSink("xss", _c(r"\bHTML\s*\(|text/html|\bHTMLResponse\b|\.contentType\s*=\s*\.html|:\s*\.html\b"), "HTML response"),
+        LexSink("open_redirect", _c(r"\.redirect\s*\(|\bredirect\s*\(|\.location\s*[:=]|\"Location\""), "redirect"),
+        LexSink("deserialization", _c(r"\bNSKeyedUnarchiver\.(unarchiveObject|unarchiveTopLevelObjectWithData)\w*\s*\("),
+                "deserialization"),
+    ),
+    sanitizers=(
+        (_c(_SWIFT_NUM), _NUM),
+        (_c(r"\.htmlEscaped\b|\.escapingHTML\b|\.escapeHTML\b|\bhtmlEscape\s*\("), frozenset({"xss"})),
+        (_c(r"\.lastPathComponent\b"), frozenset({"path_traversal"})),
+        (_c(r"\.addingPercentEncoding\s*\("), frozenset({"ssrf", "open_redirect", "command_injection"})),
+    ),
+    func_start=_c(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|fileprivate|internal|open|override|static|class|"
+                  r"final|mutating|nonisolated)\s+)*func\s+\w+"),
+    assign=_c(rf"^\s*(?:(?:guard|if)\s+)?(?:(?:let|var)\s+)?({IDENT})(?:\s*:\s*[\w<>?.,\[\]\s]+?)?\s*=(?!=)\s*(.+?);?\s*$"),
+)
+
 SPECS: dict[str, LangSpec] = {
-    "c": CPP, "c++": CPP, "go": GO, "ruby": RUBY, "kotlin": KOTLIN, "rust": RUST, "javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP,
+    "swift": SWIFT, "c": CPP, "c++": CPP, "go": GO, "ruby": RUBY, "kotlin": KOTLIN, "rust": RUST, "javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP,
 }
 INT_TYPES = re.compile(r"\b(int|long|short|double|float|decimal|bool|boolean|Integer|Long|Guid|UUID|number|Number|boolean|"
                        r"Int|Boolean|Double|Float|Short|[iu](?:8|16|32|64|128|size)|f32|f64)\b")
@@ -577,7 +616,8 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
         # first argument is a pure literal (placeholders) -> parameterised
         h = hay.strip()
         if (re.fullmatch(r"(['\"`])(?:(?!\1).)*\1", h) and "${" not in h and "#{" not in h
-                and not (sf.language == "kotlin" and re.search(r"\$[A-Za-z_]", h))):
+                and not (sf.language == "kotlin" and re.search(r"\$[A-Za-z_]", h))
+                and not (sf.language == "swift" and "\\(" in h)):
             return True
         if sf.language == "ruby" and re.match(r"\s*\w+:\s", h):  # hash conditions are parameterised
             return True
