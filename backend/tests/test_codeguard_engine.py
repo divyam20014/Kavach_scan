@@ -122,6 +122,7 @@ SECURE = {
         app.use(cors({ origin: 'https://app.example.com', credentials: true }));
     """,
     "Dockerfile": "FROM python:3.12-slim\nUSER app\nCOPY . /app\nCMD [\"python\", \"app.py\"]\n",
+    ".dockerignore": ".git\n.env*\n",
     "config/settings.py": "import os\nDEBUG = os.environ.get('DEBUG') == '1'\nALLOWED_HOSTS = ['app.example.com']\n",
     "secrets/conf.py": 'import os\naws_access_key_id = os.environ["AWS_ACCESS_KEY_ID"]\nDB_PASSWORD = os.environ["DB_PASSWORD"]\n',
 }

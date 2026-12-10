@@ -525,3 +525,23 @@ def iac_inventory(project_id: str, scan_id: str, repo: Repository, kind: Annotat
     files = [f for f in data.get("files", []) if not kind or f["kind"] == kind]
     return {"scan_id": scan_id, "summary": data.get("summary", {}), "total": len(res), "resources": res[:2000], "truncated": len(res) > 2000,
             "files": files, "limitations": IAC_LIMITATIONS}
+
+
+# ------------------------------------------------------------------------------------- containers
+
+CONTAINER_LIMITATIONS = [
+    "Dockerfiles and Compose files are analysed as text/structure only. No image is built, pulled, unpacked or scanned, so vulnerabilities in a base image or in the packages installed in it are NOT detected.",
+    "Base-image findings are limited to a dated snapshot of end-of-life releases; a base image can also be insecure without being listed.",
+    "Build arguments and ${VAR} values are resolved only from simple ARG defaults; a build context or Dockerfile chosen in Compose, CI or on the command line is not followed.",
+    "Template syntax, Podman Quadlets and BuildKit frontends other than Dockerfile are not analysed; Kubernetes manifests are covered by the Infrastructure tab.",
+]
+
+
+@router.get("/projects/{project_id}/scans/{scan_id}/codeguard/containers")
+def container_inventory(project_id: str, scan_id: str, repo: Repository) -> dict[str, Any]:
+    """Dockerfile stages (base image, pinning, final user, exposed ports) and Compose services found in a scan."""
+    _codeguard_scan(repo, project_id, scan_id)
+    data = _read(repo, project_id, scan_id, "codeguard_containers.json")
+    return {"scan_id": scan_id, "summary": data.get("summary", {}), "images": data.get("images", []), "services": data.get("services", []),
+            "files": data.get("files", []), "limitations": CONTAINER_LIMITATIONS}
+

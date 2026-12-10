@@ -256,3 +256,19 @@ export function useCodeGuardIac(projectId: string, scanId: string, kind: string,
     enabled, retry: false,
   });
 }
+
+export interface CodeGuardContainers {
+  scan_id: string;
+  summary: { dockerfiles?: number; stages?: number; compose_services?: number; final_images_running_as_root?: number; final_images_pinned_by_digest?: number };
+  images: { file: string; stage: string; line: number; base: string; base_is_stage: boolean; tag: string; pinned_by_digest: boolean; user: string; final: boolean; expose: string[]; healthcheck: boolean }[];
+  services: { file: string; service: string; line: number; image: string; build: boolean; privileged: boolean; ports: string[] }[];
+  files: { path: string; kind: string; parsed: boolean; note: string; findings: number }[];
+  limitations: string[];
+}
+export function useCodeGuardContainers(projectId: string, scanId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["cg-containers", projectId, scanId],
+    queryFn: () => api.get<CodeGuardContainers>(`${scanBase(projectId, scanId)}/containers`),
+    enabled, retry: false,
+  });
+}

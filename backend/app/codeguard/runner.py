@@ -293,7 +293,7 @@ class CodeGuardRunner(RepoScanRunner):
 
         stage_pct = {"inventory": 10, "injection": 25, "sast": 40, "authentication": 50, "authorization": 58,
                      "api_security": 66, "secrets": 74, "configuration": 80, "dependencies": 86, "git_history": 90,
-                     "sensitive_data": 92, "iac": 93, "correlation": 94, "intelligence": 95, "sbom": 97}
+                     "sensitive_data": 92, "iac": 93, "container": 93, "correlation": 94, "intelligence": 95, "sbom": 97}
 
         def on_stage(name: str) -> None:
             ctx.stage(f"codeguard: {name}", stage_pct.get(name))
@@ -375,6 +375,11 @@ class CodeGuardRunner(RepoScanRunner):
             ctx.write_output("codeguard_iac.json", _json({"summary": result.iac_result.summary(), "resources": [r.as_dict() for r in result.iac_result.resources[:5000]],
                                                           "files": [{"path": u.path, "kind": u.kind, "parsed": u.parsed, "note": u.note,
                                                                      "resources": len(u.resources), "findings": len(u.findings)} for u in result.iac_result.units[:2000]]}))
+        if result.container_result is not None:
+            cr = result.container_result
+            ctx.write_output("codeguard_containers.json", _json({
+                "summary": cr.summary(), "images": cr.images[:2000], "services": cr.services[:2000],
+                "files": [{"path": u.path, "kind": u.kind, "parsed": u.parsed, "note": u.note, "findings": len(u.findings)} for u in cr.units[:2000]]}))
         if result.sbom_error:
             ctx.warn(f"sbom: the package inventory failed ({result.sbom_error}); other results are unaffected")
         if result.sbom is not None:

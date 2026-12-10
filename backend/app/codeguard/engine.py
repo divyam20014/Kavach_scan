@@ -16,6 +16,7 @@ from typing import Any
 from app.codeguard import (
     ENGINE_VERSION,
     api_security,
+    container,
     correlate,
     gitlog,
     iac,
@@ -34,7 +35,7 @@ from app.codeguard.rules import CATALOG_VERSION, RULES, Rule, run_rules
 log = logging.getLogger("app.codeguard")
 
 ALL_ENGINES = ("injection", "sast", "authentication", "authorization", "api_security", "secrets",
-               "configuration", "dependencies", "git_history", "sensitive_data", "iac")
+               "configuration", "dependencies", "git_history", "sensitive_data", "iac", "container")
 DEFAULT_ENGINES = ALL_ENGINES
 
 ENGINE_DESCRIPTIONS = {
@@ -48,6 +49,7 @@ ENGINE_DESCRIPTIONS = {
     "dependencies": "Manifest/lockfile parsing matched against the locally imported advisory catalog",
     "git_history": "Credentials and removed access controls in past commits",
     "iac": "Infrastructure-as-code: Kubernetes manifests, Terraform and CloudFormation read structurally (absent settings, wildcards in policies, missing companion resources, literal credentials)",
+    "container": "Dockerfile and Compose definitions read structurally: final-stage user, secrets in ENV/ARG/RUN, credential files copied, build context, end-of-life bases, host namespaces, capabilities, sensitive mounts (no image is built or scanned)",
     "sensitive_data": "Sensitive-data flow analysis: passwords, tokens, card/identity/financial/personal data and keys traced to logs, responses, storage and outbound calls (configurable classification policy)",
 }
 RULE_ENGINE = {"cryptography": "sast", "injection": "sast", "deserialization": "sast", "xss": "sast",
@@ -84,6 +86,7 @@ class ScanResult:
     sbom: sbom_mod.Sbom | None = None
     sbom_error: str = ""
     iac_result: iac.IacResult | None = None
+    container_result: container.ContainerResult | None = None
 
     @property
     def failed_engines(self) -> list[str]:
@@ -106,6 +109,7 @@ class _Ctx:
         self.policy: Policy = build_policy()
         self.data_result: dataflow.DataResult | None = None
         self.iac_result: iac.IacResult | None = None
+        self.container_result: container.ContainerResult | None = None
 
     def all_files(self) -> list[SourceFile]:
         seen = {f.path for f in self.inv.files}
@@ -185,6 +189,14 @@ def _run_iac(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     return res.findings
 
 
+def _run_container(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
+    res = container.analyze(ctx.all_files(), Path(ctx.inv.root), ctx.checkpoint)
+    ctx.container_result = res
+    st.files_analyzed = res.summary()["files_parsed"]
+    st.warnings.extend(res.warnings[:5])
+    return res.findings
+
+
 def _run_dependencies(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     from app.scanners.repo_scan.dependency_scanner import scan as scan_deps
 
@@ -237,6 +249,7 @@ RUNNERS: dict[str, Callable[[_Ctx, EngineStatus], list[EngineFinding]]] = {
     "configuration": _run_simple("configuration"), "dependencies": _run_dependencies, "git_history": _run_git,
     "sensitive_data": _run_sensitive,
     "iac": _run_iac,
+    "container": _run_container,
 }
 
 
@@ -279,6 +292,7 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
     res.secret_fingerprints = ctx.secret_fps
     res.flows = ctx.data_result.flows if ctx.data_result else []
     res.iac_result = ctx.iac_result
+    res.container_result = ctx.container_result
     if intelligence:
         on_stage("intelligence")
         try:

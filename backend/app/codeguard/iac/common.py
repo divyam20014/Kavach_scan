@@ -48,8 +48,10 @@ class Unit:
 
 
 class Emitter:
-    def __init__(self, path: str, lines: list[str], unit: Unit) -> None:
+    def __init__(self, path: str, lines: list[str], unit: Unit, rules: dict[str, dict[str, Any]] | None = None,
+                 engine: str = "iac", kind_key: str = "iac_kind") -> None:
         self.path, self.lines, self.unit = path, lines, unit
+        self.rules, self.engine, self.kind_key = rules or RULES, engine, kind_key
         self._seen: set[str] = set()
 
     def code_at(self, line: int) -> str:
@@ -57,20 +59,20 @@ class Emitter:
 
     def emit(self, rule: str, line: int, resource: str, message: str, *, confidence: str = "probable", severity: str | None = None,
              redact_line: bool = False, detail: str = "", extra: dict[str, str] | None = None, res: Resource | None = None) -> None:
-        r = RULES[rule]
+        r = self.rules[rule]
         key = f"{rule}|{resource}|{detail}"
         if key in self._seen:
             return
         self._seen.add(key)
         code = f"{detail or 'value'} = <redacted>" if redact_line else self.code_at(line)
-        ex = {"iac_kind": self.unit.kind, "resource": resource[:160]}
+        ex = {self.kind_key: self.unit.kind, "resource": resource[:160]}
         ex.update(extra or {})
         self.unit.findings.append(EngineFinding(
-            rule_id=rule, engine="iac", title=f"{r['title']}: {resource[:80]}", message=message, severity=severity or r["severity"],
-            confidence=confidence, path=self.path, line=max(1, line), cwe=list(r["cwe"]), owasp=list(r["owasp"]), category="iac",
+            rule_id=rule, engine=self.engine, title=f"{r['title']}: {resource[:80]}", message=message, severity=severity or r["severity"],
+            confidence=confidence, path=self.path, line=max(1, line), cwe=list(r["cwe"]), owasp=list(r["owasp"]), category=self.engine,
             code=code, remediation=r["remediation"], impact=r["impact"],
-            explanation=("Read from the parsed definition, not executed or planned: variables, modules, templating, overlays and values set "
-                         "outside this repository are not evaluated, so the deployed configuration can differ."),
+            explanation=r.get("explanation") or ("Read from the parsed definition, not executed or planned: variables, modules, templating, "
+                                                 "overlays and values set outside this repository are not evaluated, so the deployed configuration can differ."),
             extra=ex, anchor=f"{rule}|{resource}|{detail}"))
         if res is not None:
             res.findings += 1
