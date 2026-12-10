@@ -217,3 +217,24 @@ export function useCodeGuardDashboard(projectId: string, scanId: string) {
     enabled: Boolean(projectId), retry: false,
   });
 }
+
+export interface CodeGuardSbomComponent { ecosystem: string; name: string; version: string; purl: string; licenses: string[]; sources: string[] }
+export interface CodeGuardSbom {
+  scan_id: string;
+  summary: { components?: number; by_ecosystem?: Record<string, number>; licenses?: Record<string, number>; license_undeclared?: number; manifests?: number };
+  warnings: string[];
+  total: number;
+  components: CodeGuardSbomComponent[];
+  truncated: boolean;
+  formats: string[];
+  limitations: string[];
+}
+export const sbomExportUrl = (projectId: string, scanId: string, format: "cyclonedx" | "spdx") =>
+  `${scanBase(projectId, scanId)}/sbom/export?format=${format}`;
+export function useCodeGuardSbom(projectId: string, scanId: string, q: string, ecosystem: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["cg-sbom", projectId, scanId, q, ecosystem],
+    queryFn: () => api.get<CodeGuardSbom>(`${scanBase(projectId, scanId)}/sbom`, { q: q || undefined, ecosystem: ecosystem || undefined }),
+    enabled, retry: false,
+  });
+}

@@ -11,6 +11,7 @@ import { ScanStateLabel } from "../components/StatusLabel";
 import { formatDateTime, humanize } from "../lib/format";
 import { CodeGuardReportTab } from "./CodeGuardReport";
 import { CodeGuardAttackPathsTab, CodeGuardBaselineTab, CodeGuardDataFlowTab, CodeGuardGraphTab, CodeGuardReachabilityTab, CodeGuardRuntimeTab } from "./CodeGuardIntel";
+import { CodeGuardSbomTab } from "./CodeGuardSbom";
 import { CodeGuardApiTab, CodeGuardCompareTab, CodeGuardCoverageTab, CodeGuardFindingsTab, CodeGuardSummaryPanel } from "./CodeGuardResult";
 import { RepoScanSummaryPanel, WebCoverageTab, WebFindingsTab, WebPagesTab, WebSummaryPanel, WebWarningsPanel } from "./ScanResultTabs";
 import { SurfaceChangesTab, SurfaceCoverageTab, SurfaceFindingsTab, SurfaceHostsTab, SurfaceOriginsTab, SurfaceSummaryPanel } from "./SurfaceResultTabs";
@@ -143,6 +144,7 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
             {isCodeGuard && <Tabs.Tab value="reach">Reachability</Tabs.Tab>}
             {isCodeGuard && <Tabs.Tab value="graph">Security graph</Tabs.Tab>}
             {isCodeGuard && <Tabs.Tab value="dataflow">Data flow</Tabs.Tab>}
+            {isCodeGuard && <Tabs.Tab value="sbom">SBOM</Tabs.Tab>}
             {isCodeGuard && <Tabs.Tab value="runtime">Runtime correlation</Tabs.Tab>}
             {isCodeGuard && <Tabs.Tab value="baseline">Baseline</Tabs.Tab>}
             {isCodeGuard && <Tabs.Tab value="compare">Compare</Tabs.Tab>}
@@ -233,6 +235,7 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
           {isCodeGuard && (<Tabs.Panel value="reach" pt="md"><CodeGuardReachabilityTab scan={scan} ready={resultsReady} /></Tabs.Panel>)}
           {isCodeGuard && (<Tabs.Panel value="graph" pt="md"><CodeGuardGraphTab scan={scan} ready={resultsReady} /></Tabs.Panel>)}
           {isCodeGuard && (<Tabs.Panel value="dataflow" pt="md"><CodeGuardDataFlowTab scan={scan} ready={resultsReady} /></Tabs.Panel>)}
+          {isCodeGuard && (<Tabs.Panel value="sbom" pt="md"><CodeGuardSbomTab scan={scan} ready={resultsReady} /></Tabs.Panel>)}
           {isCodeGuard && (<Tabs.Panel value="runtime" pt="md"><CodeGuardRuntimeTab scan={scan} ready={resultsReady} /></Tabs.Panel>)}
           {isCodeGuard && (<Tabs.Panel value="baseline" pt="md"><CodeGuardBaselineTab scan={scan} /></Tabs.Panel>)}
           {isCodeGuard && (<Tabs.Panel value="compare" pt="md"><CodeGuardCompareTab scan={scan} /></Tabs.Panel>)}

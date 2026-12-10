@@ -24,6 +24,7 @@ from app.codeguard import (
 )
 from app.codeguard.intel import build as intel_build
 from app.codeguard.intel import dataflow
+from app.codeguard.intel import sbom as sbom_mod
 from app.codeguard.intel.policy import Policy, build_policy
 from app.codeguard.inventory import Inventory, build_inventory
 from app.codeguard.model import Endpoint, EngineFinding, EngineStatus, SourceFile
@@ -78,6 +79,8 @@ class ScanResult:
     intel_error: str = ""
     flows: list[dataflow.Flow] = field(default_factory=list)
     data_policy: Policy | None = None
+    sbom: sbom_mod.Sbom | None = None
+    sbom_error: str = ""
 
     @property
     def failed_engines(self) -> list[str]:
@@ -229,7 +232,7 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
              git_log: Callable[[], str | None] | None = None, rules: tuple[Rule, ...] = RULES,
              on_stage: Callable[[str], None] = lambda _s: None, exclude: tuple[str, ...] = (),
              git_history_max_commits: int = gitlog.MAX_COMMITS, data_policy: Any = None,
-             intelligence: bool = True) -> ScanResult:
+             intelligence: bool = True, sbom: bool = True) -> ScanResult:
     on_stage("inventory")
     inv = build_inventory(root, checkpoint=checkpoint, exclude=exclude)
     res = ScanResult(inventory=inv)
@@ -278,6 +281,13 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
         except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, RecursionError, MemoryError, IndexError) as exc:
             res.intel_error = f"{exc.__class__.__name__}: {str(exc)[:300]}"
             log.warning("codeguard intelligence layer failed: %s", res.intel_error)
+    if sbom:
+        on_stage("sbom")
+        try:
+            res.sbom = sbom_mod.collect(root, checkpoint)
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, RecursionError, MemoryError, IndexError) as exc:
+            res.sbom_error = f"{exc.__class__.__name__}: {str(exc)[:300]}"
+            log.warning("codeguard sbom failed: %s", res.sbom_error)
     res.versions = {"engine": ENGINE_VERSION, "rule_catalog": CATALOG_VERSION,
                     "rules": {r.id: r.version for r in ctx.rules}, "engines": list(engines)}
     if inv.warnings:

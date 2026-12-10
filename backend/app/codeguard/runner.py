@@ -50,6 +50,7 @@ PARAMETERS: dict[str, tuple[type, str]] = {
     "upload_id": (str, "Scan an uploaded source archive instead of the project repository"),
     "data_policy": (dict, "Sensitive-data classification overrides: {'categories': {name: {enabled, patterns, sensitivity, label}}}"),
     "intelligence": (bool, "Build the security graph, reachability and attack paths (default true)"),
+    "sbom": (bool, "Write a package inventory (SBOM) from supported manifests; exportable as CycloneDX/SPDX (default true)"),
 }
 GIT_LOG_MAX_BYTES = 24 * 1024 * 1024
 GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_PAGER": "cat", "GIT_CONFIG_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0"}
@@ -68,6 +69,7 @@ class CodeGuardProfile(StrictModel):
     upload_id: str = Field(default="", max_length=40)
     data_policy: dict[str, Any] = Field(default_factory=dict)
     intelligence: bool = True
+    sbom: bool = True
 
 
 def validate_parameters(params: dict[str, Any], policy: ScanPolicy) -> list[str]:
@@ -291,7 +293,7 @@ class CodeGuardRunner(RepoScanRunner):
 
         stage_pct = {"inventory": 10, "injection": 25, "sast": 40, "authentication": 50, "authorization": 58,
                      "api_security": 66, "secrets": 74, "configuration": 80, "dependencies": 86, "git_history": 90,
-                     "sensitive_data": 92, "correlation": 94, "intelligence": 95}
+                     "sensitive_data": 92, "correlation": 94, "intelligence": 95, "sbom": 97}
 
         def on_stage(name: str) -> None:
             ctx.stage(f"codeguard: {name}", stage_pct.get(name))
@@ -302,7 +304,7 @@ class CodeGuardRunner(RepoScanRunner):
             result = engine.run_scan(repo_path, profile.engines, checkpoint=ctx.checkpoint, catalog=self.cve_catalog,
                                      git_log=git_log, rules=rules, on_stage=on_stage, exclude=tuple(profile.exclude_paths),
                                      git_history_max_commits=profile.git_history_max_commits,
-                                     data_policy=profile.data_policy or None, intelligence=profile.intelligence)
+                                     data_policy=profile.data_policy or None, intelligence=profile.intelligence, sbom=profile.sbom)
         except JobStop as exc:
             stop = exc
             ctx.emit("partial", f"CodeGuard stopped early ({exc}); partial results are not persisted", level="warning")
@@ -369,6 +371,13 @@ class CodeGuardRunner(RepoScanRunner):
                                                                    "limitations": result.intel.summary["limitations"]}))
         ctx.write_output("codeguard_dataflow.json", _json({"flows": [fl.as_dict() for fl in result.flows[:5000]],
                                                            "policy": result.data_policy.describe() if result.data_policy else []}))
+        if result.sbom_error:
+            ctx.warn(f"sbom: the package inventory failed ({result.sbom_error}); other results are unaffected")
+        if result.sbom is not None:
+            for w in result.sbom.warnings[:10]:
+                ctx.warn(f"sbom: {w}")
+            ctx.write_output("codeguard_sbom.json", _json({"components": [c.as_dict() for c in result.sbom.components],
+                                                           "summary": result.sbom.summary(), "warnings": result.sbom.warnings[:50]}))
         if result.failed_engines and len(result.failed_engines) == len(result.statuses):
             return RunResult(failed=True, errors=["every selected engine failed"], warnings=warnings[:40])
         return RunResult(warnings=warnings[:40])

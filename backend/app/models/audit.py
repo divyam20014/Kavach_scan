@@ -50,7 +50,7 @@ class AuditAction(StrEnum):
     CODEGUARD_RULE_CHANGED = "codeguard_rule_changed"  # custom rule edits
     SOURCE_UPLOADED = "source_uploaded"  # source ZIP extracted for CodeGuard
     SOURCE_DELETED = "source_deleted"
-    CODEGUARD_BASELINE_SET = "codeguard_baseline_set"  # a scan marked as the repository security baseline
+    CODEGUARD_BASELINE_SET = "codeguard_baseline_set"  # scan marked as security baseline
 
 
 class AuditEvent(StrictModel):

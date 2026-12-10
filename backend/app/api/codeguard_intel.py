@@ -14,10 +14,12 @@ from statistics import median
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query
+from fastapi.responses import JSONResponse
 
 from app.api.deps import Repository
 from app.codeguard.intel import baseline as bl
 from app.codeguard.intel import runtime as rt
+from app.codeguard.intel import sbom as sbom_mod
 from app.codeguard.intel.graph import EDGE_TYPES, NODE_TYPES
 from app.codeguard.intel.policy import build_policy
 from app.core.errors import NotFoundError, ValidationFailedError
@@ -444,6 +446,60 @@ def intelligence_dashboard(project_id: str, repo: Repository, scan_id: Annotated
                              "top": [{k: p[k] for k in ("id", "title", "kind", "risk", "confidence", "exposure", "reachability")} for p in paths[:8]]},
             "sensitive_data": {"by_category": cats, "risky_by_sink": sinks, "findings": sum(1 for f in intel["findings"] if f.get("engine") == "sensitive_data")},
             "dependency_risk": {"findings": len(dep), "by_severity": dep_sev, "top_packages": sorted(pkgs.items(), key=lambda kv: -kv[1])[:8],
-                                "note": "Only vulnerable declared dependencies matched against the imported advisory catalog; no SBOM inventory is produced yet."},
+                                "note": "Only vulnerable declared dependencies matched against the imported advisory catalog; the package inventory is on the scan's SBOM tab."},
             "posture": posture, "sla": sla, "runtime_correlation": rtc,
             "intelligence": intel["summary"].get("intelligence", {"status": "unavailable"})}
+
+
+# ------------------------------------------------------------------------------------------- SBOM
+SBOM_LIMITATIONS = [
+    "Only exactly-pinned packages declared in supported manifests/lockfiles are listed; ranges, BOM/parent-managed versions and unsupported manifests are not.",
+    "No installed-package, image or binary inspection is performed.",
+    "Licences are what a manifest declares (currently npm lockfile entries); nothing is inferred from licence texts and no licence policy verdict is made.",
+    "Direct versus transitive is not known, so no dependency graph is exported.",
+    "SPDX export omits advisories; CycloneDX carries the advisories matched by the dependency engine (needs an imported advisory catalog).",
+]
+
+
+def _subject(summary: dict[str, Any]) -> str:
+    src = summary.get("source") or {}
+    raw = str(src.get("url") or src.get("path") or src.get("filename") or "repository").rstrip("/\\")
+    name = re.split(r"[/\\]", raw)[-1]
+    return re.sub(r"\.git$", "", name)[:120] or "repository"
+
+
+@router.get("/projects/{project_id}/scans/{scan_id}/codeguard/sbom")
+def sbom_inventory(project_id: str, scan_id: str, repo: Repository, q: Annotated[str, Query(max_length=100)] = "",
+                   ecosystem: Annotated[str, Query(max_length=20)] = "") -> dict[str, Any]:
+    """The package inventory of a scan (exactly-pinned packages from supported manifests) with a licence summary."""
+    _codeguard_scan(repo, project_id, scan_id)
+    data = _read(repo, project_id, scan_id, "codeguard_sbom.json")
+    comps = [c for c in data.get("components", []) if (not ecosystem or c["ecosystem"] == ecosystem) and (not q or q.lower() in c["name"].lower())]
+    return {"scan_id": scan_id, "summary": data.get("summary", {}), "warnings": data.get("warnings", []), "total": len(comps),
+            "components": comps[:2000], "truncated": len(comps) > 2000, "formats": ["cyclonedx", "spdx"],
+            "limitations": SBOM_LIMITATIONS}
+
+
+@router.get("/projects/{project_id}/scans/{scan_id}/codeguard/sbom/export")
+def sbom_export(project_id: str, scan_id: str, repo: Repository,
+                format: Annotated[str, Query(pattern=r"^(cyclonedx|spdx)$")] = "cyclonedx") -> JSONResponse:  # noqa: A002
+    """Download the inventory as CycloneDX 1.5 or SPDX 2.3 JSON. CycloneDX also carries the advisories matched by the dependency engine."""
+    from app.codeguard import ENGINE_VERSION
+
+    scan = _codeguard_scan(repo, project_id, scan_id)
+    data = _read(repo, project_id, scan_id, "codeguard_sbom.json")
+    summary = _read(repo, project_id, scan_id, "codeguard_summary.json", required=False)
+    comps = [sbom_mod.Component(c["ecosystem"], c["name"], c["version"], c["purl"], list(c.get("licenses", [])), list(c.get("sources", [])))
+             for c in data.get("components", [])]
+    created = scan.finished_at or scan.updated_at
+    subject = _subject(summary)
+    if format == "spdx":
+        doc = sbom_mod.to_spdx(comps, subject=subject, scan_id=scan_id, tool_version=ENGINE_VERSION, created=created)
+    else:
+        findings = _read(repo, project_id, scan_id, "codeguard_findings.json", required=False).get("findings", [])
+        adv = [{"id": f.get("rule_id", ""), "package": (f.get("extra") or {}).get("package", ""), "version": (f.get("extra") or {}).get("version", ""),
+                "severity": f.get("severity", ""), "description": f.get("message", "")}
+               for f in findings if f.get("engine") == "dependencies"]
+        doc = sbom_mod.to_cyclonedx(comps, adv, subject=subject, scan_id=scan_id, tool_version=ENGINE_VERSION, created=created)
+    return JSONResponse(doc, headers={"Content-Disposition": f'attachment; filename="sbom-{format}-{scan_id[-8:]}.json"',
+                                      "Cache-Control": "no-store"})
