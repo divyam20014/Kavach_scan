@@ -48,10 +48,10 @@ def _write(root: Path, name: str, text: str) -> None:
 
 def test_rust_files_are_inventoried_and_no_longer_unsupported(tmp_path: Path) -> None:
     _write(tmp_path, "main.rs", VULN)
-    _write(tmp_path, "x.m", "print(1)\n")
+    _write(tmp_path, "x.dart", "print(1)\n")
     cov = build_inventory(tmp_path).coverage()
     assert "rust" in cov["languages"]
-    assert cov["unsupported_source_files"] == {"objective-c": 1}
+    assert cov["unsupported_source_files"] == {"dart": 1}
 
 
 def test_rust_actix_handler_reports_each_class_as_potential_only(tmp_path: Path) -> None:

@@ -47,10 +47,10 @@ def _write(root: Path, name: str, text: str) -> None:
 
 def test_swift_files_are_inventoried_and_no_longer_unsupported(tmp_path: Path) -> None:
     _write(tmp_path, "a.swift", VULN)
-    _write(tmp_path, "x.m", "object A\n")
+    _write(tmp_path, "x.dart", "object A\n")
     cov = build_inventory(tmp_path).coverage()
     assert "swift" in cov["languages"]
-    assert cov["unsupported_source_files"] == {"objective-c": 1}
+    assert cov["unsupported_source_files"] == {"dart": 1}
 
 
 def test_swift_vapor_handler_reports_each_class_as_potential_only(tmp_path: Path) -> None:

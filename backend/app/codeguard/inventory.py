@@ -29,8 +29,12 @@ EXT_LANG = {
     ".swift": "swift", ".scala": "scala", ".sc": "scala",
 }
 UNSUPPORTED_SOURCE_EXT = {
-    ".m": "objective-c",
+    ".dart": "dart", ".lua": "lua", ".pl": "perl", ".groovy": "groovy", ".ex": "elixir", ".exs": "elixir",
+    ".hs": "haskell", ".clj": "clojure",
 }
+# `.m`/`.mm` are shared with MATLAB/Mathematica, so they count as Objective-C only with its markers.
+OBJC_EXT = frozenset({".m", ".mm"})
+_OBJC_MARKERS = re.compile(r"@(?:interface|implementation|protocol|end|property|class)\b|^\s*#import\b|\bNS[A-Z]\w+", re.M)
 CONFIG_NAMES = {
     "dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml",
     "nginx.conf", ".env", "web.config", "appsettings.json", "application.properties",
@@ -148,6 +152,8 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
             if lower in MANIFESTS:
                 inv.manifests.append(rel)
             lang = EXT_LANG.get(ext, "")
+            if ext in OBJC_EXT:
+                lang = "objective-c"
             is_config = (
                 lower in CONFIG_NAMES
                 or lower.startswith(("dockerfile", ".env"))
@@ -181,6 +187,9 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
                 continue
             total_bytes += size
             text = blob.decode("utf-8", errors="replace")
+            if lang == "objective-c" and not _OBJC_MARKERS.search(text):
+                inv.unsupported["non-objective-c " + ext + " file (MATLAB/other)"] += 1
+                lang = ""
             if lang:
                 inv.files.append(SourceFile(rel, lang, text, size))
                 inv.language_files[lang] += 1

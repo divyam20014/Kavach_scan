@@ -63,10 +63,10 @@ def test_c_and_cpp_files_are_inventoried_and_no_longer_unsupported(tmp_path: Pat
     _write(tmp_path, "a.c", VULN_C)
     _write(tmp_path, "b.cpp", CPP)
     _write(tmp_path, "c.hpp", "int x;\n")
-    _write(tmp_path, "x.m", "print(1)\n")
+    _write(tmp_path, "x.dart", "print(1)\n")
     cov = build_inventory(tmp_path).coverage()
     assert {"c", "c++"} <= set(cov["languages"])
-    assert cov["unsupported_source_files"] == {"objective-c": 1}
+    assert cov["unsupported_source_files"] == {"dart": 1}
 
 
 def test_c_input_buffers_and_string_building_reach_sinks(tmp_path: Path) -> None:

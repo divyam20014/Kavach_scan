@@ -440,8 +440,44 @@ SCALA = LangSpec(
     interp=True,
 )
 
+OBJC = LangSpec(
+    sources=_c(r"\bargv\s*\[|\bgetenv\s*\(|\[\s*\[\s*NSProcessInfo\s+processInfo\s*\]\s*(arguments|environment)\b|"
+               r"\[\s*\[?\s*(request|req)\s+(URL|query|body|HTTPBody|allHTTPHeaderFields|valueForHTTPHeaderField:)|"
+               r"\b(request|req)\.(query|arguments|URL|HTTPBody|headers|path)\b|"
+               r"\[\s*\[UIPasteboard\s+generalPasteboard\s*\]\s+string\s*\]|\bqueryItems\b"),
+    sinks=(
+        LexSink("command_injection", _c(r"(?<![.>\w])(system|popen|execv\w*|posix_spawn\w*)\s*\(|"
+                                        r"\bsetLaunchPath:|\bsetArguments:|\blaunchedTaskWithLaunchPath:|\bsetExecutableURL:"),
+                "shell command"),
+        LexSink("sql_injection", _c(r"(?<![.>\w])(sqlite3_exec|sqlite3_prepare\w*)\s*\(|\bexecute(Query|Update|Statements)\w*:"),
+                "SQL execution"),
+        LexSink("path_traversal", _c(r"\b(fileExistsAtPath|contentsAtPath|createFileAtPath|removeItemAtPath|copyItemAtPath|"
+                                     r"moveItemAtPath|contentsOfDirectoryAtPath|fileHandleFor\w+AtPath|"
+                                     r"stringWithContentsOfFile|dataWithContentsOfFile|fileURLWithPath|"
+                                     r"createDirectoryAtPath):|(?<![.>\w])(fopen|open|unlink|remove)\s*\("), "file access"),
+        LexSink("ssrf", _c(r"\b(URLWithString|requestWithURL|dataTaskWithURL|downloadTaskWithURL|"
+                           r"stringWithContentsOfURL|dataWithContentsOfURL):|(?<![.>\w])(gethostbyname|getaddrinfo)\s*\("),
+                "outbound network request"),
+        LexSink("code_injection", _c(r"\b(evaluateJavaScript|stringByEvaluatingJavaScriptFromString|predicateWithFormat|"
+                                     r"expressionWithFormat):|(?<![.>\w])dlopen\s*\("), "dynamic code"),
+        LexSink("xss", _c(r"\bloadHTMLString:"), "HTML response"),
+        LexSink("open_redirect", _c(r"\b(openURL|openURL:options|openURL:options:completionHandler):"), "redirect"),
+        LexSink("deserialization", _c(r"\b(unarchiveObjectWithData|unarchiveObjectWithFile):"), "deserialization"),
+    ),
+    sanitizers=(
+        (_c(r"\b(intValue|integerValue|doubleValue|floatValue|boolValue|longLongValue|unsignedIntegerValue)\b|"
+            r"(?<![.>\w])(atoi|atol|strtol|strtoul)\s*\("), _NUM),
+        (_c(r"\blastPathComponent\b"), frozenset({"path_traversal"})),
+        (_c(r"\bstringByAddingPercentEncodingWithAllowedCharacters:|\bstringByAddingPercentEscapesUsingEncoding:"),
+         frozenset({"ssrf", "open_redirect", "command_injection"})),
+    ),
+    func_start=_c(r"^\s*[-+]\s*\([^)]*\)\s*\w+"),
+    assign=_c(rf"^\s*(?:(?:const\s+)?[A-Za-z_]\w*(?:\s*<[^>]*>)?\s*\*+\s*|[A-Za-z_]\w*\s+)?({IDENT})\s*=(?!=)\s*(.+?);?\s*$"),
+    param_sources=_c(r"\(\s*(?:NSString|NSURL|NSDictionary|NSData|NSArray)\s*\*\s*\)\s*(\w+)"),
+)
+
 SPECS: dict[str, LangSpec] = {
-    "scala": SCALA, "swift": SWIFT, "c": CPP, "c++": CPP, "go": GO, "ruby": RUBY, "kotlin": KOTLIN, "rust": RUST, "javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP,
+    "objective-c": OBJC, "scala": SCALA, "swift": SWIFT, "c": CPP, "c++": CPP, "go": GO, "ruby": RUBY, "kotlin": KOTLIN, "rust": RUST, "javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP,
 }
 INT_TYPES = re.compile(r"\b(int|long|short|double|float|decimal|bool|boolean|Integer|Long|Guid|UUID|number|Number|boolean|"
                        r"Int|Boolean|Double|Float|Short|[iu](?:8|16|32|64|128|size)|f32|f64)\b")
@@ -600,6 +636,11 @@ def _seed_params(spec: LangSpec, sf: SourceFile, lineno: int, text: str, env: di
     assert spec.param_sources is not None
     for m in spec.param_sources.finditer(text):
         groups = m.groups()
+        if sf.language == "objective-c":
+            if not re.search(r"(?i)request|openURL|handle|route|query|param|receive", text):  # entry points only
+                return
+            env[groups[0]] = _Var(f"method parameter '{groups[0]}'", lineno, frozenset(), text.strip()[:200])
+            continue
         if sf.language == "scala":
             if not re.search(r"\bAction\b", text):  # Play route parameters; other defs are helpers
                 return

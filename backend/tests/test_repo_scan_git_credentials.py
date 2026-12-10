@@ -155,7 +155,9 @@ def test_the_shipped_askpass_helper_authenticates_a_real_git_clone_attempt(
             env=env,
             capture_output=True,
             text=True,
-            timeout=15,
+            # A hang guard only (3-4 s idle): git -> .cmd launcher -> python is three process
+            # starts, which stalls well past 15 s on a loaded Windows host.
+            timeout=60,
         )
     finally:
         server.shutdown()
