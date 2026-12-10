@@ -22,6 +22,9 @@ from app.codeguard import (
     taint_lexical,
     taint_python,
 )
+from app.codeguard.intel import build as intel_build
+from app.codeguard.intel import dataflow
+from app.codeguard.intel.policy import Policy, build_policy
 from app.codeguard.inventory import Inventory, build_inventory
 from app.codeguard.model import Endpoint, EngineFinding, EngineStatus, SourceFile
 from app.codeguard.rules import CATALOG_VERSION, RULES, Rule, run_rules
@@ -29,7 +32,7 @@ from app.codeguard.rules import CATALOG_VERSION, RULES, Rule, run_rules
 log = logging.getLogger("app.codeguard")
 
 ALL_ENGINES = ("injection", "sast", "authentication", "authorization", "api_security", "secrets",
-               "configuration", "dependencies", "git_history")
+               "configuration", "dependencies", "git_history", "sensitive_data")
 DEFAULT_ENGINES = ALL_ENGINES
 
 ENGINE_DESCRIPTIONS = {
@@ -42,6 +45,7 @@ ENGINE_DESCRIPTIONS = {
     "configuration": "Docker, compose, Kubernetes, nginx, CI, framework and environment misconfiguration rules",
     "dependencies": "Manifest/lockfile parsing matched against the locally imported advisory catalog",
     "git_history": "Credentials and removed access controls in past commits",
+    "sensitive_data": "Sensitive-data flow analysis: passwords, tokens, card/identity/financial/personal data and keys traced to logs, responses, storage and outbound calls (configurable classification policy)",
 }
 RULE_ENGINE = {"cryptography": "sast", "injection": "sast", "deserialization": "sast", "xss": "sast",
                "file_security": "sast", "information_disclosure": "sast", "authentication": "authentication",
@@ -70,6 +74,10 @@ class ScanResult:
     versions: dict[str, Any] = field(default_factory=dict)
     duplicates_merged: int = 0
     limitations: list[str] = field(default_factory=lambda: list(LIMITATIONS))
+    intel: intel_build.Intel | None = None
+    intel_error: str = ""
+    flows: list[dataflow.Flow] = field(default_factory=list)
+    data_policy: Policy | None = None
 
     @property
     def failed_engines(self) -> list[str]:
@@ -89,6 +97,8 @@ class _Ctx:
         self.api: tuple[list[Endpoint], list[EngineFinding]] | None = None
         self.secret_fps: dict[str, list[str]] = {}
         self.secret_findings: list[EngineFinding] | None = None
+        self.policy: Policy = build_policy()
+        self.data_result: dataflow.DataResult | None = None
 
     def all_files(self) -> list[SourceFile]:
         seen = {f.path for f in self.inv.files}
@@ -150,6 +160,16 @@ def _run_secrets(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     return ctx.secrets_result()
 
 
+def _run_sensitive(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
+    endpoints, _ = ctx.api_result()
+    res = dataflow.analyze(ctx.inv.files, endpoints, ctx.policy, ctx.checkpoint)
+    ctx.data_result = res
+    st.files_analyzed = res.files_analyzed
+    st.warnings.extend(res.warnings[:10])
+    st.warnings.extend(f"data policy: {e}" for e in ctx.policy.errors[:10])
+    return res.findings
+
+
 def _run_dependencies(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     from app.scanners.repo_scan.dependency_scanner import scan as scan_deps
 
@@ -200,6 +220,7 @@ RUNNERS: dict[str, Callable[[_Ctx, EngineStatus], list[EngineFinding]]] = {
     "injection": _run_injection, "sast": _run_simple("sast"), "authentication": _run_authentication,
     "authorization": _run_authorization, "api_security": _run_api, "secrets": _run_secrets,
     "configuration": _run_simple("configuration"), "dependencies": _run_dependencies, "git_history": _run_git,
+    "sensitive_data": _run_sensitive,
 }
 
 
@@ -207,11 +228,14 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
              checkpoint: Callable[[], None] = lambda: None, catalog: Any = None,
              git_log: Callable[[], str | None] | None = None, rules: tuple[Rule, ...] = RULES,
              on_stage: Callable[[str], None] = lambda _s: None, exclude: tuple[str, ...] = (),
-             git_history_max_commits: int = gitlog.MAX_COMMITS) -> ScanResult:
+             git_history_max_commits: int = gitlog.MAX_COMMITS, data_policy: Any = None,
+             intelligence: bool = True) -> ScanResult:
     on_stage("inventory")
     inv = build_inventory(root, checkpoint=checkpoint, exclude=exclude)
     res = ScanResult(inventory=inv)
     ctx = _Ctx(inv, checkpoint, tuple(r for r in rules if r.enabled), catalog, git_log, git_history_max_commits)
+    ctx.policy = build_policy(data_policy)
+    res.data_policy = ctx.policy
     raw: list[EngineFinding] = []
     for name in engines:
         if name not in RUNNERS:
@@ -237,6 +261,23 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
     res.findings, res.suppressed, res.duplicates_merged = cor.findings, cor.suppressed, cor.duplicates_merged
     res.endpoints = endpoints
     res.secret_fingerprints = ctx.secret_fps
+    res.flows = ctx.data_result.flows if ctx.data_result else []
+    if intelligence:
+        on_stage("intelligence")
+        try:
+            endpoints = ctx.api_result()[0]
+            res.intel = intel_build.build(root.name, ctx.all_files(), endpoints, res.findings, res.flows, checkpoint)
+            by_fp = {r.fingerprint: r for r in res.intel.reach}
+            for f in res.findings:
+                r = by_fp.get(f.fingerprint)
+                if r is not None:
+                    f.extra["reachability"] = r.state
+                    if r.entry:
+                        f.extra["reached_from"] = f"{r.entry['method']} {r.entry['path']}"
+                        f.extra["entry_exposure"] = r.exposure
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, RecursionError, MemoryError, IndexError) as exc:
+            res.intel_error = f"{exc.__class__.__name__}: {str(exc)[:300]}"
+            log.warning("codeguard intelligence layer failed: %s", res.intel_error)
     res.versions = {"engine": ENGINE_VERSION, "rule_catalog": CATALOG_VERSION,
                     "rules": {r.id: r.version for r in ctx.rules}, "engines": list(engines)}
     if inv.warnings:

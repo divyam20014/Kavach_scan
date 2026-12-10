@@ -10,6 +10,7 @@ import { ErrorAlert, QueryState } from "../components/QueryState";
 import { ScanStateLabel } from "../components/StatusLabel";
 import { formatDateTime, humanize } from "../lib/format";
 import { CodeGuardReportTab } from "./CodeGuardReport";
+import { CodeGuardAttackPathsTab, CodeGuardBaselineTab, CodeGuardDataFlowTab, CodeGuardGraphTab, CodeGuardReachabilityTab, CodeGuardRuntimeTab } from "./CodeGuardIntel";
 import { CodeGuardApiTab, CodeGuardCompareTab, CodeGuardCoverageTab, CodeGuardFindingsTab, CodeGuardSummaryPanel } from "./CodeGuardResult";
 import { RepoScanSummaryPanel, WebCoverageTab, WebFindingsTab, WebPagesTab, WebSummaryPanel, WebWarningsPanel } from "./ScanResultTabs";
 import { SurfaceChangesTab, SurfaceCoverageTab, SurfaceFindingsTab, SurfaceHostsTab, SurfaceOriginsTab, SurfaceSummaryPanel } from "./SurfaceResultTabs";
@@ -138,6 +139,12 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
             <Tabs.Tab value="warnings">Warnings ({scan.warnings.length + scan.errors.length})</Tabs.Tab>
             {hasResults && !isRepoScan && <Tabs.Tab value="coverage">Coverage</Tabs.Tab>}
             {isCodeGuard && <Tabs.Tab value="api">API inventory</Tabs.Tab>}
+            {isCodeGuard && <Tabs.Tab value="paths">Attack paths</Tabs.Tab>}
+            {isCodeGuard && <Tabs.Tab value="reach">Reachability</Tabs.Tab>}
+            {isCodeGuard && <Tabs.Tab value="graph">Security graph</Tabs.Tab>}
+            {isCodeGuard && <Tabs.Tab value="dataflow">Data flow</Tabs.Tab>}
+            {isCodeGuard && <Tabs.Tab value="runtime">Runtime correlation</Tabs.Tab>}
+            {isCodeGuard && <Tabs.Tab value="baseline">Baseline</Tabs.Tab>}
             {isCodeGuard && <Tabs.Tab value="compare">Compare</Tabs.Tab>}
             {isCodeGuard && <Tabs.Tab value="report">Report</Tabs.Tab>}
           </Tabs.List>
@@ -222,6 +229,12 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
             </Tabs.Panel>
           )}
           {isCodeGuard && (<Tabs.Panel value="api" pt="md"><CodeGuardApiTab scan={scan} ready={resultsReady} /></Tabs.Panel>)}
+          {isCodeGuard && (<Tabs.Panel value="paths" pt="md"><CodeGuardAttackPathsTab scan={scan} ready={resultsReady} /></Tabs.Panel>)}
+          {isCodeGuard && (<Tabs.Panel value="reach" pt="md"><CodeGuardReachabilityTab scan={scan} ready={resultsReady} /></Tabs.Panel>)}
+          {isCodeGuard && (<Tabs.Panel value="graph" pt="md"><CodeGuardGraphTab scan={scan} ready={resultsReady} /></Tabs.Panel>)}
+          {isCodeGuard && (<Tabs.Panel value="dataflow" pt="md"><CodeGuardDataFlowTab scan={scan} ready={resultsReady} /></Tabs.Panel>)}
+          {isCodeGuard && (<Tabs.Panel value="runtime" pt="md"><CodeGuardRuntimeTab scan={scan} ready={resultsReady} /></Tabs.Panel>)}
+          {isCodeGuard && (<Tabs.Panel value="baseline" pt="md"><CodeGuardBaselineTab scan={scan} /></Tabs.Panel>)}
           {isCodeGuard && (<Tabs.Panel value="compare" pt="md"><CodeGuardCompareTab scan={scan} /></Tabs.Panel>)}
           {isCodeGuard && (<Tabs.Panel value="report" pt="md"><CodeGuardReportTab scan={scan} ready={resultsReady} /></Tabs.Panel>)}
         </Tabs>

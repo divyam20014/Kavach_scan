@@ -1,0 +1,410 @@
+"""Call-graph resolution and reachability classification.
+
+Classification of a finding's enclosing function relative to the inventoried HTTP routes:
+
+* ``confirmed_reachable``   – a route handler reaches it through ``confirmed`` call edges only
+                              (or the finding sits in the handler itself).
+* ``potentially_reachable`` – reached only through ambiguous, receiver-based or reference edges, or only from
+                              module-level / non-HTTP start-up code, or it reads request input but no route reaches it.
+* ``unreachable_in_scope``  – no route, start-up code or reference reaches it AND nothing in the analysed
+                              code can invoke it dynamically (see ``unknown_reason`` for why we refuse otherwise).
+* ``unknown``               – the analysis cannot say: unsupported language, not inside a function, no routes
+                              inventoried, or dynamic dispatch / reflection / DI / plugins / decorators make an
+                              unreached function possibly callable.
+
+"Unreachable" is only ever "unreachable within the analysed scope".
+"""
+
+from __future__ import annotations
+
+import re
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.codeguard.intel.symbols import Symbols
+from app.codeguard.model import Endpoint, EngineFinding, SourceFile
+
+STATES = ("confirmed_reachable", "potentially_reachable", "unreachable_in_scope", "unknown")
+MAX_AMBIGUOUS = 8
+MAX_DEPTH = 14
+MAX_ROUTES = 2000
+_BENIGN_DECORATORS = re.compile(r"^(?:staticmethod|classmethod|property|functools\.\w+|lru_cache|cache|cached_property|"
+                                r"abstractmethod|override|typing\.\w+|dataclass|\w+\.setter|\w+\.getter)\b")
+_HANDLER_LOC = re.compile(r"\s*\((?P<path>[^()]+?):(?P<line>\d+)\)\s*$")
+
+
+@dataclass(frozen=True)
+class Edge:
+    src: str
+    dst: str
+    kind: str  # call | ref
+    strength: str  # confirmed | potential
+    line: int
+    conditional: bool = False
+    note: str = ""
+
+
+@dataclass
+class Root:
+    entry: Endpoint
+    fid: str
+    synthetic: bool = False
+
+
+@dataclass
+class Resolved:
+    edges: list[Edge] = field(default_factory=list)
+    out: dict[str, list[Edge]] = field(default_factory=dict)
+    unresolved_calls: int = 0
+    too_ambiguous: int = 0
+
+
+def _caller_path(caller: str) -> str:
+    return caller.split("::")[0] if "::" in caller else caller.split(":", 1)[1]
+
+
+def _dir(path: str) -> str:
+    return path.rsplit("/", 1)[0] if "/" in path else ""
+
+
+def _stem(path: str) -> str:
+    return path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+
+
+def _imports_file(sym: Symbols, from_path: str, target_path: str) -> bool:
+    """Does `from_path` import/require/include `target_path` (by module path or file stem)?"""
+    entries = sym.imports.get(from_path, {})
+    stem = _stem(target_path)
+    mod = target_path.rsplit(".", 1)[0].replace("/", ".")
+    for alias, target in entries.items():
+        t = target.split(":")[0] if not alias.startswith("line") else target
+        t = t.lstrip(".")
+        if alias.startswith("line"):
+            if re.search(rf"[\"'/.\\\s]{re.escape(stem)}(?:[\"'.\s;]|$)", t):
+                return True
+        elif t and (mod.endswith(t) or t.endswith(mod) or t.split(".")[-1] == stem):
+            return True
+    return False
+
+
+def resolve_calls(sym: Symbols) -> Resolved:
+    res = Resolved()
+    seen: dict[tuple[str, str], Edge] = {}
+
+    def add(e: Edge) -> None:
+        key = (e.src, e.dst)
+        cur = seen.get(key)
+        if cur is None or (cur.strength == "potential" and e.strength == "confirmed"):
+            seen[key] = e
+
+    for c in sym.calls:
+        cands = [f for f in sym.by_name.get(c.name, ()) if f != c.caller]
+        if not cands:
+            res.unresolved_calls += 1
+            continue
+        cpath = _caller_path(c.caller)
+        caller_fn = sym.funcs.get(c.caller)
+        caller_lang = caller_fn.language if caller_fn else next((f.language for f in sym.funcs.values() if f.path == cpath), "")
+        # callee must be in the same language family
+        cands = [f for f in cands if not caller_lang or sym.funcs[f].language == caller_lang] or []
+        if not cands:
+            res.unresolved_calls += 1
+            continue
+        strength = "potential"
+        targets = cands
+        note = ""
+        if c.kind == "ref":
+            note = "referenced as a value (callback, registration or alias)"
+        elif c.receiver == "self" and caller_fn is not None:
+            same = [f for f in cands if sym.funcs[f].path == cpath and sym.funcs[f].cls == caller_fn.cls]
+            if len(same) == 1:
+                targets, strength = same, "confirmed"
+            elif same:
+                targets, note = same, "overloaded method name"
+        elif c.receiver == "":
+            imported = sym.imports.get(cpath, {}).get(c.name, "")
+            if imported and ":" in imported:  # python `from mod import name`
+                mod = imported.split(":")[0].lstrip(".")
+                hit = [f for f in cands if _stem(sym.funcs[f].path) == mod.split(".")[-1] or sym.funcs[f].path.rsplit(".", 1)[0].replace("/", ".").endswith(mod)]
+                if len(hit) == 1:
+                    targets, strength = hit, "confirmed"
+            if strength != "confirmed":
+                same_file = [f for f in cands if sym.funcs[f].path == cpath]
+                if len(same_file) == 1:
+                    targets, strength = same_file, "confirmed"
+                elif len(cands) == 1:
+                    only = sym.funcs[cands[0]]
+                    near = only.path == cpath or _dir(only.path) == _dir(cpath) or _imports_file(sym, cpath, only.path)
+                    targets, strength = cands, "confirmed" if near else "potential"
+                    note = "" if near else "callee is in another directory and not imported by the caller"
+                else:
+                    note = "name is defined more than once"
+        else:  # obj.name(...) or module.name(...)
+            imported = sym.imports.get(cpath, {}).get(c.receiver, "")
+            if imported:  # `import mod` / `import mod as m` -> module function call
+                mod = imported.split(":")[-1].lstrip(".")
+                hit = [f for f in cands if sym.funcs[f].path.rsplit(".", 1)[0].replace("/", ".").endswith(mod) or _stem(sym.funcs[f].path) == mod.split(".")[-1]]
+                if len(hit) == 1:
+                    targets, strength = hit, "confirmed"
+            if strength != "confirmed":
+                note = "call through a receiver object: the receiver type is not known"
+        if len(targets) > MAX_AMBIGUOUS:
+            res.too_ambiguous += 1
+            continue
+        if strength != "confirmed" and len(targets) > 1 and not note:
+            note = "name is defined more than once"
+        for t in targets:
+            add(Edge(c.caller, t, c.kind, strength, c.line, c.conditional, note))
+    res.edges = list(seen.values())
+    for e in res.edges:
+        res.out.setdefault(e.src, []).append(e)
+    return res
+
+
+# --------------------------------------------------------------------------------------- roots
+
+def _parse_handler(handler: str) -> tuple[str, str, str]:
+    """(class, name, 'path:line' hint) from the many handler spellings the API inventory produces."""
+    hint = ""
+    m = _HANDLER_LOC.search(handler)
+    if m:
+        hint = f"{m.group('path')}:{m.group('line')}"
+        handler = handler[:m.start()]
+    handler = handler.strip()
+    parts = re.split(r"@|#|::|\.", handler)
+    parts = [p for p in parts if p]
+    if not parts:
+        return "", "", hint
+    return (parts[-2] if len(parts) > 1 else ""), parts[-1], hint
+
+
+def route_roots(sym: Symbols, endpoints: list[Endpoint]) -> tuple[list[Root], list[Endpoint]]:
+    roots: list[Root] = []
+    unresolved: list[Endpoint] = []
+    for ep in endpoints[:MAX_ROUTES]:
+        cls, name, hint = _parse_handler(ep.handler)
+        fid = ""
+        if name:
+            cands = [sym.funcs[f] for f in sym.by_name.get(name, ())]
+            in_file = [f for f in cands if f.path == ep.file]
+            pool = in_file or ([f for f in cands if hint.startswith(f.path + ":")] if hint else []) or (cands if len(cands) == 1 else [])
+            if cls:
+                narrowed = [f for f in pool if f.cls == cls]
+                pool = narrowed or pool
+            if len(pool) > 1 and ep.file == pool[0].path:
+                near = [f for f in pool if f.start <= ep.line + 40 and f.end >= ep.line - 40]
+                pool = near or pool
+            if len(pool) == 1:
+                fid = pool[0].fid
+        if not fid:
+            synth = sym.enclosing(ep.file, ep.line)
+            label = f"<route {ep.method} {ep.path}>"
+            if synth is not None and synth.name == label:
+                fid = synth.fid
+        if fid:
+            roots.append(Root(ep, fid))
+        else:
+            unresolved.append(ep)
+    return roots, unresolved
+
+
+# ------------------------------------------------------------------------------------- traversal
+
+@dataclass
+class Reach:
+    """BFS tree from one root. parent maps fid -> (parent fid, edge)."""
+    root: Root
+    confirmed: dict[str, tuple[str, Edge] | None]
+    potential: dict[str, tuple[str, Edge] | None]
+
+
+def _bfs(start: str, out: dict[str, list[Edge]], only_confirmed: bool) -> dict[str, tuple[str, Edge] | None]:
+    parent: dict[str, tuple[str, Edge] | None] = {start: None}
+    depth = {start: 0}
+    q: deque[str] = deque([start])
+    while q:
+        cur = q.popleft()
+        if depth[cur] >= MAX_DEPTH:
+            continue
+        for e in out.get(cur, ()):
+            if e.dst in parent or (only_confirmed and e.strength != "confirmed"):
+                continue
+            parent[e.dst] = (cur, e)
+            depth[e.dst] = depth[cur] + 1
+            q.append(e.dst)
+    return parent
+
+
+def reach_from_roots(roots: list[Root], res: Resolved) -> list[Reach]:
+    return [Reach(r, _bfs(r.fid, res.out, True), _bfs(r.fid, res.out, False)) for r in roots]
+
+
+def path_to(tree: dict[str, tuple[str, Edge] | None], target: str) -> list[tuple[str, Edge | None]]:
+    """Root-first list of (fid, edge that led into it)."""
+    out: list[tuple[str, Edge | None]] = []
+    cur: str | None = target
+    while cur is not None:
+        link = tree[cur]
+        out.append((cur, link[1] if link else None))
+        cur = link[0] if link else None
+    out.reverse()
+    return out
+
+
+# -------------------------------------------------------------------------------- classification
+
+@dataclass
+class FindingReach:
+    fingerprint: str
+    state: str
+    reason: str
+    function: str = ""
+    entry: dict[str, Any] | None = None
+    exposure: str = "unknown"  # unauthenticated | authenticated | unknown
+    path: list[dict[str, Any]] = field(default_factory=list)
+    conditional_edges: int = 0
+    other_entries: int = 0
+    source_to_sink: bool = False
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"fingerprint": self.fingerprint, "state": self.state, "reason": self.reason, "function": self.function,
+                "entry": self.entry, "exposure": self.exposure, "path": self.path, "conditional_edges": self.conditional_edges,
+                "other_entries": self.other_entries, "source_to_sink": self.source_to_sink}
+
+
+def exposure_of(ep: Endpoint) -> str:
+    if ep.auth in ("none-detected", "public"):
+        return "unauthenticated"
+    if ep.auth == "required":
+        return "authenticated"
+    return "unknown"
+
+
+def _entry_dict(ep: Endpoint) -> dict[str, Any]:
+    return {"method": ep.method, "path": ep.path, "file": ep.file, "line": ep.line, "handler": ep.handler,
+            "auth": ep.auth, "auth_evidence": ep.auth_evidence, "authz": ep.authz, "framework": ep.framework}
+
+
+def _step(sym: Symbols, fid: str, edge: Edge | None) -> dict[str, Any]:
+    f = sym.funcs[fid]
+    label = "(inline route handler)" if f.name.startswith("<route ") else f.qual
+    return {"fid": fid, "function": label, "file": f.path, "line": f.start, "via": (
+        {"kind": edge.kind, "strength": edge.strength, "line": edge.line, "conditional": edge.conditional, "note": edge.note}
+        if edge else None)}
+
+
+def _rank(r: Reach, target: str, mode: str) -> tuple[int, int, int]:
+    tree = r.confirmed if mode == "confirmed" else r.potential
+    depth = len(path_to(tree, target))
+    ex = exposure_of(r.root.entry)
+    return (0 if ex == "unauthenticated" else 1 if ex == "unknown" else 2, depth, 0)
+
+
+def best_route_path(reaches: list[Reach], target: str, mode: str) -> tuple[Reach, list[tuple[str, Edge | None]], int] | None:
+    best: tuple[tuple[int, int, int], Reach] | None = None
+    n = 0
+    for r in reaches:
+        tree = r.confirmed if mode == "confirmed" else r.potential
+        if target in tree:
+            n += 1
+            k = _rank(r, target, mode)
+            if best is None or k < best[0]:
+                best = (k, r)
+    if best is None:
+        return None
+    tree = best[1].confirmed if mode == "confirmed" else best[1].potential
+    return best[1], path_to(tree, target), n
+
+
+def _string_mentioned(name: str, files: list[SourceFile]) -> bool:
+    rx = re.compile(rf"""["'`]{re.escape(name)}["'`]""")
+    return any(rx.search(f.text) for f in files)
+
+
+def classify(findings: list[EngineFinding], sym: Symbols, res: Resolved, reaches: list[Reach],
+             roots: list[Root], endpoints: list[Endpoint], files: list[SourceFile],
+             supported_languages: frozenset[str]) -> list[FindingReach]:
+    out: list[FindingReach] = []
+    inbound: dict[str, list[Edge]] = {}
+    for e in res.edges:
+        inbound.setdefault(e.dst, []).append(e)
+    root_fids = {r.fid for r in roots}
+    by_path = {f.path: f for f in files}
+    strong_dynamic = {p for p, ms in sym.dynamic.items() if {"reflection", "eval", "plugin-loading"} & set(ms)}
+    for f in findings:
+        fp = f.fingerprint
+        s2s = bool(f.trace) and any(t.kind == "source" for t in f.trace) and any(t.kind == "sink" for t in f.trace) \
+            and f.extra.get("source_kind", "http") == "http"
+        sf = by_path.get(f.path)
+        fn = sym.enclosing(f.path, f.line) if f.line else None
+        if sf is not None and sf.language not in supported_languages and fn is None:
+            out.append(FindingReach(fp, "unknown", f"{sf.language or 'this file type'} is not covered by the call graph", source_to_sink=s2s))
+            continue
+        if fn is None:
+            reason = ("finding is not inside an analysed function (configuration, dependency, secret, module-level code or "
+                      "unsupported language), so call-graph reachability does not apply")
+            out.append(FindingReach(fp, "unknown", reason, source_to_sink=s2s))
+            continue
+        hit = best_route_path(reaches, fn.fid, "confirmed")
+        if hit is not None:
+            r, p, n = hit
+            conds = sum(1 for _, e in p if e is not None and e.conditional)
+            out.append(FindingReach(
+                fp, "confirmed_reachable",
+                "reached from the route handler through resolved calls only" if len(p) > 1 else "the finding is inside the route handler",
+                fn.qual, _entry_dict(r.root.entry), exposure_of(r.root.entry), [_step(sym, x, e) for x, e in p], conds, n - 1, s2s))
+            continue
+        hit = best_route_path(reaches, fn.fid, "potential")
+        if hit is not None:
+            r, p, n = hit
+            weak = [e for _, e in p if e is not None and e.strength != "confirmed"]
+            why = "; ".join(sorted({e.note or "reference edge" for e in weak}))[:300]
+            out.append(FindingReach(
+                fp, "potentially_reachable", f"reached only through uncertain edges ({why})", fn.qual, _entry_dict(r.root.entry),
+                exposure_of(r.root.entry), [_step(sym, x, e) for x, e in p], sum(1 for _, e in p if e and e.conditional), n - 1, s2s))
+            continue
+        callers = inbound.get(fn.fid, [])
+        startup = [e for e in callers if e.src.startswith("<module>:")]
+        nonroute = [e for e in callers if e.src not in root_fids]
+        if startup or (callers and nonroute):
+            via = "module-level (start-up) code" if startup else "other functions that no HTTP route reaches"
+            out.append(FindingReach(fp, "potentially_reachable", f"called from {via}; no inventoried HTTP route reaches it",
+                                    fn.qual, source_to_sink=s2s))
+            continue
+        if s2s:
+            out.append(FindingReach(fp, "potentially_reachable",
+                                    "reads request input but no inventoried route reaches it (route registration may be dynamic)",
+                                    fn.qual, source_to_sink=True))
+            continue
+        # not reached: unreachable only when nothing can invoke it dynamically
+        reasons: list[str] = []
+        if not roots:
+            reasons.append("no HTTP routes were inventoried, so entry points are unknown")
+        if fn.language not in supported_languages:
+            reasons.append(f"{fn.language} is not covered by the call graph")
+        if fn.language == "python":
+            deco = [d for d in fn.decorators if not _BENIGN_DECORATORS.match(d)]
+            if deco:
+                reasons.append(f"decorated ({deco[0][:40]}): decorators can register the function with a framework")
+        elif fn.start > 1 and by_path.get(fn.path) is not None:
+            prev = by_path[fn.path].text.splitlines()[max(0, fn.start - 3):fn.start - 1]
+            if any(re.match(r"\s*(@|\[[A-Z]|#\[)", ln) for ln in prev):
+                reasons.append("annotated/attributed: the framework may invoke it")
+        if fn.path in sym.dynamic:
+            reasons.append(f"its file uses dynamic dispatch ({', '.join(sym.dynamic[fn.path])})")
+        if strong_dynamic:
+            reasons.append(f"reflection/eval/plugin loading exists in the repository ({len(strong_dynamic)} file(s))")
+        if _string_mentioned(fn.name, files):
+            reasons.append("the function name appears as a string (possible dynamic lookup or route table)")
+        if fn.name in {"main", "handler", "lambda_handler", "run", "execute", "__call__", "__init__", "setup", "init"} \
+                or fn.name.startswith(("test_", "Test", "on", "handle")):
+            reasons.append(f"'{fn.name}' looks like an entry point or framework callback")
+        if reasons:
+            out.append(FindingReach(fp, "unknown", "; ".join(reasons)[:500], fn.qual, source_to_sink=s2s))
+        else:
+            out.append(FindingReach(fp, "unreachable_in_scope",
+                                    "no route, start-up code or reference in the analysed files reaches this function, and no dynamic "
+                                    "dispatch marker could invoke it. This is a statement about the analysed scope only",
+                                    fn.qual, source_to_sink=s2s))
+    return out

@@ -19,6 +19,7 @@ import { ModeSelectPage } from "./pages/ModeSelectPage";
 import { ProjectWizardPage } from "./pages/ProjectWizardPage";
 import { ReportBuilderPage } from "./pages/ReportBuilderPage";
 import { CodeGuardPage } from "./pages/CodeGuardPage";
+import { CodeGuardIntelligencePage } from "./pages/CodeGuardIntelligencePage";
 import { CodeGuardRulesPage } from "./pages/CodeGuardRulesPage";
 import { RepositoryScanStartPage } from "./pages/RepositoryScanStartPage";
 import { AssetsPage, ScansPage } from "./pages/RecordPages";
@@ -96,6 +97,7 @@ export function AppRoutes() {
         <Route path="repo-scan" element={<RepositoryScanStartPage />} />
         <Route path="codeguard" element={<CodeGuardPage />} />
         <Route path="codeguard/rules" element={<CodeGuardRulesPage />} />
+        <Route path="codeguard/intelligence/:projectId" element={<CodeGuardIntelligencePage />} />
         <Route path="projects/:projectId" element={<ProjectDetailPage />} />
         <Route path="projects/:projectId/edit" element={<ProjectWizardPage />} />
         <Route path="projects/:projectId/scans/:scanId" element={<ScanDetailPage />} />

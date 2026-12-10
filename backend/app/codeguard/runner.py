@@ -24,6 +24,7 @@ from pydantic import Field
 
 from app.codeguard import ENGINE_VERSION, engine, gitlog
 from app.codeguard.custom_rules import live_rules
+from app.codeguard.intel.policy import validate_policy
 from app.codeguard.model import EngineFinding
 from app.codeguard.rules import CATALOG_VERSION, RULES
 from app.core.redaction import redact, redact_text
@@ -47,6 +48,8 @@ PARAMETERS: dict[str, tuple[type, str]] = {
     "git_history_max_commits": (int, "Upper bound on commits read from history"),
     "git_ref": (str, "Branch, tag or commit to scan when the project clones from a URL"),
     "upload_id": (str, "Scan an uploaded source archive instead of the project repository"),
+    "data_policy": (dict, "Sensitive-data classification overrides: {'categories': {name: {enabled, patterns, sensitivity, label}}}"),
+    "intelligence": (bool, "Build the security graph, reachability and attack paths (default true)"),
 }
 GIT_LOG_MAX_BYTES = 24 * 1024 * 1024
 GIT_ENV = {"GIT_TERMINAL_PROMPT": "0", "GIT_PAGER": "cat", "GIT_CONFIG_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0"}
@@ -63,6 +66,8 @@ class CodeGuardProfile(StrictModel):
     git_history_max_commits: int = Field(default=gitlog.MAX_COMMITS, ge=1, le=gitlog.MAX_COMMITS)
     git_ref: str = Field(default="", max_length=200)
     upload_id: str = Field(default="", max_length=40)
+    data_policy: dict[str, Any] = Field(default_factory=dict)
+    intelligence: bool = True
 
 
 def validate_parameters(params: dict[str, Any], policy: ScanPolicy) -> list[str]:
@@ -82,6 +87,8 @@ def validate_parameters(params: dict[str, Any], policy: ScanPolicy) -> list[str]
             errors.append(f"{name} must be a list")
         elif kind is str and not isinstance(value, str):
             errors.append(f"{name} must be text")
+        elif kind is dict and not isinstance(value, dict):
+            errors.append(f"{name} must be an object")
     eng = params.get("engines")
     if isinstance(eng, list):
         if not eng:
@@ -113,6 +120,8 @@ def validate_parameters(params: dict[str, Any], policy: ScanPolicy) -> list[str]
         errors.append("upload_id is not a valid uploaded-source id")
     if ref and up:
         errors.append("git_ref applies to a repository URL and cannot be combined with upload_id")
+    if isinstance(params.get("data_policy"), dict):
+        errors.extend(f"data_policy: {e}" for e in validate_policy(params["data_policy"])[:10])
     gm = params.get("git_history_max_commits")
     if isinstance(gm, int) and not isinstance(gm, bool) and not 1 <= gm <= gitlog.MAX_COMMITS:
         errors.append(f"git_history_max_commits must be between 1 and {gitlog.MAX_COMMITS}")
@@ -242,6 +251,17 @@ class CodeGuardRunner(RepoScanRunner):
 
         git_exe = self.git_availability()
         has_history = (repo_path / ".git").is_dir()
+        if has_history and git_exe:
+            for key, args in (("commit", ["rev-parse", "HEAD"]), ("branch", ["rev-parse", "--abbrev-ref", "HEAD"])):
+                try:
+                    r = ctx.run_process([git_exe, *GIT_SAFE_FLAGS, "-C", str(repo_path), *args], allowed_executables=[git_exe], timeout=30,
+                                        max_output_bytes=4096, extra_env=dict(GIT_ENV))
+                    val = r.stdout.decode("utf-8", errors="replace").strip() if r.exit_code == 0 else ""
+                except Exception as exc:  # noqa: BLE001 - provenance is best effort; a scan must not fail for it
+                    log.warning("codeguard: could not read git %s: %s", key, exc)
+                    val = ""
+                if re.fullmatch(r"[0-9a-f]{40}", val) if key == "commit" else re.fullmatch(r"[\w./-]{1,200}", val or "!"):
+                    source[key] = val if not (key == "branch" and val == "HEAD") else "(detached HEAD)"
         # Custom rules are part of the scan's rule set. An unreadable store is reported (summary,
         # warning, partial completeness) rather than silently scanning without the operator's rules.
         custom: tuple[Any, ...] = ()
@@ -270,8 +290,8 @@ class CodeGuardRunner(RepoScanRunner):
             return result.stdout.decode("utf-8", errors="replace")
 
         stage_pct = {"inventory": 10, "injection": 25, "sast": 40, "authentication": 50, "authorization": 58,
-                     "api_security": 66, "secrets": 74, "configuration": 80, "dependencies": 86, "git_history": 92,
-                     "correlation": 94}
+                     "api_security": 66, "secrets": 74, "configuration": 80, "dependencies": 86, "git_history": 90,
+                     "sensitive_data": 92, "correlation": 94, "intelligence": 95}
 
         def on_stage(name: str) -> None:
             ctx.stage(f"codeguard: {name}", stage_pct.get(name))
@@ -281,7 +301,8 @@ class CodeGuardRunner(RepoScanRunner):
         try:
             result = engine.run_scan(repo_path, profile.engines, checkpoint=ctx.checkpoint, catalog=self.cve_catalog,
                                      git_log=git_log, rules=rules, on_stage=on_stage, exclude=tuple(profile.exclude_paths),
-                                     git_history_max_commits=profile.git_history_max_commits)
+                                     git_history_max_commits=profile.git_history_max_commits,
+                                     data_policy=profile.data_policy or None, intelligence=profile.intelligence)
         except JobStop as exc:
             stop = exc
             ctx.emit("partial", f"CodeGuard stopped early ({exc}); partial results are not persisted", level="warning")
@@ -324,12 +345,30 @@ class CodeGuardRunner(RepoScanRunner):
             "custom_rules": [{"id": r.id, "version": r.version} for r in custom if r in rules],
             "custom_rules_error": custom_error, "exclusions": profile.exclude_paths, "disabled_rules": profile.disabled_rules,
             "history_note": history_note, "limitations": result.limitations, "source": source,
+            "data_policy": result.data_policy.describe() if result.data_policy else [],
+            "intelligence": ({"status": "failed", "error": result.intel_error} if result.intel_error else
+                             {"status": "completed", **result.intel.summary} if result.intel else {"status": "skipped"}),
             "completeness": "partial" if result.failed_engines or custom_error or any(s.status == "skipped" for s in result.statuses) else "complete",
         }
         ctx.write_output("codeguard_summary.json", _json(summary))
         ctx.write_output("codeguard_findings.json", _json({"findings": [_evidence(f) for f in result.findings[:5000]]}))
         ctx.write_output("codeguard_api_inventory.json", _json({"endpoints": [e.__dict__ for e in result.endpoints]}))
         ctx.write_output("codeguard_coverage.json", _json(result.inventory.coverage()))
+        if result.intel_error:
+            ctx.warn(f"intelligence: the security graph / reachability / attack-path layer failed ({result.intel_error}); other results are unaffected")
+        if result.intel is not None:
+            for w in result.intel.warnings[:5]:
+                ctx.warn(f"intelligence: {w}")
+            ctx.write_output("codeguard_graph.json", _json(result.intel.graph.as_dict()))
+            ctx.write_output("codeguard_reachability.json", _json({"findings": [r.as_dict() for r in result.intel.reach[:5000]],
+                                                                   "summary": result.intel.summary["reachability"],
+                                                                   "call_graph": result.intel.summary["call_graph"],
+                                                                   "limitations": result.intel.summary["limitations"]}))
+            ctx.write_output("codeguard_attack_paths.json", _json({"paths": [p.as_dict() for p in result.intel.paths],
+                                                                   "summary": result.intel.summary["attack_paths"],
+                                                                   "limitations": result.intel.summary["limitations"]}))
+        ctx.write_output("codeguard_dataflow.json", _json({"flows": [fl.as_dict() for fl in result.flows[:5000]],
+                                                           "policy": result.data_policy.describe() if result.data_policy else []}))
         if result.failed_engines and len(result.failed_engines) == len(result.statuses):
             return RunResult(failed=True, errors=["every selected engine failed"], warnings=warnings[:40])
         return RunResult(warnings=warnings[:40])

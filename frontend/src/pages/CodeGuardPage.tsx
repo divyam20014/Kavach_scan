@@ -98,7 +98,7 @@ function Overview() {
                   ) : (
                     <Table aria-label="Recent CodeGuard scans">
                       <Table.Thead>
-                        <Table.Tr><Table.Th>Started</Table.Th><Table.Th>State</Table.Th><Table.Th>Stage</Table.Th><Table.Th>Warnings</Table.Th></Table.Tr>
+                        <Table.Tr><Table.Th>Started</Table.Th><Table.Th>State</Table.Th><Table.Th>Stage</Table.Th><Table.Th>Warnings</Table.Th><Table.Th>Security intelligence</Table.Th></Table.Tr>
                       </Table.Thead>
                       <Table.Tbody>
                         {cg.slice(0, 8).map((s) => (
@@ -107,6 +107,7 @@ function Overview() {
                             <Table.Td><ScanStateLabel state={s.state} /></Table.Td>
                             <Table.Td>{s.progress.stage || "—"}</Table.Td>
                             <Table.Td>{s.warnings.length + s.errors.length}</Table.Td>
+                            <Table.Td><Anchor component={Link} to={`/codeguard/intelligence/${s.project_id}`}>Dashboard</Anchor></Table.Td>
                           </Table.Tr>
                         ))}
                       </Table.Tbody>

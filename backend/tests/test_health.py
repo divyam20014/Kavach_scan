@@ -35,6 +35,17 @@ SYSTEM_ROUTES = {
     "/api/codeguard/rules/test",
     "/api/codeguard/rules/{rule_id}",
     "/api/projects/{project_id}/codeguard/compare",
+    # CodeGuard security intelligence
+    "/api/codeguard/data-policy",
+    "/api/projects/{project_id}/codeguard/history",
+    "/api/projects/{project_id}/codeguard/baseline",
+    "/api/projects/{project_id}/codeguard/regression",
+    "/api/projects/{project_id}/codeguard/intelligence",
+    "/api/projects/{project_id}/scans/{scan_id}/codeguard/attack-paths",
+    "/api/projects/{project_id}/scans/{scan_id}/codeguard/reachability",
+    "/api/projects/{project_id}/scans/{scan_id}/codeguard/graph",
+    "/api/projects/{project_id}/scans/{scan_id}/codeguard/dataflow",
+    "/api/projects/{project_id}/scans/{scan_id}/codeguard/runtime-correlation",
     # Phase 02
     "/api/projects",
     "/api/projects/{project_id}",
