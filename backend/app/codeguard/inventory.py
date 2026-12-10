@@ -154,6 +154,8 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
             lang = EXT_LANG.get(ext, "")
             if ext in OBJC_EXT:
                 lang = "objective-c"
+            if (lower == "routes" and full.parent.name == "conf") or lower.endswith(".routes"):
+                lang = "play-routes"  # Play route table: read for the API inventory, not a counted language
             is_config = (
                 lower in CONFIG_NAMES
                 or lower.startswith(("dockerfile", ".env"))
@@ -190,7 +192,9 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
             if lang == "objective-c" and not _OBJC_MARKERS.search(text):
                 inv.unsupported["non-objective-c " + ext + " file (MATLAB/other)"] += 1
                 lang = ""
-            if lang:
+            if lang == "play-routes":
+                inv.files.append(SourceFile(rel, lang, text, size))
+            elif lang:
                 inv.files.append(SourceFile(rel, lang, text, size))
                 inv.language_files[lang] += 1
                 inv.language_lines[lang] += text.count("\n") + 1

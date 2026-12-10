@@ -56,7 +56,7 @@ JS = LangSpec(
     sources=_c(r"\b(req|request|ctx\.request)\.(query|body|params|headers|cookies|files|file|url|originalUrl|hostname)\b"
                r"|\bctx\.(query|params)\b|\bprocess\.argv\b|\bevent\.(body|queryStringParameters|pathParameters)\b"),
     sinks=(
-        LexSink("sql_injection", _c(r"\.(query|execute|raw|\$queryRawUnsafe|\$executeRawUnsafe|queryRaw|run|all|get)\s*\("),
+        LexSink("sql_injection", _c(r"(?<!Promise)\.(query|execute|raw|\$queryRawUnsafe|\$executeRawUnsafe|queryRaw|run|all|get)\s*\("),
                 "SQL execution", True),
         LexSink("command_injection", _c(r"\b(child_process\.)?(exec|execSync)\s*\(|\bspawn(Sync)?\s*\([^)]*shell\s*:\s*true"),
                 "shell command", needs_file=_c(r"child_process|shelljs")),
@@ -534,13 +534,26 @@ def _first_arg(text: str, start: int) -> tuple[str, str]:
 
 def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: None) -> list[EngineFinding]:
     out: list[EngineFinding] = []
+    inter = _Inter(_build_summaries(files, checkpoint))
     for sf in files:
         spec = SPECS.get(sf.language)
         if spec is None:
             continue
         checkpoint()
-        out.extend(_analyze_file(sf, spec))
-    return out
+        out.extend(_analyze_file(sf, spec, inter=inter if inter.summaries else None))
+    # A sink already reported from a source in the same function is not repeated as a call-chain
+    # finding, and one callee sink reached from several call sites is reported once.
+    direct = {(f.extra["vuln_class"], f.path, f.line) for f in out if f.extra.get("interprocedural") != "true"}
+    seen: set[tuple[str, str, int]] = set()
+    unique: list[EngineFinding] = []
+    for f in out:
+        key = (f.extra["vuln_class"], f.path, f.line)
+        if f.extra.get("interprocedural") == "true":
+            if key in direct or key in seen:
+                continue
+            seen.add(key)
+        unique.append(f)
+    return unique
 
 
 @dataclass
@@ -551,7 +564,13 @@ class _Var:
     code: str
 
 
-def _analyze_file(sf: SourceFile, spec: LangSpec) -> list[EngineFinding]:
+def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] = (),
+                  inter: _Inter | None = None) -> list[EngineFinding]:
+    """Intraprocedural pass over one file.
+
+    `seed_params` marks the first function's parameters tainted (used to build call summaries);
+    `inter` resolves calls to summarised functions and reports the sinks their parameters reach.
+    """
     findings: list[EngineFinding] = []
     lines = sf.text.splitlines()
     env: dict[str, _Var] = {}
@@ -568,6 +587,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec) -> list[EngineFinding]:
             env = {}
             if spec.param_sources is not None:
                 _seed_params(spec, sf, lineno, pending_annotations + " " + stmt, env)
+            for pname in seed_params:
+                env[pname] = _Var(f"parameter '{pname}'", lineno, frozenset(), raw)
             pending_annotations = ""
         if raw.startswith(("@", "[")) and not raw.startswith("[]"):
             pending_annotations += " " + raw
@@ -604,6 +625,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec) -> list[EngineFinding]:
                         continue
                     seen.add((sk.vuln, lineno))
                     findings.append(_finding(sf, sk, t, lineno, raw))
+        if inter is not None and not is_func and (rhs_taint is not None or src_m):
+            findings.extend(inter.call_findings(sf, spec, lineno, stmt, env, raw))
         if spec.out_sources is not None:
             for om in spec.out_sources.finditer(stmt):
                 buf = next((g for g in om.groups() if g), None)
@@ -737,6 +760,213 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
         if not re.search(r"<\w+|html|innerHTML|\+\s*\w|`[^`]*\$\{", stmt):
             return True
     return False
+
+
+# --------------------------------------------------------------- one-hop interprocedural summaries
+# A function whose name is defined exactly once (per language) gets a summary: which sinks each of
+# its parameters reaches inside its own body. A call that passes a tainted value for such a
+# parameter is reported at the callee's sink with the call in the trace. Calls are resolved by name
+# only, ambiguous names are left unresolved, and chains longer than one call are not followed.
+
+_FUNC_KEYWORD = re.compile(r"\b(?:fun|func|def|fn|function)\s+(?:\([^)]*\)\s*)?(?:[\w<>?.]+\.)?(\w+)\s*(?:<[^>]*>)?\s*\(")
+_CLIKE_NAME = re.compile(r"(?<![@\w.])(\w+)\s*\(")
+_NOT_FUNC_NAMES = frozenset({"if", "for", "while", "switch", "catch", "return", "sizeof", "new", "synchronized",
+                             "using", "lock", "foreach", "else", "do", "typeof"})
+_SKIP_PARAMS = frozenset({"self", "this", "cls", "_"})
+MAX_SUMMARY_LINES = 400
+
+
+@dataclass(frozen=True)
+class _SinkReach:
+    vuln: str
+    path: str
+    line: int
+    desc: str
+    code: str
+
+
+@dataclass
+class _FuncSummary:
+    name: str
+    path: str
+    line: int
+    params: tuple[str, ...]
+    reach: dict[str, list[_SinkReach]]
+
+
+def _split_top(text: str) -> list[str]:
+    parts: list[str] = []
+    depth = 0
+    cur: list[str] = []
+    for ch in text:
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            parts.append("".join(cur))
+            cur = []
+        else:
+            cur.append(ch)
+    if "".join(cur).strip():
+        parts.append("".join(cur))
+    return parts
+
+
+def _param_name(piece: str, language: str) -> str | None:
+    p = re.sub(r"\s*=.*$", "", piece.strip(), flags=re.S)
+    p = re.sub(r"\[[^\]]*\]", "", p)  # C# attributes, array dimensions
+    if not p:
+        return None
+    if language == "go":
+        m = re.match(r"\s*(?:\.\.\.)?([A-Za-z_]\w*)", p)
+        return m.group(1) if m else None
+    if language == "php":
+        m = re.search(r"\$([A-Za-z_]\w*)", p)
+        return "$" + m.group(1) if m else None
+    if ":" in p:
+        m = re.search(r"([A-Za-z_]\w*)\s*\??\s*:", p)
+        return m.group(1) if m else None
+    toks = re.findall(r"[A-Za-z_]\w*", p)
+    return toks[-1] if toks else None
+
+
+def _parse_funcdef(stmt: str, language: str) -> tuple[str, list[str]] | None:
+    head = re.sub(r"@\w+(?:\([^)]*\))?\s*", "", stmt)
+    m = _FUNC_KEYWORD.search(head)
+    if m is None and language in ("java", "csharp", "c", "c++"):
+        m = next((cm for cm in _CLIKE_NAME.finditer(head) if cm.group(1) not in _NOT_FUNC_NAMES), None)
+    if m is None:
+        return None
+    start = m.end() - 1
+    depth = 0
+    end = -1
+    for i in range(start, len(head)):
+        if head[i] == "(":
+            depth += 1
+        elif head[i] == ")":
+            depth -= 1
+            if depth == 0:
+                end = i
+                break
+    if end < 0:
+        return None
+    names = [_param_name(p, language) for p in _split_top(head[start + 1:end])]
+    return m.group(1), [n for n in names if n and n not in _SKIP_PARAMS]
+
+
+def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: None
+                     ) -> dict[tuple[str, str], _FuncSummary]:
+    comment_re = re.compile(r"^\s*(//|#|\*|/\*)")
+    defs: dict[tuple[str, str], list[tuple[SourceFile, LangSpec, list[str], int, int, list[str]]]] = {}
+    for sf in files:
+        spec = SPECS.get(sf.language)
+        if spec is None or sf.language == "objective-c":  # selector syntax has no positional parameter list
+            continue
+        lines = sf.text.splitlines()
+        starts = [(ln, st) for ln, st in _statements(lines)
+                  if st.strip() and not comment_re.match(st.strip())
+                  and spec.func_start.search(st) and not CONTROL.match(st)]
+        for k, (lineno, stmt) in enumerate(starts):
+            parsed = _parse_funcdef(stmt, sf.language)
+            if parsed is None:
+                continue
+            name, params = parsed
+            end = starts[k + 1][0] - 1 if k + 1 < len(starts) else len(lines)
+            if params and end - lineno <= MAX_SUMMARY_LINES:
+                defs.setdefault((sf.language, name), []).append((sf, spec, lines, lineno, end, params))
+    out: dict[tuple[str, str], _FuncSummary] = {}
+    for (language, name), items in defs.items():
+        if len(items) != 1:  # ambiguous names are not resolved
+            continue
+        checkpoint()
+        sf, spec, lines, lineno, end, params = items[0]
+        body = "\n".join([""] * (lineno - 1) + lines[lineno - 1:end])
+        synth = SourceFile(sf.path, language, body, len(body))
+        reach: dict[str, list[_SinkReach]] = {}
+        for f in _analyze_file(synth, spec, seed_params=tuple(params)):
+            pm = re.match(r"untrusted input: parameter '([^']+)'", f.trace[0].description)
+            if pm is None or pm.group(1) not in params:
+                continue
+            sink = f.trace[-1]
+            reach.setdefault(pm.group(1), []).append(
+                _SinkReach(str(f.extra["vuln_class"]), f.path, f.line, sink.description.split(" receives")[0], f.code))
+        if reach:
+            out[(language, name)] = _FuncSummary(name, sf.path, lineno, tuple(params), reach)
+    return out
+
+
+class _Inter:
+    def __init__(self, summaries: dict[tuple[str, str], _FuncSummary]) -> None:
+        self.summaries = summaries
+        self._visible_cache: dict[tuple[str, str], bool] = {}
+
+    def _visible(self, sf: SourceFile, summ: _FuncSummary) -> bool:
+        """A callee in another file is only resolved when it is plausibly the one being called:
+        same directory, or the caller's file imports/includes a module of that name. Without this,
+        a global such as `fetch(...)` resolves to any unrelated project's `function fetch(url)`."""
+        if summ.path == sf.path:
+            return True
+        key = (sf.path, summ.path)
+        if key not in self._visible_cache:
+            stem = summ.path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+            same_dir = summ.path.rsplit("/", 1)[0:-1] == sf.path.rsplit("/", 1)[0:-1]
+            imported = bool(stem) and re.search(
+                rf"(?:import|require|include|using|use|from|load)\b[^\n]*\b{re.escape(stem)}\b", sf.text) is not None
+            self._visible_cache[key] = same_dir or imported
+        return self._visible_cache[key]
+
+    def call_findings(self, sf: SourceFile, spec: LangSpec, lineno: int, stmt: str,
+                      env: dict[str, _Var], raw: str) -> list[EngineFinding]:
+        out: list[EngineFinding] = []
+        for m in re.finditer(r"(?<![@\w$])([A-Za-z_]\w*)\s*\(", stmt):
+            summ = self.summaries.get((sf.language, m.group(1)))
+            if summ is None or not self._visible(sf, summ):
+                continue
+            _, allargs = _first_arg(stmt, m.end() - 1)
+            for i, arg in enumerate(_split_top(allargs)):
+                named = re.match(r"\s*([A-Za-z_]\w*)\s*[:=](?![=:])", arg)
+                if named and named.group(1) in summ.params:
+                    pname, expr = named.group(1), arg[named.end():]
+                elif i < len(summ.params):
+                    pname, expr = summ.params[i], arg
+                else:
+                    continue
+                t = _taint_in(expr, spec, env)
+                if t is None:
+                    continue
+                for r in summ.reach.get(pname, ()):
+                    if r.vuln not in t.sanitized:
+                        out.append(_finding_inter(sf, summ, pname, r, t, lineno, raw))
+        return out
+
+
+def _finding_inter(sf: SourceFile, summ: _FuncSummary, pname: str, r: _SinkReach, t: _Var, lineno: int,
+                   raw: str) -> EngineFinding:
+    spec = VULN_CLASSES[r.vuln]
+    steps = [TraceStep(sf.path, t.line or lineno, "source", f"untrusted input: {t.origin}", t.code[:200])]
+    if t.line and t.line != lineno:
+        steps.append(TraceStep(sf.path, lineno, "propagation", "value flows through local variables in this function"))
+    steps.append(TraceStep(sf.path, lineno, "call", f"tainted value is passed to {summ.name}() as parameter '{pname}'",
+                           raw[:200]))
+    steps.append(TraceStep(r.path, r.line, "sink", f"{r.desc} receives the tainted parameter '{pname}'", r.code[:200]))
+    return EngineFinding(
+        rule_id=str(spec["rule"]).replace("-PY-", "-LX-"), engine="injection", title=str(spec["title"]),
+        message=(f"{spec['title']}: {t.origin} is passed to {summ.name}() and its parameter '{pname}' reaches {r.desc} "
+                 "(lexical, one-hop interprocedural analysis)."),
+        severity=str(spec["severity"]) if str(spec["severity"]) != "high" else "medium",
+        confidence="potential", path=r.path, line=r.line, cwe=list(spec["cwe"]),
+        owasp=list(spec["owasp"]), category=str(spec["category"]), code=r.code[:200], trace=steps,
+        remediation=str(spec["fix"]), secure_example=str(spec["example"]), impact=str(spec["impact"]),
+        explanation=(f"{t.origin} is read at {sf.path}:{t.line or lineno} and passed to {summ.name}() at line {lineno}; "
+                     f"inside {summ.name}() ({summ.path}:{summ.line}) parameter '{pname}' reaches {r.desc} at line "
+                     f"{r.line} with no sanitiser for {r.vuln.replace('_', ' ')} recognised on either side. Calls are "
+                     "resolved by name (unique definitions only) and only one call level is followed: treat as a lead "
+                     "to verify."),
+        extra={"vuln_class": r.vuln, "source_kind": "http", "interprocedural": "true", "analysis": "lexical",
+               "function": summ.name},
+        anchor=f"{r.vuln}|inter|{summ.name}|{pname}|{r.code.strip()[:120]}",
+    )
 
 
 def _finding(sf: SourceFile, sk: LexSink, t: _Var, lineno: int, code: str) -> EngineFinding:

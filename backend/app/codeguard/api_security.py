@@ -430,6 +430,9 @@ _GO_ROLE = re.compile(r"(?i)admin|role|permission|rbac|casbin|policy|scope")
 _RAILS_AUTH = re.compile(
     r"(?i)authenticat|login_required|require_login|require_user|require_auth|authorize|current_user|verify_jwt|check_auth|ensure_auth|doorkeeper")
 _RAILS_ROLE = re.compile(r"(?i)admin|role|permission|staff|superuser|moderator|policy|ability")
+_VAPOR_ROUTE = re.compile(r"\b(?P<v>\w+)\.(?P<m>get|post|put|patch|delete|on)\(")
+_VAPOR_AUTH = re.compile(r"(?i)auth|jwt|bearer|session|guardMiddleware|basic|token|apikey|login|protected")
+_VAPOR_ROLE = re.compile(r"(?i)admin|role|permission|scope|policy")
 _RUST_ATTR = re.compile(r"#\[\s*(?:\w+::)?(get|post|put|patch|delete|head)\s*\(\s*\"([^\"]*)\"")
 _RUST_AUTH_TYPE = re.compile(
     r":\s*&?(?:\w+::)*(AuthUser|AuthenticatedUser|CurrentUser|LoggedInUser|User|Claims|Jwt\w*|Identity|Session\w*|BearerAuth|"
@@ -593,6 +596,10 @@ class _LexAnalyzer:
                 out.extend(self._go(sf))
             elif sf.language == "rust":
                 out.extend(self._rust(sf))
+            elif sf.language == "play-routes":
+                out.extend(self._play(sf))
+            elif sf.language == "swift":
+                out.extend(self._vapor(sf))
         return out
 
     # -- shared evidence on a handler body
@@ -1305,6 +1312,135 @@ class _LexAnalyzer:
                 return []
             return self._axum_chain(f, f.text, rm.end(), _rust_chain_end(f.text, rm.end()), prefix, depth)
         return []
+
+    def _play(self, sf: SourceFile) -> list[_Route]:
+        """Play `conf/routes`: `GET /users/:id controllers.Users.show(id: Long)`, joined to the controller action."""
+        out: list[_Route] = []
+        for i, line in enumerate(sf.text.splitlines()):
+            m = re.match(r"\s*(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\S+)\s+(?:\w+\.)*(\w+)\.(\w+)\s*(?:\(([^)]*)\))?\s*$", line.split(" #")[0])
+            if not m:
+                continue
+            method, path, ctrl, action = m.group(1), m.group(2), m.group(3), m.group(4)
+            if not path.startswith("/"):
+                continue
+            r = _Route(method, path, "play", sf.path, i + 1, f"{ctrl}.{action}")
+            r.params = [a or b for a, b in re.findall(r"[:*](\w+)|\$(\w+)<", path)]
+            found = False
+            for f in self.files:
+                if f.language not in ("scala", "java"):
+                    continue
+                fl = f.text.splitlines()
+                if not any(re.search(rf"\bclass\s+{re.escape(ctrl)}\b", ln) for ln in fl):
+                    continue
+                di = next((k for k, ln in enumerate(fl) if re.search(rf"\bdef\s+{re.escape(action)}\s*[(\[=:]", ln)), None)
+                if di is None and f.language == "java":
+                    di = next((k for k, ln in enumerate(fl) if re.search(rf"\b{re.escape(action)}\s*\(", ln)), None)
+                if di is None:
+                    continue
+                found = True
+                head = " ".join(fl[di: di + 2])
+                r.handler = f"{ctrl}.{action} ({f.path}:{di + 1})"
+                if _GO_AUTH.search(head) and re.search(r"(?i)auth|secured|login|jwt", head):
+                    r.auth_evidence.append("action composition " + re.sub(r"\s+", " ", head)[:60])
+                if _GO_ROLE.search(head):
+                    r.role_evidence = "action composition " + re.sub(r"\s+", " ", head)[:60]
+                self._body_evidence(r, _brace_region(fl, di))
+                break
+            if not found:
+                r.notes.append("handler function not found in the uploaded source")
+            out.append(r)
+        return out
+
+    def _vapor(self, sf: SourceFile) -> list[_Route]:
+        """Vapor routes: `app.get("users", ":id") { ... }`, `use: handler`, `grouped(...)` / `group(...) { x in }`."""
+        if "Vapor" not in sf.text and "RoutesBuilder" not in sf.text:
+            return []
+        out: list[_Route] = []
+        lines = sf.text.splitlines()
+        groups: dict[str, dict[str, Any]] = {}
+        # variables that really are route builders: `app: Application` / `routes: RoutesBuilder` parameters
+        builders = set(re.findall(r"\b(\w+)\s*:\s*(?:Application|RoutesBuilder|Routes)\b", sf.text))
+
+        def info(var: str) -> dict[str, Any]:
+            return groups.setdefault(var, {"prefix": "", "auth": [], "role": ""})
+
+        def absorb(g: dict[str, Any], args: str, label: str) -> None:
+            g["prefix"] = _join_path(g["prefix"], *re.findall(r'"([^"]*)"', re.sub(r"\w+:\s*\"[^\"]*\"", "", args)))
+            for mw in re.findall(r"[A-Za-z_][\w.]*(?:\([^)]*\))?", re.sub(r'"[^"]*"', "", args)):
+                if _VAPOR_AUTH.search(mw):
+                    g["auth"].append(f"{label} middleware {mw[:40]}")
+                elif _VAPOR_ROLE.search(mw):
+                    g["role"] = f"{label} middleware {mw[:40]}"
+
+        for i, raw in enumerate(lines):
+            st = re.sub(r"\s//.*$", "", raw).strip()
+            gm = re.match(r"(?:let|var)\s+(\w+)\s*=\s*(\w+)\.grouped\((.*)\)\s*$", st)
+            if gm:
+                new, parent, args = gm.groups()
+                g, p = info(new), info(parent)
+                g.update(prefix=p["prefix"], auth=list(p["auth"]), role=p["role"])
+                absorb(g, args, "group")
+                continue
+            cm = re.match(r"(\w+)\.group\((.*)\)\s*\{\s*(\w+)\s+in\b", st)
+            if cm:
+                parent, args, new = cm.groups()
+                g, p = info(new), info(parent)
+                g.update(prefix=p["prefix"], auth=list(p["auth"]), role=p["role"])
+                absorb(g, args, "group")
+                continue
+            rm = _VAPOR_ROUTE.search(st)
+            if not rm:
+                continue
+            var, verb = rm.group("v"), rm.group("m")
+            if var not in builders and var not in groups:
+                continue  # `cache.get("x")` and the like are not route registrations
+            open_at = st.index("(", rm.start("m"))
+            depth, end = 0, len(st)
+            for k in range(open_at, len(st)):
+                depth += (st[k] == "(") - (st[k] == ")")
+                if depth == 0:
+                    end = k
+                    break
+            args, rest = st[open_at + 1:end], st[end + 1:]
+            method = verb.upper()
+            if verb == "on":
+                om = re.match(r"\s*\.(\w+)", args)
+                method = om.group(1).upper() if om else "ANY"
+            use = re.search(r"\buse:\s*(?:self\.)?(\w+)", args)
+            comps = re.findall(r'"([^"]*)"', re.sub(r"\buse:.*$", "", args))
+            if not comps and not use and "{" not in rest:
+                continue  # not a route registration (dictionary/cache `get`, ...)
+            g = info(var)
+            path = _join_path(g["prefix"], *comps)
+            handler = use.group(1) if use else "closure"
+            r = _Route(method, path, "vapor", sf.path, i + 1, handler)
+            r.params = [c[1:] for c in comps if c.startswith(":")]
+            r.auth_evidence.extend(g["auth"])
+            r.role_evidence = g["role"]
+            if use:
+                fm = None
+                for f in self.files:
+                    if f.language == "swift":
+                        fl = f.text.splitlines()
+                        di = next((k for k, ln in enumerate(fl) if re.search(rf"\bfunc\s+{re.escape(handler)}\s*\(", ln)), None)
+                        if di is not None:
+                            fm = (f, fl, di)
+                            break
+                if fm:
+                    r.handler = f"{handler} ({fm[0].path}:{fm[2] + 1})"
+                    body = _brace_region(fm[1], fm[2])
+                else:
+                    body = ""
+                    r.notes.append("handler function not found in the uploaded source")
+            else:
+                body = _brace_region(lines, i)
+            self._body_evidence(r, body)
+            if re.search(r"req\.auth\.(require|get)\b|\brequireAuth\b", body):
+                r.auth_evidence.append("handler requires an authenticated user (req.auth.require)")
+            if re.search(r"req\.auth\.(require|get)\([^)]*\)\.(id|userID)|\buser\.id\b", body) and not r.owner_evidence:
+                r.owner_evidence = "handler reads the authenticated user"
+            out.append(r)
+        return out
 
     def _ktor(self, sf: SourceFile) -> list[_Route]:
         if "io.ktor" not in sf.text:
