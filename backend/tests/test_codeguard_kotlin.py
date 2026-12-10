@@ -70,10 +70,10 @@ def _write(root: Path, name: str, text: str) -> None:
 
 def test_kotlin_files_are_inventoried_and_no_longer_unsupported(tmp_path: Path) -> None:
     _write(tmp_path, "A.kt", VULN)
-    _write(tmp_path, "x.scala", "fn main() {}\n")
+    _write(tmp_path, "x.m", "fn main() {}\n")
     cov = build_inventory(tmp_path).coverage()
     assert "kotlin" in cov["languages"]
-    assert cov["unsupported_source_files"] == {"scala": 1}
+    assert cov["unsupported_source_files"] == {"objective-c": 1}
 
 
 def test_kotlin_spring_controller_reports_each_class_as_potential_only(tmp_path: Path) -> None:
@@ -117,3 +117,15 @@ def test_kotlin_runs_through_the_full_engine_without_failed_engines(tmp_path: Pa
     res = engine.run_scan(tmp_path, list(engine.ALL_ENGINES), checkpoint=lambda: None)
     assert res.failed_engines == []
     assert any(f.rule_id == "CG-LX-SQLI" and f.path == "A.kt" for f in res.findings)
+
+
+def test_kotlin_dollar_interpolation_is_tracked_when_the_name_is_not_in_the_sql_text(tmp_path: Path) -> None:
+    """Regression: `$term` used to match only when the word `term` also appeared in the literal."""
+    _write(
+        tmp_path,
+        "S.kt",
+        '@GetMapping("/s")\nfun s(@RequestParam term: String): List<Row> {\n'
+        "    return jdbc.query(\"SELECT * FROM t WHERE c = '$term'\", mapper)\n}\n",
+    )
+    findings = analyze(build_inventory(tmp_path).files)
+    assert [(f.extra["vuln_class"], f.line) for f in findings] == [("sql_injection", 3)]

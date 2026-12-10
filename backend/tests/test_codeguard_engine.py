@@ -83,7 +83,7 @@ VULN = {
     "config/settings.py": "DEBUG = True\nALLOWED_HOSTS = ['*']\n",
     ".github/workflows/ci.yml": "on: [push]\njobs:\n  b:\n    steps:\n      - run: echo ${{ github.event.pull_request.title }}\n",
     "secrets/conf.py": f'aws_access_key_id = "{AWS}"\nDB_PASSWORD = "Tr0ub4dor&3xyz"\n',
-    "sw/main.scala": "fn main() {}\n",
+    "sw/main.m": "fn main() {}\n",
 }
 
 SECURE = {
@@ -149,7 +149,7 @@ def test_vulnerable_repo_detection_recall(tmp_path: Path) -> None:
     assert res.failed_engines == []
     cov = res.inventory.coverage()
     assert set(cov["languages"]) >= {"python", "javascript", "java", "csharp", "php"}  # type: ignore[arg-type]
-    assert cov["unsupported_source_files"] == {"scala": 1}
+    assert cov["unsupported_source_files"] == {"objective-c": 1}
     # interprocedural path really spans files
     inter = next(f for f in res.findings if f.rule_id == "CG-PY-SQLI" and f.extra.get("interprocedural") == "true")
     assert {s.path for s in inter.trace} >= {"py/service.py", "py/repo.py"}

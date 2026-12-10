@@ -46,6 +46,8 @@ class LangSpec:
     out_sources: re.Pattern[str] | None = None
     # C/C++: `sprintf(dst, fmt, src)`-style calls copy their later arguments into group 1.
     copy_calls: re.Pattern[str] | None = None
+    # Kotlin/Scala: `"... $name"` interpolates a variable without braces.
+    interp: bool = False
 
 
 _NUM = frozenset(VULN_CLASSES)
@@ -295,6 +297,7 @@ KOTLIN = LangSpec(
     assign=_c(rf"^\s*(?:(?:val|var)\s+)?({IDENT})(?:\s*:\s*[\w<>?.,\s]+?)?\s*=(?!=)\s*(.+?);?\s*$"),
     param_sources=_c(rf"@(RequestParam|PathVariable|RequestBody|RequestHeader|CookieValue|ModelAttribute|QueryParam|PathParam|FormParam)"
                      rf"(?:\([^)]*\))?\s+(?:val\s+|var\s+)?({IDENT})\s*:\s*([\w<>?.,]+)"),
+    interp=True,
 )
 
 RUST = LangSpec(
@@ -396,18 +399,62 @@ SWIFT = LangSpec(
     assign=_c(rf"^\s*(?:(?:guard|if)\s+)?(?:(?:let|var)\s+)?({IDENT})(?:\s*:\s*[\w<>?.,\[\]\s]+?)?\s*=(?!=)\s*(.+?);?\s*$"),
 )
 
+SCALA = LangSpec(
+    sources=_c(r"\b(request|req)\.(getQueryString|queryString|body|headers|cookies|getParameter|getHeader|queryParams|params|"
+               r"uri|path)\b|\bparams\s*(?:\(|\.get\b)|\bmultiParams\s*\(|\b(?:parameters?|formFields?)\s*\(|"
+               r"\bentity\s*\(\s*as\["),
+    sinks=(
+        LexSink("sql_injection", _c(r"\bSQL\s*\(|\.(executeQuery|executeUpdate|execute|prepareStatement|prepareCall|"
+                                    r"executeBatch)\s*\(|\bFragment\.const\w*\s*\(|\bsql\.raw\s*\(|\.plainSql\b"),
+                "SQL execution", True),
+        LexSink("sql_injection", _c(r"\bsqlu?\"[^\"]*#\$"), "unescaped Slick interpolation"),
+        LexSink("command_injection", _c(r"\bProcess\s*\(|\bProcessBuilder\s*\(|Runtime\.getRuntime\(\)\.exec\s*\("),
+                "shell command"),
+        LexSink("command_injection", _c(r"^\s*(?=.*\.(?:!!|!|lazyLines|lineStream)(?![=\w]))"), "shell command",
+                needs_file=_c(r"sys\.process|scala\.sys\.process")),
+        LexSink("code_injection", _c(r"\.eval\s*\(|\btoolbox\.\w+\s*\(|GroovyShell\w*\.evaluate\s*\("), "dynamic code"),
+        LexSink("path_traversal", _c(r"\bnew\s+File(Input|Output)?(Stream|Reader|Writer)?\s*\(|\bPaths\.get\s*\(|"
+                                     r"\bFiles\.(read\w*|write\w*|newInputStream|newOutputStream|delete\w*|copy|move)\s*\(|"
+                                     r"\bSource\.fromFile\s*\(|\b(getFromFile|getFromDirectory|getFromResource)\s*\(|"
+                                     r"\.sendFile\s*\(|\bos\.(read|write|remove)\b"), "file access"),
+        LexSink("ssrf", _c(r"\bnew\s+URL\s*\(|\bURI\.create\s*\(|\bSource\.fromURL\s*\(|\b(ws|wsClient|client)\.url\s*\(|"
+                           r"\bHttpRequest\s*\(|\buri\s*\(|\brequests\.(get|post|put|delete)\s*\(|\bscalaj\.http"),
+                "outbound HTTP request"),
+        LexSink("xss", _c(r"\bHtml\s*\(|text/html|\bHtmlFormat\b"), "HTML response"),
+        LexSink("xss", _c(r"^\s*(?=.*\.as\(\s*HTML\s*\))"), "HTML response"),
+        LexSink("open_redirect", _c(r"\bRedirect\s*\(|\bredirect\s*\(|\.redirect\s*\(|\bLocation\s*\("), "redirect"),
+        LexSink("deserialization", _c(r"\bnew\s+ObjectInputStream\s*\(|\.readObject\s*\(|\.fromXML\s*\(|"
+                                      r"\bYaml\s*\(\s*\)\s*\.load\s*\("), "deserialization"),
+    ),
+    sanitizers=(
+        (_c(r"\.to(Int|Long|Double|Float|Short|Boolean|Byte)(Option)?\b|UUID\.fromString\s*\("), _NUM),
+        (_c(r"StringEscapeUtils\.escape\w+\s*\(|\bescapeHtml\w*\s*\(|HtmlEscape\.\w+\s*\(|Utility\.escape\s*\("),
+         frozenset({"xss"})),
+        (_c(r"FilenameUtils\.getName\s*\(|\.getFileName\b|\.getName\b"), frozenset({"path_traversal"})),
+        (_c(r"URLEncoder\.encode\s*\("), frozenset({"ssrf", "open_redirect", "command_injection"})),
+    ),
+    func_start=_c(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:override|private|protected|final|implicit|lazy|inline|public)\s+)*"
+                  r"def\s+\w+"),
+    assign=_c(rf"^\s*(?:(?:lazy\s+)?(?:val|var)\s+)?({IDENT})(?:\s*:\s*[\w\[\],.? ]+?)?\s*=(?!=)\s*(.+?);?\s*$"),
+    param_sources=_c(rf"\b({IDENT})\s*:\s*((?:Option\[)?String\]?|Seq\[String\])"),
+    interp=True,
+)
+
 SPECS: dict[str, LangSpec] = {
-    "swift": SWIFT, "c": CPP, "c++": CPP, "go": GO, "ruby": RUBY, "kotlin": KOTLIN, "rust": RUST, "javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP,
+    "scala": SCALA, "swift": SWIFT, "c": CPP, "c++": CPP, "go": GO, "ruby": RUBY, "kotlin": KOTLIN, "rust": RUST, "javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP,
 }
 INT_TYPES = re.compile(r"\b(int|long|short|double|float|decimal|bool|boolean|Integer|Long|Guid|UUID|number|Number|boolean|"
                        r"Int|Boolean|Double|Float|Short|[iu](?:8|16|32|64|128|size)|f32|f64)\b")
 CONTROL = re.compile(r"^\s*(if|for|while|switch|catch|else|return|try|do|using|lock|foreach)\b")
 
 
-def _var_regex(var: str) -> re.Pattern[str]:
+def _var_regex(var: str, interp: bool = False) -> re.Pattern[str]:
+    """Match `var` as a whole identifier; with `interp`, also as `$var` string interpolation."""
     esc = re.escape(var)
     if var.startswith("$"):
         return re.compile(esc + r"(?!\w)")
+    if interp:
+        return re.compile(r"(?<![\w$.])\$?" + esc + r"(?![\w$])")
     return re.compile(r"(?<![\w$.])" + esc + r"(?![\w$])")
 
 
@@ -493,7 +540,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec) -> list[EngineFinding]:
 
         # does the statement carry taint?
         src_m = spec.sources.search(stmt)
-        tainted_here = _tainted_vars(stmt, env)
+        tainted_here = _tainted_vars(stmt, env, spec.interp)
         rhs_taint: _Var | None = None
         if src_m:
             rhs_taint = _Var(src_m.group(0), lineno, frozenset(), raw)
@@ -553,6 +600,11 @@ def _seed_params(spec: LangSpec, sf: SourceFile, lineno: int, text: str, env: di
     assert spec.param_sources is not None
     for m in spec.param_sources.finditer(text):
         groups = m.groups()
+        if sf.language == "scala":
+            if not re.search(r"\bAction\b", text):  # Play route parameters; other defs are helpers
+                return
+            env[groups[0]] = _Var(f"route parameter '{groups[0]}' ({groups[1]})", lineno, frozenset(), text.strip()[:200])
+            continue
         if sf.language == "rust":
             name, typ = groups[0] or groups[2], groups[1] or groups[3]
             if INT_TYPES.search(typ or ""):
@@ -580,8 +632,21 @@ def _seed_params(spec: LangSpec, sf: SourceFile, lineno: int, text: str, env: di
                     env.setdefault(parts[-1], _Var(f"action parameter '{parts[-1]}'", lineno, frozenset(), text.strip()[:200]))
 
 
-def _tainted_vars(stmt: str, env: dict[str, _Var]) -> dict[str, _Var]:
-    return {v: t for v, t in env.items() if _var_regex(v).search(stmt)}
+_STRING_LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"')
+_INTERPOLATION = re.compile(r"\$\{[^}]*\}|\$[A-Za-z_]\w*")
+
+
+def _strip_literal_text(text: str) -> str:
+    """Blank plain text inside string literals, keeping `$name` / `${expr}` interpolations.
+
+    A word such as `id` in `"... WHERE id = $n"` is not a use of the variable `id`.
+    """
+    return _STRING_LITERAL.sub(lambda m: '"' + " ".join(_INTERPOLATION.findall(m.group(0))) + '"', text)
+
+
+def _tainted_vars(stmt: str, env: dict[str, _Var], interp: bool = False) -> dict[str, _Var]:
+    hay = _strip_literal_text(stmt) if interp else stmt
+    return {v: t for v, t in env.items() if _var_regex(v, interp).search(hay)}
 
 
 def _sanitizer_classes(text: str, spec: LangSpec) -> frozenset[str]:
@@ -598,8 +663,9 @@ def _taint_in(text: str, spec: LangSpec, env: dict[str, _Var]) -> _Var | None:
     m = spec.sources.search(text)
     if m:
         found.append(_Var(m.group(0), 0, frozenset(), text.strip()))
+    var_hay = _strip_literal_text(text) if spec.interp else text
     for v, t in env.items():
-        if _var_regex(v).search(text):
+        if _var_regex(v, spec.interp).search(var_hay):
             found.append(t)
     if not found:
         return None
