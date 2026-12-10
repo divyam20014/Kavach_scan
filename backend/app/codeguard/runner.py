@@ -259,7 +259,7 @@ class CodeGuardRunner(RepoScanRunner):
                 return None
             if shallow:
                 history_note = "repository clone is shallow: only the fetched commits can be analysed"
-            argv = [git_exe, *GIT_SAFE_FLAGS, "-C", str(repo_path), *gitlog.LOG_ARGS, f"--max-count={profile.git_history_max_commits}"]
+            argv = [git_exe, *GIT_SAFE_FLAGS, "-C", str(repo_path), *gitlog.LOG_ARGS, f"--max-count={profile.git_history_max_commits + 1}"]  # one extra commit makes truncation detectable
             result = ctx.run_process(argv, allowed_executables=[git_exe], timeout=240, max_output_bytes=GIT_LOG_MAX_BYTES,
                                      extra_env=dict(GIT_ENV))
             if result.exit_code != 0:
@@ -280,7 +280,8 @@ class CodeGuardRunner(RepoScanRunner):
         result: engine.ScanResult | None = None
         try:
             result = engine.run_scan(repo_path, profile.engines, checkpoint=ctx.checkpoint, catalog=self.cve_catalog,
-                                     git_log=git_log, rules=rules, on_stage=on_stage, exclude=tuple(profile.exclude_paths))
+                                     git_log=git_log, rules=rules, on_stage=on_stage, exclude=tuple(profile.exclude_paths),
+                                     git_history_max_commits=profile.git_history_max_commits)
         except JobStop as exc:
             stop = exc
             ctx.emit("partial", f"CodeGuard stopped early ({exc}); partial results are not persisted", level="warning")

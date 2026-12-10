@@ -43,7 +43,8 @@ class HistoryResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def analyze(log_text: str, head_fingerprints: set[str] | None = None) -> HistoryResult:
+def analyze(log_text: str, head_fingerprints: set[str] | None = None,
+            max_commits: int = MAX_COMMITS) -> HistoryResult:
     head = head_fingerprints or set()
     res = HistoryResult()
     commit: Commit | None = None
@@ -61,9 +62,12 @@ def analyze(log_text: str, head_fingerprints: set[str] | None = None) -> History
             if len(parts) >= 4:
                 commit = Commit(parts[0], parts[1], parts[2], parts[3])
                 res.commits_scanned += 1
-                if res.commits_scanned > MAX_COMMITS:
+                if res.commits_scanned > max_commits:
+                    res.commits_scanned = max_commits  # the extra commit only proves that older ones were left out
                     res.truncated = True
-                    res.warnings.append(f"history truncated at {MAX_COMMITS} commits")
+                    res.warnings.append(
+                        f"history truncated: only the {max_commits} most recent commits were analysed; "
+                        "credentials or removed access controls in older commits were not checked")
                     break
             continue
         if commit is None:

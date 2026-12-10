@@ -600,6 +600,8 @@ class _LexAnalyzer:
                 out.extend(self._play(sf))
             elif sf.language == "swift":
                 out.extend(self._vapor(sf))
+            elif sf.language in ("c", "c++"):
+                out.extend(self._cpp(sf))
         return out
 
     # -- shared evidence on a handler body
@@ -1439,6 +1441,76 @@ class _LexAnalyzer:
                 r.auth_evidence.append("handler requires an authenticated user (req.auth.require)")
             if re.search(r"req\.auth\.(require|get)\([^)]*\)\.(id|userID)|\buser\.id\b", body) and not r.owner_evidence:
                 r.owner_evidence = "handler reads the authenticated user"
+            out.append(r)
+        return out
+
+    def _cpp(self, sf: SourceFile) -> list[_Route]:
+        """cpp-httplib (`svr.Get("/x", ...)`), Crow (`CROW_ROUTE(app, "/x")`) and Drogon (`ADD_METHOD_TO`)."""
+        t = sf.text
+        is_httplib, is_crow, is_drogon = "httplib" in t, "CROW_ROUTE" in t, "ADD_METHOD_TO" in t
+        if not (is_httplib or is_crow or is_drogon):
+            return []
+        out: list[_Route] = []
+        lines = t.splitlines()
+        # a global gate declared in the same file: Crow auth middleware, httplib pre-routing handler
+        global_auth: list[str] = []
+        gm = re.search(r"crow::App\s*<([^>]*)>", t)
+        if gm and _GO_AUTH.search(gm.group(1)):
+            global_auth.append(f"crow::App<{gm.group(1).strip()[:40]}> middleware")
+        pm = re.search(r"set_pre_routing_handler\s*\(([^;]*)", t)
+        if pm and re.search(r"(?i)authoriz|api.?key|token|bearer|auth", pm.group(1)):
+            global_auth.append("httplib pre-routing handler checks credentials")
+        for i, line in enumerate(lines):
+            r: _Route | None = None
+            hm = re.search(r"\b\w+\s*(?:\.|->)\s*(Get|Post|Put|Patch|Delete)\(\s*(?:R\"\(([^)]*)\)\"|\"([^\"]*)\")\s*,", line) \
+                if is_httplib else None
+            cm = re.search(r"CROW_ROUTE\(\s*\w+\s*,\s*\"([^\"]*)\"\s*\)([^;]*)", line) if is_crow else None
+            dm = re.search(r"ADD_METHOD_TO\(\s*(?:\w+::)*(\w+)::(\w+)\s*,\s*\"([^\"]*)\"\s*,([^)]*)\)", line) if is_drogon else None
+            if hm:
+                path = hm.group(2) or hm.group(3)
+                r = _Route(hm.group(1).upper(), path, "cpp-httplib", sf.path, i + 1, "lambda/handler")
+                r.params = ["capture"] if "(" in path else []
+                body = _brace_region(lines, i)
+            elif cm:
+                path = cm.group(1)
+                meths = re.findall(r"\"(\w+)\"_method", cm.group(2)) or re.findall(r"HTTPMethod::(\w+)", cm.group(2)) or ["GET"]
+                r = _Route("/".join(m.upper() for m in meths), re.sub(r"<(?:int|uint|double|string|path)>", ":param", path),
+                           "crow", sf.path, i + 1, "lambda/handler")
+                r.params = ["param"] if "<" in path else []
+                body = _brace_region(lines, i)
+            elif dm:
+                ctrl, fn, path, rest = dm.groups()
+                methods = re.findall(r"\b(Get|Post|Put|Patch|Delete)\b", rest) or ["GET"]
+                r = _Route("/".join(m.upper() for m in methods), re.sub(r"\{\d+\}", ":param", path), "drogon",
+                           sf.path, i + 1, f"{ctrl}::{fn}")
+                r.params = ["param"] if "{" in path else []
+                for fl in re.findall(r"\"([^\"]+)\"", rest):
+                    if _GO_AUTH.search(fl):
+                        r.auth_evidence.append(f"Drogon filter {fl[:40]}")
+                    elif _GO_ROLE.search(fl):
+                        r.role_evidence = f"Drogon filter {fl[:40]}"
+                body = ""
+                for f in self.files:
+                    if f.language not in ("c", "c++"):
+                        continue
+                    fl_lines = f.text.splitlines()
+                    di = next((k for k, ln in enumerate(fl_lines)
+                               if re.search(rf"\b{re.escape(ctrl)}::{re.escape(fn)}\s*\(", ln) and not ln.rstrip().endswith(";")), None)
+                    if di is not None:
+                        body = _brace_region(fl_lines, di)
+                        r.handler = f"{ctrl}::{fn} ({f.path}:{di + 1})"
+                        break
+                else:
+                    r.notes.append("handler function not found in the uploaded source")
+            if r is None:
+                continue
+            r.auth_evidence.extend(global_auth)
+            self._body_evidence(r, body)
+            if re.search(r"(?i)get_header_value\(\s*\"(authorization|x-api-key)|has_header\(\s*\"(authorization|x-api-key)|"
+                         r"get_header\(\s*\"(authorization|x-api-key)|req\.get_header_value\(\"Cookie", body):
+                r.auth_evidence.append("handler checks the Authorization/API-key header")
+            if re.search(r"(?i)multipart|has_file|get_file_value|\bfiles\b", body):
+                r.notes.append("file-upload")
             out.append(r)
         return out
 

@@ -50,7 +50,7 @@ RULE_ENGINE = {"cryptography": "sast", "injection": "sast", "deserialization": "
 LIMITATIONS = [
     "Static analysis only: nothing is executed, so findings are leads with evidence, never proof of exploitability; confidence is never reported as 'confirmed'.",
     "Full interprocedural taint tracking is Python-only and resolves calls by name (unique definitions, self.method, imported names); ambiguous names are left unresolved rather than guessed.",
-    "JavaScript/TypeScript, Java, Kotlin, C#, PHP, Go, Ruby, Rust, Swift, Scala, Objective-C and C/C++ use lexical analysis (no AST or call graph): within one function, plus one call level into a function whose name is defined exactly once and is in the same directory or imported by the caller; findings there are capped at 'potential' confidence.",
+    "JavaScript/TypeScript, Java, Kotlin, C#, PHP, Go, Ruby, Rust, Swift, Scala, Objective-C and C/C++ use lexical analysis (no AST or call graph): within one function, plus up to four call levels into functions whose names are defined exactly once and are in the same directory or imported by the caller; findings there are capped at 'potential' confidence.",
     "Authentication/authorization verdicts only see controls expressed in the repository; gateways, proxies, ORM row-level security and runtime policy are invisible and are reported as 'none-detected', never as 'absent'.",
     "Unsupported source languages (Dart, Lua, Perl, Groovy, Elixir, Haskell, Clojure, ...) are listed in coverage and are not analysed.",
     "Dependency results depend entirely on the advisory catalog the operator imported; there is no bundled or auto-downloaded database.",
@@ -78,8 +78,10 @@ class ScanResult:
 
 class _Ctx:
     def __init__(self, inv: Inventory, checkpoint: Callable[[], None], rules: tuple[Rule, ...],
-                 catalog: Any, git_log: Callable[[], str | None] | None) -> None:
+                 catalog: Any, git_log: Callable[[], str | None] | None,
+                 git_history_max_commits: int = gitlog.MAX_COMMITS) -> None:
         self.inv = inv
+        self.git_history_max_commits = git_history_max_commits
         self.checkpoint = checkpoint
         self.rules = rules
         self.catalog = catalog
@@ -188,7 +190,7 @@ def _run_git(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
         st.warnings.append("git log could not be read; history analysis skipped.")
         return []
     ctx.secrets_result()
-    res = gitlog.analyze(text, set(ctx.secret_fps))
+    res = gitlog.analyze(text, set(ctx.secret_fps), max_commits=ctx.git_history_max_commits)
     st.warnings.extend(res.warnings)
     st.files_analyzed = res.commits_scanned
     return res.findings
@@ -204,11 +206,12 @@ RUNNERS: dict[str, Callable[[_Ctx, EngineStatus], list[EngineFinding]]] = {
 def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES, *,
              checkpoint: Callable[[], None] = lambda: None, catalog: Any = None,
              git_log: Callable[[], str | None] | None = None, rules: tuple[Rule, ...] = RULES,
-             on_stage: Callable[[str], None] = lambda _s: None, exclude: tuple[str, ...] = ()) -> ScanResult:
+             on_stage: Callable[[str], None] = lambda _s: None, exclude: tuple[str, ...] = (),
+             git_history_max_commits: int = gitlog.MAX_COMMITS) -> ScanResult:
     on_stage("inventory")
     inv = build_inventory(root, checkpoint=checkpoint, exclude=exclude)
     res = ScanResult(inventory=inv)
-    ctx = _Ctx(inv, checkpoint, tuple(r for r in rules if r.enabled), catalog, git_log)
+    ctx = _Ctx(inv, checkpoint, tuple(r for r in rules if r.enabled), catalog, git_log, git_history_max_commits)
     raw: list[EngineFinding] = []
     for name in engines:
         if name not in RUNNERS:

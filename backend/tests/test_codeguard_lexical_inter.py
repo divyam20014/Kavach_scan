@@ -188,3 +188,50 @@ def test_promise_all_is_not_a_sql_sink(tmp_path: Path) -> None:
            "  await Promise.all(ids.map((i) => load(i)));\n  await db.all('select ' + ids);\n});\n")
     got = [(f.extra["vuln_class"], f.line) for f in _scan(tmp_path, {"a.js": src})]
     assert got == [("sql_injection", 4)]
+
+
+def _chain(depth: int) -> str:
+    """handler -> f1 -> f2 -> ... -> f<depth> (the last one holds the SQL sink)."""
+    parts = []
+    for i in range(1, depth + 1):
+        if i == depth:
+            parts.append(f"function f{i}(db, v) {{\n  return db.query(\"select \" + v);\n}}\n")
+        else:
+            parts.append(f"function f{i}(db, v) {{\n  return f{i + 1}(db, v);\n}}\n")
+    parts.append("app.get('/c', (req, res) => {\n  const q = req.query.q;\n  f1(db, q);\n});\n")
+    return "".join(parts)
+
+
+def test_a_chain_of_calls_is_followed_and_the_trace_shows_every_hop(tmp_path: Path) -> None:
+    findings = _scan(tmp_path, {"a.js": _chain(3)})
+    inter = [f for f in findings if f.extra["interprocedural"] == "true"]
+    assert [(f.extra["vuln_class"], f.line) for f in inter] == [("sql_injection", 8)]
+    calls = [s.description for s in inter[0].trace if s.kind == "call"]
+    assert all(any(f"f{i}()" in c for c in calls) for i in (1, 2, 3))  # the call at the handler and both inner hops
+    assert inter[0].trace[0].kind == "source" and inter[0].trace[-1].kind == "sink"
+
+
+def test_call_chains_beyond_the_depth_limit_are_not_followed_and_recursion_terminates(tmp_path: Path) -> None:
+    assert _inter(_scan(tmp_path, {"a.js": _chain(4)})) == [("sql_injection", "a.js", 11)]  # handler -> f1 -> f2 -> f3 -> f4: 4 calls
+    d = tmp_path / "deep"
+    d.mkdir()
+    assert _inter(_scan(d, {"a.js": _chain(5)})) == []  # 5 calls from the handler to the sink: beyond the limit
+    r = tmp_path / "rec"
+    r.mkdir()
+    recursive = (
+        "function a(db, v) {\n  return b(db, v);\n}\nfunction b(db, v) {\n  a(db, v);\n  return db.query('x' + v);\n}\n"
+        "app.get('/r', (req, res) => {\n  const q = req.query.q;\n  a(db, q);\n});\n"
+    )
+    assert _inter(_scan(r, {"a.js": recursive})) == [("sql_injection", "a.js", 6)]
+
+
+def test_command_line_and_environment_sources_are_low_severity_and_labelled(tmp_path: Path) -> None:
+    """Found on real npm code: CLI/build scripts reading a file named by process.argv are operator input."""
+    cli = "const fs = require('fs');\nconst data = fs.readFileSync(process.argv[2], 'utf8');\n"
+    web = "app.get('/f', (req, res) => {\n  const d = fs.readFileSync(req.query.file);\n});\n"
+    (tmp_path / "cli.js").write_text(cli, encoding="utf-8")
+    (tmp_path / "web.js").write_text(web, encoding="utf-8")
+    by_path = {f.path: f for f in analyze(build_inventory(tmp_path).files)}
+    assert by_path["cli.js"].severity == "low" and by_path["cli.js"].extra["source_kind"] == "cli"
+    assert "operator controls" in by_path["cli.js"].explanation
+    assert by_path["web.js"].severity == "medium" and by_path["web.js"].extra["source_kind"] == "http"

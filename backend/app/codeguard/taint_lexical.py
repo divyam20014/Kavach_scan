@@ -762,7 +762,7 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
     return False
 
 
-# --------------------------------------------------------------- one-hop interprocedural summaries
+# ---------------------------------------------------------------- call-chain interprocedural summaries
 # A function whose name is defined exactly once (per language) gets a summary: which sinks each of
 # its parameters reaches inside its own body. A call that passes a tainted value for such a
 # parameter is reported at the callee's sink with the call in the trace. Calls are resolved by name
@@ -774,6 +774,7 @@ _NOT_FUNC_NAMES = frozenset({"if", "for", "while", "switch", "catch", "return", 
                              "using", "lock", "foreach", "else", "do", "typeof"})
 _SKIP_PARAMS = frozenset({"self", "this", "cls", "_"})
 MAX_SUMMARY_LINES = 400
+MAX_CALL_DEPTH = 4  # call levels followed (summary rounds); the call site in the caller adds none
 
 
 @dataclass(frozen=True)
@@ -783,6 +784,7 @@ class _SinkReach:
     line: int
     desc: str
     code: str
+    hops: tuple[TraceStep, ...] = ()  # steps between the callee's parameter and the sink
 
 
 @dataclass
@@ -875,24 +877,36 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
             end = starts[k + 1][0] - 1 if k + 1 < len(starts) else len(lines)
             if params and end - lineno <= MAX_SUMMARY_LINES:
                 defs.setdefault((sf.language, name), []).append((sf, spec, lines, lineno, end, params))
+    unique = {k: v[0] for k, v in defs.items() if len(v) == 1}  # ambiguous names are not resolved
     out: dict[tuple[str, str], _FuncSummary] = {}
-    for (language, name), items in defs.items():
-        if len(items) != 1:  # ambiguous names are not resolved
-            continue
-        checkpoint()
-        sf, spec, lines, lineno, end, params = items[0]
-        body = "\n".join([""] * (lineno - 1) + lines[lineno - 1:end])
-        synth = SourceFile(sf.path, language, body, len(body))
-        reach: dict[str, list[_SinkReach]] = {}
-        for f in _analyze_file(synth, spec, seed_params=tuple(params)):
-            pm = re.match(r"untrusted input: parameter '([^']+)'", f.trace[0].description)
-            if pm is None or pm.group(1) not in params:
-                continue
-            sink = f.trace[-1]
-            reach.setdefault(pm.group(1), []).append(
-                _SinkReach(str(f.extra["vuln_class"]), f.path, f.line, sink.description.split(" receives")[0], f.code))
-        if reach:
-            out[(language, name)] = _FuncSummary(name, sf.path, lineno, tuple(params), reach)
+    # Round 1 sees only sinks inside each body; every further round also resolves calls with the
+    # previous round's summaries, so a chain of N calls needs N rounds. Stop when nothing changes.
+    for _round in range(MAX_CALL_DEPTH):
+        inter = _Inter(out) if out else None
+        nxt: dict[tuple[str, str], _FuncSummary] = {}
+        for (language, name), (sf, spec, lines, lineno, end, params) in unique.items():
+            checkpoint()
+            body = "\n".join([""] * (lineno - 1) + lines[lineno - 1:end])
+            synth = SourceFile(sf.path, language, body, len(body))
+            reach: dict[str, dict[tuple[str, str, int], _SinkReach]] = {}
+            for f in _analyze_file(synth, spec, seed_params=tuple(params), inter=inter):
+                pm = re.match(r"untrusted input: parameter '([^']+)'", f.trace[0].description)
+                if pm is None or pm.group(1) not in params:
+                    continue
+                sink = f.trace[-1]
+                key = (str(f.extra["vuln_class"]), f.path, f.line)
+                reach.setdefault(pm.group(1), {}).setdefault(key, _SinkReach(
+                    key[0], f.path, f.line, sink.description.split(" receives")[0], f.code, tuple(f.trace[1:-1])))
+            if reach:
+                nxt[(language, name)] = _FuncSummary(
+                    name, sf.path, lineno, tuple(params), {p: list(v.values()) for p, v in reach.items()})
+        unchanged = (
+            {k: sum(len(v) for v in x.reach.values()) for k, x in nxt.items()}
+            == {k: sum(len(v) for v in x.reach.values()) for k, x in out.items()}
+        )
+        out = nxt
+        if unchanged:
+            break
     return out
 
 
@@ -941,6 +955,23 @@ class _Inter:
         return out
 
 
+_CLI_ORIGIN = re.compile(r"\bargv\b|\bARGV\b|\bos\.Args\b|\benv::args\b|\bCommandLine\.arguments\b|\bNSProcessInfo\b|"
+                         r"\bProcessInfo\b|\bprocess\.env\b")
+_CLI_NOTE = (" The value comes from the command line or process environment, which the operator controls: this is only "
+             "exploitable where an attacker can influence how the program is invoked (setuid tools, wrapper scripts, "
+             "CI jobs), so it is reported as low severity.")
+
+
+def _source_kind(origin: str) -> str:
+    return "cli" if _CLI_ORIGIN.search(origin) else "http"
+
+
+def _severity(spec: dict[str, object], kind: str) -> str:
+    if kind == "cli":
+        return "low"
+    return str(spec["severity"]) if str(spec["severity"]) != "high" else "medium"
+
+
 def _finding_inter(sf: SourceFile, summ: _FuncSummary, pname: str, r: _SinkReach, t: _Var, lineno: int,
                    raw: str) -> EngineFinding:
     spec = VULN_CLASSES[r.vuln]
@@ -949,21 +980,22 @@ def _finding_inter(sf: SourceFile, summ: _FuncSummary, pname: str, r: _SinkReach
         steps.append(TraceStep(sf.path, lineno, "propagation", "value flows through local variables in this function"))
     steps.append(TraceStep(sf.path, lineno, "call", f"tainted value is passed to {summ.name}() as parameter '{pname}'",
                            raw[:200]))
+    steps.extend(r.hops)
     steps.append(TraceStep(r.path, r.line, "sink", f"{r.desc} receives the tainted parameter '{pname}'", r.code[:200]))
     return EngineFinding(
         rule_id=str(spec["rule"]).replace("-PY-", "-LX-"), engine="injection", title=str(spec["title"]),
         message=(f"{spec['title']}: {t.origin} is passed to {summ.name}() and its parameter '{pname}' reaches {r.desc} "
-                 "(lexical, one-hop interprocedural analysis)."),
-        severity=str(spec["severity"]) if str(spec["severity"]) != "high" else "medium",
+                 "(lexical, call-chain interprocedural analysis)."),
+        severity=_severity(spec, _source_kind(t.origin)),
         confidence="potential", path=r.path, line=r.line, cwe=list(spec["cwe"]),
         owasp=list(spec["owasp"]), category=str(spec["category"]), code=r.code[:200], trace=steps,
         remediation=str(spec["fix"]), secure_example=str(spec["example"]), impact=str(spec["impact"]),
         explanation=(f"{t.origin} is read at {sf.path}:{t.line or lineno} and passed to {summ.name}() at line {lineno}; "
                      f"inside {summ.name}() ({summ.path}:{summ.line}) parameter '{pname}' reaches {r.desc} at line "
                      f"{r.line} with no sanitiser for {r.vuln.replace('_', ' ')} recognised on either side. Calls are "
-                     "resolved by name (unique definitions only) and only one call level is followed: treat as a lead "
-                     "to verify."),
-        extra={"vuln_class": r.vuln, "source_kind": "http", "interprocedural": "true", "analysis": "lexical",
+                     f"resolved by name (unique definitions only) and at most {MAX_CALL_DEPTH} call levels are followed: "
+                     "treat as a lead to verify." + (_CLI_NOTE if _source_kind(t.origin) == "cli" else "")),
+        extra={"vuln_class": r.vuln, "source_kind": _source_kind(t.origin), "interprocedural": "true", "analysis": "lexical",
                "function": summ.name},
         anchor=f"{r.vuln}|inter|{summ.name}|{pname}|{r.code.strip()[:120]}",
     )
@@ -978,14 +1010,14 @@ def _finding(sf: SourceFile, sk: LexSink, t: _Var, lineno: int, code: str) -> En
     return EngineFinding(
         rule_id=str(spec["rule"]).replace("-PY-", "-LX-"), engine="injection", title=str(spec["title"]),
         message=f"{spec['title']}: {t.origin} reaches {sk.desc} (lexical, intraprocedural analysis).",
-        severity=str(spec["severity"]) if str(spec["severity"]) != "high" else "medium",
+        severity=_severity(spec, _source_kind(t.origin)),
         confidence="potential", path=sf.path, line=lineno, cwe=list(spec["cwe"]),
         owasp=list(spec["owasp"]), category=str(spec["category"]), code=code[:200], trace=steps,
         remediation=str(spec["fix"]), secure_example=str(spec["example"]), impact=str(spec["impact"]),
         explanation=(f"{t.origin} is read at {sf.path}:{t.line or lineno} and used by {sk.desc} at line {lineno} with no "
                      f"sanitiser for {sk.vuln.replace('_', ' ')} recognised in between. This language uses lexical analysis "
-                     "(no AST/call graph): treat as a lead to verify."),
-        extra={"vuln_class": sk.vuln, "source_kind": "http", "interprocedural": "false", "analysis": "lexical",
+                     "(no AST/call graph): treat as a lead to verify." + (_CLI_NOTE if _source_kind(t.origin) == "cli" else "")),
+        extra={"vuln_class": sk.vuln, "source_kind": _source_kind(t.origin), "interprocedural": "false", "analysis": "lexical",
                "function": ""},
         anchor=f"{sk.vuln}|{t.origin}|{code.strip()[:120]}",
     )
