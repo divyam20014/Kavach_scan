@@ -602,6 +602,32 @@ class _LexAnalyzer:
                 out.extend(self._vapor(sf))
             elif sf.language in ("c", "c++"):
                 out.extend(self._cpp(sf))
+            elif sf.language == "objective-c":
+                out.extend(self._objc(sf))
+        return out
+
+    def _objc(self, sf: SourceFile) -> list[_Route]:
+        """GCDWebServer: `[server addHandlerForMethod:@"GET" path:@"/x" ...]` and `addGETHandlerForPath:`."""
+        t = sf.text
+        if "GCDWebServer" not in t:
+            return []
+        lines = t.splitlines()
+        global_auth = ["GCDWebServer authentication configured"] if re.search(
+            r"GCDWebServerOption_AuthenticationMethod|GCDWebServerOption_AuthenticationAccounts", t) else []
+        out: list[_Route] = []
+        for i, line in enumerate(lines):
+            m = re.search(r"addHandlerForMethod:\s*@\"(\w+)\"\s*path:\s*@\"([^\"]*)\"", line) \
+                or re.search(r"add(GET|POST|PUT|DELETE)HandlerForPath:\s*@\"([^\"]*)\"", line)
+            if not m:
+                continue
+            r = _Route(m.group(1).upper(), m.group(2), "gcdwebserver", sf.path, i + 1, "block")
+            r.params = ["capture"] if re.search(r"pathRegex|\(\.\*\)|\(\[", line) else []
+            r.auth_evidence.extend(global_auth)
+            body = _brace_region(lines, i)
+            self._body_evidence(r, body)
+            if re.search(r"headers\[@\"Authorization\"\]|valueForHTTPHeaderField:\s*@\"Authorization\"", body):
+                r.auth_evidence.append("handler checks the Authorization header")
+            out.append(r)
         return out
 
     # -- shared evidence on a handler body
@@ -1448,7 +1474,8 @@ class _LexAnalyzer:
         """cpp-httplib (`svr.Get("/x", ...)`), Crow (`CROW_ROUTE(app, "/x")`) and Drogon (`ADD_METHOD_TO`)."""
         t = sf.text
         is_httplib, is_crow, is_drogon = "httplib" in t, "CROW_ROUTE" in t, "ADD_METHOD_TO" in t
-        if not (is_httplib or is_crow or is_drogon):
+        is_pistache, is_oatpp = "Routes::" in t, "ENDPOINT(" in t
+        if not (is_httplib or is_crow or is_drogon or is_pistache or is_oatpp):
             return []
         out: list[_Route] = []
         lines = t.splitlines()
@@ -1502,6 +1529,34 @@ class _LexAnalyzer:
                         break
                 else:
                     r.notes.append("handler function not found in the uploaded source")
+            pim = re.search(r"Routes::(Get|Post|Put|Patch|Delete)\(\s*\w+\s*,\s*\"([^\"]*)\"\s*,\s*"
+                            r"Routes::bind\(\s*&\s*(?:\w+::)*(\w+)::(\w+)", line) if is_pistache and r is None else None
+            om = re.search(r"\bENDPOINT\(\s*\"(\w+)\"\s*,\s*\"([^\"]*)\"\s*,\s*(\w+)([^{]*)", line) \
+                if is_oatpp and r is None else None
+            if pim:
+                verb, path, ctrl, fn = pim.groups()
+                r = _Route(verb.upper(), path, "pistache", sf.path, i + 1, f"{ctrl}::{fn}")
+                r.params = re.findall(r":(\w+)", path)
+                body = ""
+                for f in self.files:
+                    if f.language not in ("c", "c++"):
+                        continue
+                    fl_lines = f.text.splitlines()
+                    di = next((k for k, ln in enumerate(fl_lines)
+                               if re.search(rf"\b{re.escape(ctrl)}::{re.escape(fn)}\s*\(", ln) and not ln.rstrip().endswith(";")), None)
+                    if di is not None:
+                        body = _brace_region(fl_lines, di)
+                        r.handler = f"{ctrl}::{fn} ({f.path}:{di + 1})"
+                        break
+                else:
+                    r.notes.append("handler function not found in the uploaded source")
+            elif om:
+                path = re.sub(r"\{(\w+)\}", r":\1", om.group(2))
+                r = _Route(om.group(1).upper(), path, "oatpp", sf.path, i + 1, om.group(3))
+                r.params = re.findall(r"\{(\w+)\}", om.group(2))
+                body = _brace_region(lines, i)
+                if re.search(r"\bAUTHORIZATION\(|\bBEARER_AUTH|\bBASIC_AUTH", line + body):
+                    r.auth_evidence.append("Oat++ AUTHORIZATION parameter on the endpoint")
             if r is None:
                 continue
             r.auth_evidence.extend(global_auth)

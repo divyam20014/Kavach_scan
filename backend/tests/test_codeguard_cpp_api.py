@@ -95,3 +95,61 @@ def test_drogon_filters_and_controller_implementation(tmp_path: Path) -> None:
 def test_non_http_cpp_code_yields_no_routes(tmp_path: Path) -> None:
     src = 'int main() {\n  cache.Get("/not-a-route", 1);\n  return 0;\n}\n'
     assert _eps(tmp_path, {"a.cpp": src}) == {}
+
+
+PISTACHE = """#include <pistache/endpoint.h>
+void StatsEndpoint::setupRoutes() {
+  Routes::Get(router, "/ready", Routes::bind(&StatsEndpoint::ready, this));
+  Routes::Post(router, "/users/:id", Routes::bind(&StatsEndpoint::update, this));
+}
+void StatsEndpoint::update(const Rest::Request& req, Http::ResponseWriter res) {
+  auto h = req.headers().tryGet<Http::Header::Authorization>();
+  if (!h) { res.send(Http::Code::Unauthorized); return; }
+}
+"""
+
+OATPP = """class UserController : public oatpp::web::server::api::ApiController {
+  ENDPOINT("GET", "/users/{id}", getUser, PATH(Int32, id)) {
+    return createResponse(Status::CODE_200, "x");
+  }
+  ENDPOINT("POST", "/admin", admin, AUTHORIZATION(std::shared_ptr<DefaultBasicAuthorizationObject>, authObject)) {
+    return createResponse(Status::CODE_200, "x");
+  }
+};
+"""
+
+OBJC = """#import "GCDWebServer.h"
+void setup(GCDWebServer *server) {
+  [server addHandlerForMethod:@"GET" path:@"/status" requestClass:[GCDWebServerRequest class]
+        processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
+    return [GCDWebServerDataResponse responseWithText:@"ok"];
+  }];
+  [server addHandlerForMethod:@"POST" path:@"/items" requestClass:[GCDWebServerDataRequest class]
+        processBlock:^GCDWebServerResponse *(GCDWebServerRequest *request) {
+    NSString *a = [request.headers objectForKey:@"x"];
+    return nil;
+  }];
+}
+"""
+
+
+def test_pistache_routes_with_handler_body(tmp_path: Path) -> None:
+    eps = _eps(tmp_path, {"s.cpp": PISTACHE})
+    assert set(eps) == {("GET", "/ready"), ("POST", "/users/:id")}
+    assert all(e.framework == "pistache" for e in eps.values())
+    assert "StatsEndpoint::update" in eps[("POST", "/users/:id")].handler
+
+
+def test_oatpp_endpoints_and_authorization_parameter(tmp_path: Path) -> None:
+    eps = _eps(tmp_path, {"c.cpp": OATPP})
+    assert set(eps) == {("GET", "/users/:id"), ("POST", "/admin")}
+    assert eps[("POST", "/admin")].auth == "required"
+    assert eps[("GET", "/users/:id")].auth == "none-detected"
+
+
+def test_objc_gcdwebserver_routes(tmp_path: Path) -> None:
+    eps = _eps(tmp_path, {"S.m": OBJC})
+    assert set(eps) == {("GET", "/status"), ("POST", "/items")}
+    assert all(e.framework == "gcdwebserver" for e in eps.values())
+    assert eps[("GET", "/status")].auth == "public"  # health-style path
+    assert eps[("POST", "/items")].auth == "none-detected"
