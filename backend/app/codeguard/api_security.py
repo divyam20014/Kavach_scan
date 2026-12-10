@@ -430,6 +430,81 @@ _GO_ROLE = re.compile(r"(?i)admin|role|permission|rbac|casbin|policy|scope")
 _RAILS_AUTH = re.compile(
     r"(?i)authenticat|login_required|require_login|require_user|require_auth|authorize|current_user|verify_jwt|check_auth|ensure_auth|doorkeeper")
 _RAILS_ROLE = re.compile(r"(?i)admin|role|permission|staff|superuser|moderator|policy|ability")
+_RUST_ATTR = re.compile(r"#\[\s*(?:\w+::)?(get|post|put|patch|delete|head)\s*\(\s*\"([^\"]*)\"")
+_RUST_AUTH_TYPE = re.compile(
+    r":\s*&?(?:\w+::)*(AuthUser|AuthenticatedUser|CurrentUser|LoggedInUser|User|Claims|Jwt\w*|Identity|Session\w*|BearerAuth|"
+    r"ApiKey\w*|Auth\w*|Admin\w*|Staff\w*)\s*[,)]|Extension\s*<\s*(?:\w+::)*(Auth\w*|\w*User|Claims|Identity)\b")
+_RUST_ROLE_TYPE = re.compile(r"(?i):\s*&?(?:\w+::)*(Admin\w*|Staff\w*|Moderator\w*|Role\w*|Superuser\w*)\s*[,)]")
+
+
+def _rust_skip_str(text: str, i: int) -> int:
+    """Index just past the string literal that opens at text[i]."""
+    j = i + 1
+    while j < len(text) and text[j] != '"':
+        j += 2 if text[j] == "\\" else 1
+    return j + 1
+
+
+def _rust_chain_end(text: str, start: int) -> int:
+    """End of a method-call chain: the `;` or unmatched closer that terminates the expression."""
+    depth = 0
+    i = start
+    while i < len(text):
+        ch = text[i]
+        if ch == '"':
+            i = _rust_skip_str(text, i)
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth < 0:
+                return i
+        elif ch == ";" and depth == 0:
+            return i
+        i += 1
+    return len(text)
+
+
+def _rust_calls(text: str) -> list[tuple[str, str, int]]:
+    """Top-level `.name(args)` calls of a chain as (name, args, offset)."""
+    out: list[tuple[str, str, int]] = []
+    i, n, depth = 0, len(text), 0
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            i = _rust_skip_str(text, i)
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "." and depth == 0:
+            m = re.match(r"\.\s*(\w+)\s*(?:::<[^>]*>)?\s*\(", text[i:])
+            if m:
+                k = s = i + m.end()
+                d = 1
+                while k < n and d:
+                    c = text[k]
+                    if c == '"':
+                        k = _rust_skip_str(text, k)
+                        continue
+                    if c in "([{":
+                        d += 1
+                    elif c in ")]}":
+                        d -= 1
+                    k += 1
+                out.append((m.group(1), text[s:k - 1], i))
+                i = k
+                continue
+        i += 1
+    return out
+
+
+def _rust_params(path: str) -> list[str]:
+    return [a or b or c for a, b, c in re.findall(r"\{(\w+)\}|(?<![\w:]):(\w+)|<(\w+)(?:\.\.)?>", path)]
+
+
 _SYMFONY = re.compile(r"(?:#\[|@)Route\(\s*['\"](?P<p>[^'\"]*)['\"](?P<rest>[^\]\)]*)")
 
 
@@ -516,6 +591,8 @@ class _LexAnalyzer:
                 out.extend(self._rails(sf))
             elif sf.language == "go":
                 out.extend(self._go(sf))
+            elif sf.language == "rust":
+                out.extend(self._rust(sf))
         return out
 
     # -- shared evidence on a handler body
@@ -1068,6 +1145,166 @@ class _LexAnalyzer:
                 r.notes.append("mass-assignment-pattern")
             out.append(r)
         return out
+
+    def _rust_handler(self, r: _Route, name: str) -> None:
+        """Attach the handler body and extractor/guard evidence from the function `name`."""
+        for f in self.files:
+            if f.language != "rust":
+                continue
+            fl = f.text.splitlines()
+            di = next((k for k, ln in enumerate(fl) if re.search(rf"\bfn\s+{re.escape(name)}\s*[<(]", ln)), None)
+            if di is None:
+                continue
+            end = di
+            while end < len(fl) - 1 and "{" not in fl[end] and end - di < 12:
+                end += 1
+            sig = " ".join(fl[di: end + 1])
+            r.handler = f"{name} ({f.path}:{di + 1})"
+            gm = _RUST_AUTH_TYPE.search(sig)
+            if gm:
+                r.auth_evidence.append(f"handler requires '{gm.group(1) or gm.group(2)}' extractor/request guard")
+            rm = _RUST_ROLE_TYPE.search(sig)
+            if rm:
+                r.role_evidence = r.role_evidence or f"handler requires '{rm.group(1)}' guard"
+            body = _brace_region(fl, end)
+            self._body_evidence(r, body)
+            if re.search(r"\bclaims\b|\buser\.(id|user_id)\b|\.sub\b|current_user", body) and not r.owner_evidence:
+                r.owner_evidence = "handler reads the authenticated user/claims"
+            if re.search(r"(?i)Multipart|TempFile|TempFile", sig + body):
+                r.notes.append("file-upload")
+            if re.search(r"reqwest::|ureq::|\bclient\.(get|post)\(", body):
+                r.notes.append("outbound-http")
+            return
+        r.notes.append("handler function not found in the uploaded source")
+
+    def _rust(self, sf: SourceFile) -> list[_Route]:
+        out: list[_Route] = []
+        if _RUST_ATTR.search(sf.text):
+            out.extend(self._rust_attr(sf))
+        if "Router" in sf.text and re.search(r"\.(route|nest|merge)\(", sf.text):
+            out.extend(self._rust_axum(sf))
+        return out
+
+    def _rust_attr(self, sf: SourceFile) -> list[_Route]:
+        """actix-web / Rocket attribute routes (`#[get("/x")] async fn h(...)`) with scope/mount prefixes."""
+        t = sf.text
+        lines = t.splitlines()
+        fw = "rocket" if "rocket" in t else ("actix-web" if "actix" in t else "rust-web")
+        mounts: dict[str, tuple[str, list[str]]] = {}
+        for m in re.finditer(r"\.mount\(\s*\"([^\"]*)\"\s*,\s*routes!\[([^\]]*)\]", t):
+            for nm in re.findall(r"(?:\w+::)*(\w+)", m.group(2)):
+                mounts[nm] = (m.group(1), [])
+        scopes = []
+        for m in re.finditer(r"scope\(\s*\"([^\"]*)\"\s*\)", t):
+            scopes.append((m.start(), _rust_chain_end(t, m.end()), m.group(1)))
+        for s_start, s_end, _prefix in scopes:
+            region = t[s_start:s_end]
+            for sm in re.finditer(r"\.service\(\s*(?:\w+::)*(\w+)\s*\)", region):
+                pos = s_start + sm.start()
+                encl = sorted(sc for sc in scopes if sc[0] <= pos < sc[1])
+                pre = "".join(sc[2] for sc in encl)
+                ev: list[str] = []
+                for sc in encl:
+                    ev.extend(f"scope wrap {w[:40]}" for w in re.findall(r"\.wrap\(([^;]*?)\)\s*(?:\.|$)", t[sc[0]:sc[1]])
+                              if _GO_AUTH.search(w))
+                mounts.setdefault(sm.group(1), (pre, ev))
+        out: list[_Route] = []
+        for i, line in enumerate(lines):
+            am = _RUST_ATTR.search(line)
+            if not am:
+                continue
+            fj = next((j for j in range(i, min(len(lines), i + 8)) if re.search(r"\bfn\s+\w+", lines[j])), None)
+            if fj is None:
+                continue
+            name = re.search(r"\bfn\s+(\w+)", lines[fj]).group(1)  # type: ignore[union-attr]
+            prefix, ev = mounts.get(name, ("", []))
+            path = _join_path(prefix, am.group(2))
+            r = _Route(am.group(1).upper(), path, fw, sf.path, i + 1, name)
+            r.params = _rust_params(am.group(2))
+            r.auth_evidence.extend(ev)
+            self._rust_handler(r, name)
+            out.append(r)
+        return out
+
+    def _rust_axum(self, sf: SourceFile) -> list[_Route]:
+        t = sf.text
+        out: list[_Route] = []
+        covered = 0
+        nested: set[str] = set()  # routers/functions mounted by .nest()/.merge(): reported with their prefix instead
+        for f in self.files:
+            if f.language == "rust":
+                for nm in re.finditer(r"\.(?:nest|merge)\(\s*(?:\"[^\"]*\"\s*,\s*)?(?:\w+::)*(\w+)\s*(?:\(\s*\))?\s*\)", f.text):
+                    nested.add(nm.group(1))
+        for m in re.finditer(r"Router(?:::<[^>]*>)?::new\(\)", t):
+            if m.start() < covered:
+                continue
+            owner = re.search(r"\blet\s+(?:mut\s+)?(\w+)[^=;]*=\s*$", t[max(0, m.start() - 80):m.start()])
+            fns = re.findall(r"\bfn\s+(\w+)", t[:m.start()])
+            if (owner and owner.group(1) in nested) or (not owner and fns and fns[-1] in nested):
+                continue
+            end = _rust_chain_end(t, m.end())
+            covered = end
+            out.extend(self._axum_chain(sf, t, m.end(), end, "", 0))
+        return out
+
+    def _axum_chain(self, sf: SourceFile, text: str, start: int, end: int, prefix: str, depth: int) -> list[_Route]:
+        routes: list[_Route] = []
+        for name, args, off in _rust_calls(text[start:end]):
+            line = text.count("\n", 0, start + off) + 1
+            if name == "route":
+                pm = re.match(r"\s*\"([^\"]*)\"\s*,(.*)$", args, re.S)
+                if not pm:
+                    continue
+                path = _join_path(prefix, pm.group(1))
+                for vm in re.finditer(r"\b(get|post|put|patch|delete|head|options|any)\s*\(\s*((?:\w+::)*\w+)", pm.group(2)):
+                    r = _Route("ANY" if vm.group(1) == "any" else vm.group(1).upper(), path, "axum", sf.path, line,
+                               vm.group(2).split("::")[-1])
+                    r.params = _rust_params(pm.group(1))
+                    self._rust_handler(r, r.handler)
+                    routes.append(r)
+            elif name in ("nest", "merge") and depth < 4:
+                args_at = text.find(args, start + off)
+                if name == "nest":
+                    nm = re.match(r"\s*\"([^\"]*)\"\s*,(.*)$", args, re.S)
+                    if not nm:
+                        continue
+                    sub_prefix, expr, expr_at = _join_path(prefix, nm.group(1)), nm.group(2), nm.start(2)
+                else:
+                    sub_prefix, expr, expr_at = prefix, args, 0
+                inline = re.search(r"Router(?:::<[^>]*>)?::new\(\)", expr)
+                if inline:
+                    routes.extend(self._axum_chain(sf, text, args_at + expr_at + inline.end(), args_at + len(args),
+                                                   sub_prefix, depth + 1))
+                    continue
+                fm = re.fullmatch(r"\s*(?:\w+::)*(\w+)\s*\(\s*\)\s*", expr)
+                vm2 = re.fullmatch(r"\s*(\w+)\s*", expr)
+                if fm:
+                    routes.extend(self._axum_fn_routes(fm.group(1), sub_prefix, depth + 1))
+                elif vm2:
+                    lm = re.search(rf"\blet\s+(?:mut\s+)?{re.escape(vm2.group(1))}\b[^=;]*=\s*Router(?:::<[^>]*>)?::new\(\)", text)
+                    if lm:
+                        routes.extend(self._axum_chain(sf, text, lm.end(), _rust_chain_end(text, lm.end()),
+                                                       sub_prefix, depth + 1))
+            elif name in ("layer", "route_layer"):
+                for r in routes:
+                    if _GO_AUTH.search(args):
+                        r.auth_evidence.append(f".{name}({args.strip()[:40]})")
+                    elif _GO_ROLE.search(args):
+                        r.role_evidence = r.role_evidence or f".{name}({args.strip()[:40]})"
+        return routes
+
+    def _axum_fn_routes(self, fn_name: str, prefix: str, depth: int) -> list[_Route]:
+        for f in self.files:
+            if f.language != "rust":
+                continue
+            fm = re.search(rf"\bfn\s+{re.escape(fn_name)}\s*[<(][^{{]*\{{", f.text)
+            if not fm:
+                continue
+            rm = re.compile(r"Router(?:::<[^>]*>)?::new\(\)").search(f.text, fm.end())
+            if not rm:
+                return []
+            return self._axum_chain(f, f.text, rm.end(), _rust_chain_end(f.text, rm.end()), prefix, depth)
+        return []
 
     def _ktor(self, sf: SourceFile) -> list[_Route]:
         if "io.ktor" not in sf.text:
