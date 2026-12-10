@@ -238,3 +238,21 @@ export function useCodeGuardSbom(projectId: string, scanId: string, q: string, e
     enabled, retry: false,
   });
 }
+
+export interface CodeGuardIacResource { kind: "kubernetes" | "terraform" | "cloudformation"; type: string; name: string; file: string; line: number; findings: number }
+export interface CodeGuardIac {
+  scan_id: string;
+  summary: { files_recognised?: number; files_parsed?: number; resources?: Record<string, number>; findings?: number; rules?: number };
+  total: number;
+  resources: CodeGuardIacResource[];
+  truncated: boolean;
+  files: { path: string; kind: string; parsed: boolean; note: string; resources: number; findings: number }[];
+  limitations: string[];
+}
+export function useCodeGuardIac(projectId: string, scanId: string, kind: string, q: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["cg-iac", projectId, scanId, kind, q],
+    queryFn: () => api.get<CodeGuardIac>(`${scanBase(projectId, scanId)}/iac`, { kind: kind || undefined, q: q || undefined }),
+    enabled, retry: false,
+  });
+}

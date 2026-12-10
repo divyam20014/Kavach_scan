@@ -503,3 +503,25 @@ def sbom_export(project_id: str, scan_id: str, repo: Repository,
         doc = sbom_mod.to_cyclonedx(comps, adv, subject=subject, scan_id=scan_id, tool_version=ENGINE_VERSION, created=created)
     return JSONResponse(doc, headers={"Content-Disposition": f'attachment; filename="sbom-{format}-{scan_id[-8:]}.json"',
                                       "Cache-Control": "no-store"})
+
+
+# ------------------------------------------------------------------------------------------- IaC
+
+IAC_LIMITATIONS = [
+    "Kubernetes manifests, Terraform (.tf) and CloudFormation (YAML/JSON) are read structurally; nothing is planned, rendered or applied.",
+    "Helm templates, Jinja/Go-templated files, kustomize overlays, Terraform JSON, modules, variables, count/for_each and values supplied outside the repository are not evaluated; unreadable files are listed.",
+    "Absent-setting findings (for example no public access block) can be satisfied elsewhere (account level, another module, a policy engine) and are marked accordingly.",
+    "Other IaC dialects (Pulumi, CDK, Bicep, ARM, Ansible, Helm charts) are not analysed.",
+]
+
+
+@router.get("/projects/{project_id}/scans/{scan_id}/codeguard/iac")
+def iac_inventory(project_id: str, scan_id: str, repo: Repository, kind: Annotated[str, Query(pattern=r"^(|kubernetes|terraform|cloudformation)$")] = "",
+                  q: Annotated[str, Query(max_length=100)] = "") -> dict[str, Any]:
+    """Infrastructure files the IaC engine recognised, the resources found in them and the files it could not analyse."""
+    _codeguard_scan(repo, project_id, scan_id)
+    data = _read(repo, project_id, scan_id, "codeguard_iac.json")
+    res = [r for r in data.get("resources", []) if (not kind or r["kind"] == kind) and (not q or q.lower() in f"{r['type']} {r['name']}".lower())]
+    files = [f for f in data.get("files", []) if not kind or f["kind"] == kind]
+    return {"scan_id": scan_id, "summary": data.get("summary", {}), "total": len(res), "resources": res[:2000], "truncated": len(res) > 2000,
+            "files": files, "limitations": IAC_LIMITATIONS}

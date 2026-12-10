@@ -47,6 +47,7 @@ SYSTEM_ROUTES = {
     "/api/projects/{project_id}/scans/{scan_id}/codeguard/dataflow",
     "/api/projects/{project_id}/scans/{scan_id}/codeguard/runtime-correlation",
     "/api/projects/{project_id}/scans/{scan_id}/codeguard/sbom",
+    "/api/projects/{project_id}/scans/{scan_id}/codeguard/iac",
     "/api/projects/{project_id}/scans/{scan_id}/codeguard/sbom/export",
     # Phase 02
     "/api/projects",

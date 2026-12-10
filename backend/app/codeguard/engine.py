@@ -18,6 +18,7 @@ from app.codeguard import (
     api_security,
     correlate,
     gitlog,
+    iac,
     secrets,
     taint_lexical,
     taint_python,
@@ -33,7 +34,7 @@ from app.codeguard.rules import CATALOG_VERSION, RULES, Rule, run_rules
 log = logging.getLogger("app.codeguard")
 
 ALL_ENGINES = ("injection", "sast", "authentication", "authorization", "api_security", "secrets",
-               "configuration", "dependencies", "git_history", "sensitive_data")
+               "configuration", "dependencies", "git_history", "sensitive_data", "iac")
 DEFAULT_ENGINES = ALL_ENGINES
 
 ENGINE_DESCRIPTIONS = {
@@ -46,6 +47,7 @@ ENGINE_DESCRIPTIONS = {
     "configuration": "Docker, compose, Kubernetes, nginx, CI, framework and environment misconfiguration rules",
     "dependencies": "Manifest/lockfile parsing matched against the locally imported advisory catalog",
     "git_history": "Credentials and removed access controls in past commits",
+    "iac": "Infrastructure-as-code: Kubernetes manifests, Terraform and CloudFormation read structurally (absent settings, wildcards in policies, missing companion resources, literal credentials)",
     "sensitive_data": "Sensitive-data flow analysis: passwords, tokens, card/identity/financial/personal data and keys traced to logs, responses, storage and outbound calls (configurable classification policy)",
 }
 RULE_ENGINE = {"cryptography": "sast", "injection": "sast", "deserialization": "sast", "xss": "sast",
@@ -81,6 +83,7 @@ class ScanResult:
     data_policy: Policy | None = None
     sbom: sbom_mod.Sbom | None = None
     sbom_error: str = ""
+    iac_result: iac.IacResult | None = None
 
     @property
     def failed_engines(self) -> list[str]:
@@ -102,6 +105,7 @@ class _Ctx:
         self.secret_findings: list[EngineFinding] | None = None
         self.policy: Policy = build_policy()
         self.data_result: dataflow.DataResult | None = None
+        self.iac_result: iac.IacResult | None = None
 
     def all_files(self) -> list[SourceFile]:
         seen = {f.path for f in self.inv.files}
@@ -173,6 +177,14 @@ def _run_sensitive(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     return res.findings
 
 
+def _run_iac(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
+    res = iac.analyze(ctx.all_files(), ctx.checkpoint)
+    ctx.iac_result = res
+    st.files_analyzed = res.summary()["files_parsed"]
+    st.warnings.extend(res.warnings[:5])
+    return res.findings
+
+
 def _run_dependencies(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     from app.scanners.repo_scan.dependency_scanner import scan as scan_deps
 
@@ -224,6 +236,7 @@ RUNNERS: dict[str, Callable[[_Ctx, EngineStatus], list[EngineFinding]]] = {
     "authorization": _run_authorization, "api_security": _run_api, "secrets": _run_secrets,
     "configuration": _run_simple("configuration"), "dependencies": _run_dependencies, "git_history": _run_git,
     "sensitive_data": _run_sensitive,
+    "iac": _run_iac,
 }
 
 
@@ -265,6 +278,7 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
     res.endpoints = endpoints
     res.secret_fingerprints = ctx.secret_fps
     res.flows = ctx.data_result.flows if ctx.data_result else []
+    res.iac_result = ctx.iac_result
     if intelligence:
         on_stage("intelligence")
         try:
