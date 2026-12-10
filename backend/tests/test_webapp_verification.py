@@ -25,6 +25,7 @@ from app.core.settings import RuntimeSettings
 from app.integrations.http_client import HttpClientConfig, PinnedHttpTransport
 from app.integrations.http_service import HttpService
 from app.jobs.manager import JobManager, StartScanRequest
+from app.main import create_app
 from app.models.common import Confidence, ScanModule, ScanState
 from app.models.evidence import MAX_EXCERPT_CHARS
 from app.models.project import ScanPolicy
@@ -34,6 +35,7 @@ from app.scanners.webapp.rules import RULES, Kind
 from app.scanners.webapp.runner import WebAppRunner
 from app.scope import MemorySink, ScopeGuard
 from app.storage.repository import StorageRepository
+from tests.conftest import LOCAL_BASE_URL, LOCAL_CLIENT
 from tests.jobhelpers import terminal, wait_for
 from tests.test_http_adapters import FakeCtx
 from tests.webfixtures import (
@@ -53,6 +55,25 @@ from tests.webfixtures import (
 def ports() -> Iterator[tuple[int, int]]:
     with lab_servers() as p:
         yield p
+
+
+@pytest.fixture
+def lab_client(settings: RuntimeSettings, repo: StorageRepository) -> Iterator[TestClient]:
+    """An API client whose own job manager resolves and runs exactly like the test's `_jm`.
+
+    The shared `client` fixture starts a second JobManager on the same repository with the real
+    system resolver. Both managers poll one queue, so under load that manager could claim the
+    test's scan first, fail to resolve `lab.test`, and finish it as "completed" with every URL
+    scope-blocked and no evidence (the long-standing intermittent failure of the evidence test).
+    """
+    app = create_app(
+        settings,
+        repository=repo,
+        job_runners={ScanModule.WEB_APP: WebAppRunner()},
+        resolver_factory=MapResolver,
+    )
+    with TestClient(app, base_url=LOCAL_BASE_URL, client=LOCAL_CLIENT) as test_client:
+        yield test_client
 
 
 def _jm(
@@ -255,13 +276,20 @@ def test_cancel_interrupts_a_long_retry_after_wait(
 
 
 def test_every_evidence_record_and_output_is_bounded_and_secret_free(
-    repo: StorageRepository, settings: RuntimeSettings, ports: tuple[int, int], client: TestClient
+    repo: StorageRepository, settings: RuntimeSettings, ports: tuple[int, int], lab_client: TestClient
 ) -> None:
+    client = lab_client
     lab, _ = ports
     pid = repo.create_project(lab_project([lab])).project_id
     done = _run(repo, settings, pid, f"http://lab.test:{lab}/")
     evidence = repo.list_evidence(pid, limit=200).items
-    assert evidence, "findings must carry evidence"
+    if not evidence:  # report how the scan really ended instead of an uninformative message
+        tail = client.get(
+            f"/api/projects/{pid}/scans/{done.scan_id}/events", params={"limit": 500}
+        ).text[-3000:]
+        raise AssertionError(
+            f"findings must carry evidence; scan ended {done.model_dump_json()[:1200]}; events tail: {tail}"
+        )
     for ev in evidence:
         assert ev.evidence_type in (
             "http_exchange",
