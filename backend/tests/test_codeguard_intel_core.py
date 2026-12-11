@@ -340,3 +340,45 @@ def test_finding_in_a_handler_factory_closure_is_reachable_from_its_route(tmp_pa
     states = {r.state for r in res.intel.reach if any(f.fingerprint == r.fingerprint and f.path == "routes/search.js" for f in res.findings)}
     assert states and states <= {"confirmed_reachable", "potentially_reachable"}, states
     assert res.intel.summary["call_graph"]["routes_without_handler"] == 0
+
+
+def _alternatives(pattern: str) -> list[str]:
+    out, depth, cur, i = [], 0, "", 0
+    while i < len(pattern):
+        ch = pattern[i]
+        if ch == "\\":
+            cur += pattern[i:i + 2]
+            i += 2
+            continue
+        depth += ch in "([" and 1 or (-1 if ch in ")]" else 0)
+        if ch == "|" and depth == 0:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+        i += 1
+    return [*out, cur]
+
+
+def test_every_dynamic_marker_alternative_contains_one_of_its_hints() -> None:
+    """The substring pre-check skips a marker's regex when no hint occurs, so every alternative must contain a hint."""
+    import re
+
+    from app.codeguard.intel.symbols import DYNAMIC_MARKERS, MARKER_HINTS
+
+    assert set(MARKER_HINTS) == {n for n, _ in DYNAMIC_MARKERS}
+    for name, rx in DYNAMIC_MARKERS:
+        for alt in _alternatives(rx.pattern):
+            literal = re.sub(r"\\[bs]\*?", "", alt)
+            literal = re.sub(r"\\(.)", r"\1", literal)
+            assert any(h in literal for h in MARKER_HINTS[name]), (name, alt)
+
+
+def test_sdk_union_matches_exactly_when_an_sdk_pattern_does() -> None:
+    from app.codeguard.intel.graph import _SDK, _SDK_ANY
+
+    samples = ["import boto3", "const s3 = new S3Client({})", "Stripe.charges.create()", "twilio.messages", "sg = SendGrid()",
+               "import smtplib", "new KafkaJS()", "import pika", "from google.cloud import storage", "azure.storage.blob",
+               "Firebase.initializeApp()", "hooks.slack.com/services", "const x = stripes + 1", "plain line", "AWS.S3()"]
+    for s in samples:
+        assert bool(_SDK_ANY.search(s)) == any(rx.search(s) for _, rx in _SDK), s

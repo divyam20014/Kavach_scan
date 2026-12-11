@@ -49,6 +49,20 @@ DYNAMIC_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
                                   r"\.subscribe\(|\bdispatch\(|\bpublish\(")),
 )
 
+# Literal text that every alternative of the matching DYNAMIC_MARKERS pattern contains. A file with none of a marker's hints
+# cannot match it, so the (slow, whole-file) regex runs only on files that might. Keep in step with DYNAMIC_MARKERS.
+MARKER_HINTS: dict[str, tuple[str, ...]] = {
+    "reflection": ("getattr(", "importlib", "__import__(", "Class.forName", "getDeclaredMethod", "Reflect.", ".invoke(", "MethodInfo",
+                   "call_user_func", "method_missing", ".send(", "public_send(", "reflect.", "dlsym(", "NSSelectorFromString",
+                   "performSelector"),
+    "eval": ("eval(", "exec(", "Function(", "assert("),
+    "dependency-injection": ("@Autowired", "@Inject", "@Component", "@Service", "@Bean", "Container.", "IServiceProvider", "AddScoped<",
+                             "AddTransient<", "AddSingleton<", "inject(", "Provide(", "dependency_injector", "wire(", "Depends("),
+    "plugin-loading": ("entry_points", "pkg_resources", "pluggy", "ServiceLoader", "LoadLibrary", "dlopen(", "require(", "import(",
+                       "Assembly.Load"),
+    "event-dispatch": (".on(", "signal.connect(", "EventEmitter", ".addEventListener(", ".subscribe(", "dispatch(", "publish("),
+}
+
 
 @dataclass
 class Func:
@@ -296,7 +310,7 @@ def build_symbols(files: list[SourceFile], checkpoint: Callable[[], None] = lamb
             ld = _extract_lexical_defs(sf, sym, tuple((anonymous_routes or {}).get(sf.path, ())))
             if ld is not None:
                 lex.append((sf, ld))
-        found = [name for name, rx in DYNAMIC_MARKERS if rx.search(sf.text)]
+        found = [name for name, rx in DYNAMIC_MARKERS if any(h in sf.text for h in MARKER_HINTS[name]) and rx.search(sf.text)]
         if found:
             sym.dynamic[sf.path] = found
     known = frozenset(sym.by_name)
@@ -307,3 +321,56 @@ def build_symbols(files: list[SourceFile], checkpoint: Callable[[], None] = lamb
     for fids in sym.by_file.values():
         fids.sort(key=lambda f: sym.funcs[f].start)
     return sym
+
+
+def _call_path(caller: str) -> str:
+    return caller.split(":", 1)[1] if caller.startswith("<module>:") else caller.split("::", 1)[0]
+
+
+def with_anonymous_routes(sym: Symbols, files: list[SourceFile], anonymous_routes: dict[str, list[tuple[str, int]]],
+                          checkpoint: Callable[[], None] = lambda: None) -> Symbols:
+    """The same result as `build_symbols(files, checkpoint, anonymous_routes)`, re-extracting only the lexical files that gain
+    a synthetic inline-handler function. Every other file's functions, calls, classes, imports and dynamic-dispatch markers
+    are copied from `sym` in their original order (the synthetic labels can never be called by name, so they cannot change
+    another file's calls)."""
+    touched = {p for p, labels in anonymous_routes.items() if labels}
+    if not touched:
+        return sym
+    funcs_of: dict[str, list[Func]] = {}
+    for fn in sym.funcs.values():
+        funcs_of.setdefault(fn.path, []).append(fn)
+    calls_of: dict[str, list[Call]] = {}
+    for c in sym.calls:
+        calls_of.setdefault(_call_path(c.caller), []).append(c)
+    # classes and imports are rebuilt in file order so the dicts keep the order a full rebuild gives
+    new = Symbols(dynamic=dict(sym.dynamic), parse_errors=list(sym.parse_errors))
+    lex: list[tuple[SourceFile, _LexDefs | None]] = []
+    for sf in files:
+        checkpoint()
+        if sf.path in touched and sf.language in tl.SPECS:
+            ld = _extract_lexical_defs(sf, new, tuple(anonymous_routes[sf.path]))
+            lex.append((sf, ld))
+            continue
+        for fn in funcs_of.get(sf.path, ()):
+            new.add(fn)
+        if sf.path in sym.classes:
+            new.classes[sf.path] = sym.classes[sf.path]
+        if sf.language == "python":
+            new.calls.extend(calls_of.get(sf.path, ()))
+            if sf.path in sym.imports:
+                new.imports[sf.path] = sym.imports[sf.path]
+        elif sf.language in tl.SPECS:
+            lex.append((sf, None))
+    known = frozenset(new.by_name)
+    for sf, ld in lex:
+        if ld is None:
+            new.calls.extend(calls_of.get(sf.path, ()))
+            if sf.path in sym.imports:
+                new.imports[sf.path] = sym.imports[sf.path]
+        else:
+            checkpoint()
+            _extract_lexical_calls(sf, new, ld, known)
+    new.calls = [c for c in new.calls if c.name in known]
+    for fids in new.by_file.values():
+        fids.sort(key=lambda f: new.funcs[f].start)
+    return new

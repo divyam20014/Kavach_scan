@@ -104,7 +104,11 @@ then `authentication` (3.5-4.2 s) and `injection` (2.7-2.8 s); the remainder is 
 (10k+ files, now partly measured above), concurrent scans in the JobManager, histories with large commits.
 
 ## Outstanding defects / known gaps
-- Intelligence layer speed: building the graph, reachability and attack paths for OWASP Juice Shop (694 functions, 247 routes) took ~5 min on 2026-12-11 (306 s with the shared route join, 447 s with the previous join, both while other tests ran); not yet profiled.
+- Intelligence layer speed: profiled and fixed on 2026-12-11. OWASP Juice Shop (684 files, 694 functions, 247 routes) went from 306 s to 11.9 s for the full intel build. Causes:
+  - graph.build_graph ran the whole-file DB-technology search once per function (about 170 s); it now runs once per file.
+  - The anonymous-route second pass rebuilt symbols for every file; `symbols.with_anonymous_routes` now re-extracts only the files that gained synthetic handlers.
+  - The dynamic-dispatch markers and per-line SDK regexes ran on every file; they now sit behind a substring pre-check (`MARKER_HINTS`) and a single union regex (`_SDK_ANY`), each with a guard test.
+  - Graph JSON, dynamic markers and symbols are byte-identical to the previous code on Juice Shop, Kavach `backend/app` and `frontend/src`.
 - Route joining (shared by the intelligence layer and the business-logic engine since 2026-12-11): before, a route whose handler could not be resolved got an empty synthetic handler and still counted as an entry point (151 of Juice Shop's 247 routes, while `routes_without_handler` said 0). Such routes are now reported as without a handler; wrapped handlers on the registration line and methods below an annotation are joined instead (200 of 247). Routes from generated REST layers remain unjoined.
 - `/ping`-style paths are treated as intentionally public (name heuristic); a real sensitive route with such a name is not flagged.
 - Lexical engines follow at most four call levels (callee defined exactly once, same directory or imported); calls resolved through objects, interfaces, overrides, callbacks or dynamic dispatch are not linked.

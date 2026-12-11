@@ -57,6 +57,8 @@ _SDK = (
     ("kafka", re.compile(r"\bkafka\b", re.I)), ("rabbitmq", re.compile(r"\bpika\b|\bamqp\b|rabbitmq", re.I)), ("gcp", re.compile(r"google\.cloud|\bgcloud\b|@google-cloud")),
     ("azure", re.compile(r"\bazure\.\w+|@azure/")), ("firebase", re.compile(r"\bfirebase\b", re.I)), ("slack", re.compile(r"\bslack_sdk\b|@slack/|hooks\.slack\.com")),
 )
+# One pass per line instead of one per SDK: a line matches the union exactly when it matches some SDK pattern.
+_SDK_ANY = re.compile("|".join(f"(?i:{rx.pattern})" if rx.flags & re.I else f"(?:{rx.pattern})" for _, rx in _SDK))
 
 
 @dataclass
@@ -141,8 +143,7 @@ def vuln_node(f: EngineFinding) -> str:
     return f"vulnerability:{f.fingerprint[:16]}"
 
 
-def _body(sf: SourceFile, start: int, end: int) -> list[tuple[int, str]]:
-    lines = sf.text.splitlines()
+def _body(lines: list[str], start: int, end: int) -> list[tuple[int, str]]:
     return [(i, lines[i - 1]) for i in range(max(1, start), min(len(lines), end) + 1)]
 
 
@@ -224,12 +225,15 @@ def build_graph(repo_name: str, files: list[SourceFile], sym: Symbols, res: Reso
     # resources per function
     tech_seen: set[str] = set()
     ext_seen: set[str] = set()
+    lines_of: dict[str, list[str]] = {}  # split each file once, not once per function
     for fn in sym.funcs.values():
         sf = by_path.get(fn.path)
         if sf is None:
             continue
         fnode = fid_node(fn.fid)
-        for ln, text in _body(sf, fn.start, fn.end):
+        first_in_file = fn.path not in lines_of
+        lines = lines_of.setdefault(fn.path, sf.text.splitlines())
+        for ln, text in _body(lines, fn.start, fn.end):
             sql_m = _SQL.search(text)
             if sql_m:
                 op = sql_m.group("op").split()[0].upper()
@@ -255,13 +259,14 @@ def build_graph(repo_name: str, files: list[SourceFile], sym: Symbols, res: Reso
                 g.node(sid, "external_service", host, kind="http", dynamic=not um)
                 g.edge(fnode, sid, "uses", "confirmed" if um else "potential", f"{fn.path}:{ln} outbound HTTP")
                 ext_seen.add(sid)
-            for name, rx in _SDK:
+            for name, rx in _SDK if _SDK_ANY.search(text) else ():
                 if rx.search(text):
                     sid = nid("external_service", name)
                     g.node(sid, "external_service", name, kind="sdk")
                     g.edge(fnode, sid, "uses", "confirmed", f"{fn.path}:{ln}")
                     ext_seen.add(sid)
-        for tech, rx in _DB_TECH:
+        # database technologies depend on the file, not the function: search each file's text once
+        for tech, rx in _DB_TECH if first_in_file else ():
             if tech in tech_seen:
                 continue
             if rx.search(sf.text):

@@ -23,7 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.codeguard.intel.symbols import Func, Symbols, build_symbols
+from app.codeguard.intel.symbols import Func, Symbols, build_symbols, with_anonymous_routes
 from app.codeguard.model import Endpoint, EngineFinding, SourceFile
 
 STATES = ("confirmed_reachable", "potentially_reachable", "unreachable_in_scope", "unknown")
@@ -266,7 +266,7 @@ def symbols_and_roots(files: list[SourceFile], endpoints: list[Endpoint],
         if lang.get(ep.file, "python") != "python":
             anon.setdefault(ep.file, []).append((f"<route {ep.method} {ep.path}>", ep.line))
     if anon:
-        sym = build_symbols(files, checkpoint, anon)
+        sym = with_anonymous_routes(sym, files, anon, checkpoint)
         roots, unresolved = join_routes(sym, endpoints, texts)
     return sym, roots, unresolved
 
