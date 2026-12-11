@@ -110,8 +110,12 @@ def compare(base: ScanSnapshot, head: ScanSnapshot, history: list[ScanSnapshot])
     for fp, f in base.findings.items():
         if fp in head.findings:
             continue
+        # Rule-engine findings carry their rule category (e.g. "cryptography") while engine statuses are named after
+        # the engine that ran them ("sast"); without this mapping such a finding could never be assessed as fixed.
+        from app.codeguard.engine import RULE_ENGINE
+
         eng = f.get("engine") or ""
-        status = head.engines.get(eng)
+        status = head.engines.get(RULE_ENGINE.get(eng, eng))
         if status != "completed":
             why = "engine did not run in the head scan" if status is None else f"engine {status} in the head scan"
             cmp.not_assessed.append({**f, "note": why})

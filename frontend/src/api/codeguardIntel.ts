@@ -273,6 +273,27 @@ export function useCodeGuardContainers(projectId: string, scanId: string, enable
   });
 }
 
+export interface RemediationSuggestion {
+  fingerprint: string; rule_id: string; title: string; severity: string; confidence: string; path: string; line: number;
+  summary: string; behaviour_change: string; edits: { line: number; old: string; new: string }[];
+  diff: string; diff_redacted: boolean; caveats: string[];
+  validation: { syntax: string; target_finding_resolved: boolean; new_findings_introduced: string[]; scope: string };
+}
+export interface CodeGuardRemediation {
+  scan_id: string;
+  summary: { findings: number; with_automatic_fix_rule: number; suggestions: number; not_available: number; truncated: boolean };
+  suggestions: RemediationSuggestion[];
+  unavailable: { fingerprint: string; rule_id: string; title: string; severity: string; path: string; line: number; reason: string }[];
+  limitations: string[];
+}
+export function useCodeGuardRemediation(projectId: string, scanId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["cg-remediation", projectId, scanId],
+    queryFn: () => api.get<CodeGuardRemediation>(`${scanBase(projectId, scanId)}/remediation`),
+    enabled, retry: false,
+  });
+}
+
 export interface ContractOperation {
   spec: string; method: string; path: string; line: number; operation_id: string; deprecated: boolean;
   security: "required" | "optional" | "none"; state: "matched" | "not_found_in_code" | "not_assessed";

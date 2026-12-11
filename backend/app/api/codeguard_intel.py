@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, datetime
+from pathlib import Path
 from statistics import median
 from typing import Annotated, Any
 
@@ -17,6 +18,7 @@ from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
 
 from app.api.deps import Repository
+from app.codeguard import remediate
 from app.codeguard.intel import baseline as bl
 from app.codeguard.intel import runtime as rt
 from app.codeguard.intel import sbom as sbom_mod
@@ -25,7 +27,8 @@ from app.codeguard.intel.policy import build_policy
 from app.core.errors import NotFoundError, ValidationFailedError
 from app.models.audit import AuditAction
 from app.models.common import StrictModel
-from app.storage.errors import RecordNotFoundError, RecordTooLargeError
+from app.storage.errors import RecordNotFoundError, RecordTooLargeError, StorageError
+from app.storage.paths import is_link_like
 from app.storage.repository import MAX_PAGE_SIZE, StorageRepository
 
 router = APIRouter(prefix="/api", tags=["codeguard-intelligence"])
@@ -567,3 +570,85 @@ def contract_inventory(project_id: str, scan_id: str, repo: Repository, state: A
     ops = [o for o in data.get("operations", []) if (not state or o["state"] == state) and (not q or q.lower() in f"{o['method']} {o['path']}".lower())]
     return {"scan_id": scan_id, "summary": data.get("summary", {}), "specs": data.get("specs", []), "total": len(ops), "operations": ops[:2000],
             "truncated": len(ops) > 2000, "undocumented": data.get("undocumented", []), "files": data.get("files", []), "limitations": CONTRACT_LIMITATIONS}
+
+
+# ------------------------------------------------------------------------------------- remediation
+
+REMEDIATION_LIMITATIONS = [
+    "Suggestions only: nothing is written to the scanned source. Apply a diff yourself (for example with `git apply`) and run your tests.",
+    "Only a few rules have an automatic fix (disabled TLS verification, unsafe yaml.load, debug mode, privileged container settings), each a single-token change. Everything that needs a design decision, including secrets, injection, authorization and dependency upgrades, is guidance only.",
+    "A patch is offered only when it was validated: the built-in rules reproduce the finding on the current file, the patch removes it, no new finding appears in that file, and Python/YAML still parses. That checks one file; callers, tests, other engines and run-time behaviour are not checked.",
+    "The source must still be available and unchanged since the scan: scans of a Git URL (the clone is not kept) or of a file that has changed cannot be patched. Rescan first.",
+    "A finding that disappears after a fix is confirmed only by a new scan.",
+]
+MAX_SOURCE_FILE = 1_500_000
+MAX_SUGGESTIONS = 200
+
+
+def _source_root(repo: StorageRepository, project_id: str, summary: dict[str, Any]) -> tuple[Path | None, str]:
+    src = summary.get("source") or {}
+    kind = src.get("kind")
+    try:
+        if kind == "upload":
+            return repo.source_upload_tree(project_id, str(src.get("upload_id", ""))), ""
+        if kind == "local_path":
+            project = repo.get_project(project_id)
+            root = Path(project.repository_path) if project.repository_path else None
+            if root is None or str(root) != str(src.get("path", "")):
+                return None, "the project's repository path is not the one that was scanned"
+            return (root, "") if root.is_dir() else (None, "the scanned directory no longer exists")
+    except (StorageError, RecordNotFoundError):
+        return None, "the scanned source is no longer available"
+    return None, "this scan was of a Git URL; the clone is not kept, so the files cannot be patched here"
+
+
+def _read_source(root: Path, rel: str) -> str:
+    """Read one file of the scanned tree, refusing anything that is not a plain file inside it."""
+    if not rel or rel.startswith(("/", "\\")) or ".." in rel.replace("\\", "/").split("/"):
+        raise remediate.Unavailable("the finding path is not a relative path inside the source")
+    target = root / rel
+    try:
+        if is_link_like(target) or not target.is_file() or not target.resolve().is_relative_to(root.resolve()):
+            raise remediate.Unavailable("the file is missing or is not a regular file inside the source")
+        if target.stat().st_size > MAX_SOURCE_FILE:
+            raise remediate.Unavailable("the file is too large to patch here")
+        return target.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise remediate.Unavailable("the file is not valid UTF-8") from exc
+    except OSError as exc:
+        raise remediate.Unavailable("the file could not be read") from exc
+
+
+@router.get("/projects/{project_id}/scans/{scan_id}/codeguard/remediation")
+def remediation(project_id: str, scan_id: str, repo: Repository) -> dict[str, Any]:
+    """Validated, single-token patch suggestions for findings whose rule has a safe automatic fix."""
+    _codeguard_scan(repo, project_id, scan_id)
+    findings = _read(repo, project_id, scan_id, "codeguard_findings.json").get("findings", [])
+    summary = _read(repo, project_id, scan_id, "codeguard_summary.json", required=False)
+    candidates = [f for f in findings if f.get("rule_id") in remediate.FIXERS]
+    root, why_not = _source_root(repo, project_id, summary)
+    suggestions: list[dict[str, Any]] = []
+    unavailable: list[dict[str, Any]] = []
+    cache: dict[str, str | remediate.Unavailable] = {}
+    for f in candidates[:MAX_SUGGESTIONS]:
+        base = {k: f.get(k) for k in ("fingerprint", "rule_id", "title", "severity", "path", "line")}
+        if root is None:
+            unavailable.append({**base, "reason": why_not})
+            continue
+        path = str(f.get("path", ""))
+        if path not in cache:
+            try:
+                cache[path] = _read_source(root, path)
+            except remediate.Unavailable as exc:
+                cache[path] = exc
+        text = cache[path]
+        if isinstance(text, remediate.Unavailable):
+            unavailable.append({**base, "reason": str(text)})
+            continue
+        try:
+            suggestions.append(remediate.suggest(f, text).as_dict())
+        except remediate.Unavailable as exc:
+            unavailable.append({**base, "reason": str(exc)})
+    return {"scan_id": scan_id, "summary": {"findings": len(findings), "with_automatic_fix_rule": len(candidates), "suggestions": len(suggestions),
+                                            "not_available": len(unavailable), "truncated": len(candidates) > MAX_SUGGESTIONS},
+            "suggestions": suggestions, "unavailable": unavailable, "limitations": REMEDIATION_LIMITATIONS}

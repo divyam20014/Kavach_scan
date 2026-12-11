@@ -224,3 +224,22 @@ def test_cli_writes_outputs_and_returns_the_gate_exit_code(tmp_path: Path, capsy
     assert main(["codeguard-ci", str(tmp_path / "missing")]) == 2
     assert "error:" in capsys.readouterr().err
     assert main(["codeguard-ci", *common, "--sarif", str(tmp_path / "no" / "dir" / "r.sarif")]) == 2
+
+
+def test_rule_category_findings_are_assessed_against_the_engine_that_ran_them() -> None:
+    """Findings from the rule engine carry a category ("cryptography") but engine statuses are named "sast"."""
+    from app.codeguard.intel import baseline as bl
+
+    brief = {"fingerprint": "f1", "rule_id": "CG-TLS-001", "title": "t", "severity": "high", "confidence": "probable", "path": "a.py", "line": 1,
+             "engine": "cryptography"}
+
+    def snap(engines: dict[str, str], findings: dict[str, Any]) -> bl.ScanSnapshot:
+        return bl.ScanSnapshot("s", "2026-01-01", "b", "", "ci", "complete", engines, findings, {})
+
+    base = snap({"sast": "completed"}, {"f1": brief})
+    done = bl.compare(base, snap({"sast": "completed"}, {}), [])
+    assert [f["fingerprint"] for f in done.fixed] == ["f1"] and not done.not_assessed
+    failed = bl.compare(base, snap({"sast": "failed"}, {}), [])
+    assert not failed.fixed and [f["fingerprint"] for f in failed.not_assessed] == ["f1"]
+    unknown = bl.compare(base, snap({"secrets": "completed"}, {}), [])
+    assert not unknown.fixed and unknown.not_assessed
