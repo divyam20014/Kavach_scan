@@ -51,6 +51,7 @@ SYSTEM_ROUTES = {
     "/api/projects/{project_id}/scans/{scan_id}/codeguard/containers",
     "/api/projects/{project_id}/scans/{scan_id}/codeguard/remediation",
     "/api/projects/{project_id}/scans/{scan_id}/codeguard/contract",
+    "/api/projects/{project_id}/scans/{scan_id}/codeguard/business-logic",
     "/api/projects/{project_id}/scans/{scan_id}/codeguard/sbom/export",
     # Phase 02
     "/api/projects",

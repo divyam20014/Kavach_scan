@@ -22,7 +22,7 @@ from typing import Any
 
 from pydantic import Field
 
-from app.codeguard import ENGINE_VERSION, engine, gitlog
+from app.codeguard import ENGINE_VERSION, engine, gitlog, logic
 from app.codeguard.custom_rules import live_rules
 from app.codeguard.intel.policy import validate_policy
 from app.codeguard.model import EngineFinding
@@ -293,7 +293,7 @@ class CodeGuardRunner(RepoScanRunner):
 
         stage_pct = {"inventory": 10, "injection": 25, "sast": 40, "authentication": 50, "authorization": 58,
                      "api_security": 66, "secrets": 74, "configuration": 80, "dependencies": 86, "git_history": 90,
-                     "sensitive_data": 92, "iac": 93, "container": 93, "correlation": 94, "intelligence": 95, "sbom": 97}
+                     "sensitive_data": 92, "iac": 93, "container": 93, "contract": 93, "business_logic": 94, "correlation": 94, "intelligence": 95, "sbom": 97}
 
         def on_stage(name: str) -> None:
             ctx.stage(f"codeguard: {name}", stage_pct.get(name))
@@ -385,6 +385,10 @@ class CodeGuardRunner(RepoScanRunner):
             ctx.write_output("codeguard_contract.json", _json({
                 "summary": kr.summary(), "specs": kr.specs, "operations": kr.operations[:5000], "undocumented": kr.undocumented[:2000],
                 "files": [{"path": u.path, "parsed": u.parsed, "note": u.note, "findings": len(u.findings)} for u in kr.units[:500]]}))
+        if result.logic_result is not None:
+            lr = result.logic_result
+            ctx.write_output("codeguard_business_logic.json", _json({"summary": lr.summary(), "flows": lr.flows[:2000],
+                                                                     "limitations": logic.LIMITATIONS}))
         if result.sbom_error:
             ctx.warn(f"sbom: the package inventory failed ({result.sbom_error}); other results are unaffected")
         if result.sbom is not None:

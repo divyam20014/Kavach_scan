@@ -316,3 +316,35 @@ export function useCodeGuardContract(projectId: string, scanId: string, enabled:
     enabled, retry: false,
   });
 }
+
+export type BusinessFlowCategory = "order" | "payment" | "wallet" | "coupon" | "stock";
+export interface BusinessFlow {
+  function: string;
+  file: string;
+  line: number;
+  routes: string[];
+  categories: BusinessFlowCategory[];
+  request_input: boolean;
+  controls: string[];
+  findings: number;
+}
+export interface CodeGuardBusinessLogic {
+  scan_id: string;
+  summary: {
+    functions_analysed?: number; flows?: number; flows_with_findings?: number; findings?: number;
+    routes?: number; routes_joined_to_handler?: number; repository_rate_limiting?: boolean;
+    findings_by_rule?: Record<string, number>;
+  };
+  total: number;
+  truncated: boolean;
+  flows: BusinessFlow[];
+  limitations: string[];
+}
+
+export function useCodeGuardBusinessLogic(projectId: string, scanId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["cg-business-logic", projectId, scanId],
+    queryFn: () => api.get<CodeGuardBusinessLogic>(`${scanBase(projectId, scanId)}/business-logic`),
+    enabled, retry: false,
+  });
+}

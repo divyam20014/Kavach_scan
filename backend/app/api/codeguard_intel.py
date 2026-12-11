@@ -18,7 +18,7 @@ from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
 
 from app.api.deps import Repository
-from app.codeguard import remediate
+from app.codeguard import logic, remediate
 from app.codeguard.intel import baseline as bl
 from app.codeguard.intel import runtime as rt
 from app.codeguard.intel import sbom as sbom_mod
@@ -570,6 +570,21 @@ def contract_inventory(project_id: str, scan_id: str, repo: Repository, state: A
     ops = [o for o in data.get("operations", []) if (not state or o["state"] == state) and (not q or q.lower() in f"{o['method']} {o['path']}".lower())]
     return {"scan_id": scan_id, "summary": data.get("summary", {}), "specs": data.get("specs", []), "total": len(ops), "operations": ops[:2000],
             "truncated": len(ops) > 2000, "undocumented": data.get("undocumented", []), "files": data.get("files", []), "limitations": CONTRACT_LIMITATIONS}
+
+
+# ------------------------------------------------------------------------------------- business logic
+
+
+@router.get("/projects/{project_id}/scans/{scan_id}/codeguard/business-logic")
+def business_logic_inventory(project_id: str, scan_id: str, repo: Repository,
+                             category: Annotated[str, Query(pattern=r"^(|order|payment|wallet|coupon|stock)$")] = "",
+                             with_findings: bool = False) -> dict[str, Any]:
+    """Functions recognised as business flows (order, payment, wallet, coupon, stock), the controls seen in each, and finding counts."""
+    _codeguard_scan(repo, project_id, scan_id)
+    data = _read(repo, project_id, scan_id, "codeguard_business_logic.json")
+    flows = [f for f in data.get("flows", []) if (not category or category in f.get("categories", [])) and (not with_findings or f.get("findings"))]
+    return {"scan_id": scan_id, "summary": data.get("summary", {}), "total": len(flows), "flows": flows[:2000], "truncated": len(flows) > 2000,
+            "limitations": data.get("limitations") or logic.LIMITATIONS}
 
 
 # ------------------------------------------------------------------------------------- remediation
