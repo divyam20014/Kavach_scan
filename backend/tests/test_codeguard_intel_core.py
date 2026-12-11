@@ -266,3 +266,77 @@ def test_intelligence_can_be_disabled_and_failures_do_not_break_the_scan(tmp_pat
     res2 = engine.run_scan(root, ENGINES)
     assert res2.intel is None and "synthetic failure" in res2.intel_error
     assert res2.findings, "findings from the other engines are unaffected"
+
+
+# ------------------------------------------------------------------------------------- route-to-handler joining fallbacks
+
+def _roots(files: dict[str, str]) -> tuple[dict[str, tuple[str, int, int]], int]:
+    from app.codeguard import api_security
+    from app.codeguard.intel import reach
+    from app.codeguard.model import SourceFile
+
+    lang = {".js": "javascript", ".ts": "typescript", ".java": "java", ".py": "python"}
+    srcs = [SourceFile(p, lang[Path(p).suffix], textwrap.dedent(t).lstrip("\n"), len(t)) for p, t in files.items()]
+    eps, _ = api_security.analyze(srcs)
+    sym, roots, unresolved = reach.symbols_and_roots(srcs, eps)
+    return {f"{r.entry.method} {r.entry.path}": (sym.funcs[r.fid].qual, sym.funcs[r.fid].start, sym.funcs[r.fid].end) for r in roots}, len(unresolved)
+
+
+def test_wrapped_handler_factory_joins_and_covers_the_closure_it_returns() -> None:
+    joined, missing = _roots({
+        "routes/coupon.ts": """
+            export function applyCoupon () {
+              return async (req: Request, res: Response) => {
+                const basket = await BasketModel.findByPk(req.params.id)
+                res.json(basket)
+              }
+            }
+        """,
+        "server.ts": """
+            import { applyCoupon } from './routes/coupon'
+            app.put('/rest/basket/:id/coupon/:coupon', utils.asyncHandler(applyCoupon()))
+        """,
+    })
+    assert missing == 0
+    name, start, end = joined["PUT /rest/basket/:id/coupon/:coupon"]
+    assert name == "applyCoupon" and start == 1 and end >= 3  # the returned closure (line 3 holds its logic) is inside it
+
+
+def test_annotation_above_a_method_joins_the_route_to_that_method() -> None:
+    joined, missing = _roots({"OrderController.java": """
+        @RestController
+        public class OrderController {
+            @PostMapping("/orders")
+            public Order create(@RequestBody OrderRequest req) {
+                return repo.save(new Order(req.getTotal()));
+            }
+
+            @GetMapping("/orders/{id}")
+            public Order get(@PathVariable long id) {
+                return repo.findById(id);
+            }
+        }
+    """})
+    assert missing == 0
+    assert {k: v[0] for k, v in joined.items()} == {"POST /orders": "OrderController.create", "GET /orders/{id}": "OrderController.get"}
+
+
+def test_finding_in_a_handler_factory_closure_is_reachable_from_its_route(tmp_path: Path) -> None:
+    res = scan(write(tmp_path, {
+        "routes/search.js": """
+            function searchProducts () {
+              return async (req, res) => {
+                const rows = await db.query("SELECT * FROM products WHERE name = '" + req.query.q + "'")
+                res.json(rows)
+              }
+            }
+            module.exports = { searchProducts }
+        """,
+        "server.js": """
+            const { searchProducts } = require('./routes/search')
+            app.get('/rest/products/search', utils.asyncHandler(searchProducts()))
+        """,
+    }))
+    states = {r.state for r in res.intel.reach if any(f.fingerprint == r.fingerprint and f.path == "routes/search.js" for f in res.findings)}
+    assert states and states <= {"confirmed_reachable", "potentially_reachable"}, states
+    assert res.intel.summary["call_graph"]["routes_without_handler"] == 0

@@ -697,49 +697,6 @@ class _Engine:
         self._bounded: dict[str, set[str]] = {}
         self.res.repo_rate_limited = any(RATE_LIMIT.search(f.text) for f in files)
 
-    def _join(self, sym: symbols.Symbols, endpoints: list[Endpoint]) -> tuple[dict[str, list[Endpoint]], list[Endpoint]]:
-        """Route -> handler function: the call graph's resolution, then the function that starts just below the registration
-        (an annotation such as @PostMapping sits above its method), then a synthetic inline handler with a body."""
-        roots, unresolved = reach.route_roots(sym, endpoints)
-        files_by_path = self.by_path
-        out: dict[str, list[Endpoint]] = {}
-        for r in roots:
-            fn = sym.funcs[r.fid]
-            if fn.name.startswith("<route") and fn.end <= fn.start:
-                unresolved.append(r.entry)
-                continue
-            out.setdefault(r.fid, []).append(r.entry)
-        still: list[Endpoint] = []
-        lines_of: dict[str, list[str]] = {}
-        for ep in unresolved:
-            # a wrapped handler on the registration line: `app.put('/x', utils.asyncHandler(applyCoupon()))`
-            src = files_by_path.get(ep.file)
-            if src is not None:
-                ls = lines_of.setdefault(ep.file, src.text.splitlines())
-                reg = ls[ep.line - 1] if 0 < ep.line <= len(ls) else ""
-                tail = reg[reg.find(ep.path) + len(ep.path):] if ep.path in reg else reg
-                named = [n for n in re.findall(r"([A-Za-z_$][\w$]*)\s*\(", tail) if len(sym.by_name.get(n, ())) == 1]
-                if named:
-                    out.setdefault(sym.by_name[named[-1]][0], []).append(ep)
-                    continue
-            below = [sym.funcs[f] for f in sym.by_file.get(ep.file, []) if ep.line < sym.funcs[f].start <= ep.line + 6
-                     and not sym.funcs[f].name.startswith("<route")]
-            if below:
-                out.setdefault(min(below, key=lambda f: f.start).fid, []).append(ep)
-            else:
-                still.append(ep)
-        # A handler factory (`function addItem() { return async (req, res) => {...} }`) holds no logic itself: the route
-        # belongs to the closure it returns, which the lexical splitter sees as the next function.
-        moved: dict[str, list[Endpoint]] = {}
-        for fid, eps in out.items():
-            fn = sym.funcs[fid]
-            nxt = [sym.funcs[f] for f in sym.by_file.get(fn.path, []) if fn.start < sym.funcs[f].start <= fn.start + 2]
-            if fn.language != "python" and fn.end - fn.start <= 2 and nxt:
-                moved.setdefault(nxt[0].fid, []).extend(eps)
-            else:
-                moved.setdefault(fid, []).extend(eps)
-        return moved, still
-
     def classes(self) -> dict[str, list[str]]:
         if self._classes is None:
             self._classes = {}
@@ -760,16 +717,10 @@ class _Engine:
         return any(name in self.bounded(p) for p in self.by_path)
 
     def run(self) -> LogicResult:
-        sym = symbols.build_symbols(self.files, self.checkpoint)
-        eps_by_fid, unresolved = self._join(sym, self.endpoints)
-        anon: dict[str, list[tuple[str, int]]] = {}
-        for ep in unresolved:
-            sf = self.by_path.get(ep.file)
-            if sf is not None and sf.language != "python":
-                anon.setdefault(ep.file, []).append((f"<route {ep.method} {ep.path}>", ep.line))
-        if anon:  # inline handlers (closures registered on the route line) become functions of their own
-            sym = symbols.build_symbols(self.files, self.checkpoint, anon)
-            eps_by_fid, unresolved = self._join(sym, self.endpoints)
+        sym, roots, unresolved = reach.symbols_and_roots(self.files, self.endpoints, self.checkpoint)
+        eps_by_fid: dict[str, list[Endpoint]] = {}
+        for r in roots:
+            eps_by_fid.setdefault(r.fid, []).append(r.entry)
         self.res.routes_joined = len(self.endpoints) - len(unresolved)
         if sym.parse_errors:
             self.res.warnings.append(f"{len(sym.parse_errors)} Python file(s) could not be parsed and were not analysed for business logic")

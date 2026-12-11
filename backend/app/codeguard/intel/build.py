@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.codeguard import taint_lexical as tl
-from app.codeguard.intel import attackpath, graph, reach, symbols
+from app.codeguard.intel import attackpath, graph, reach
 from app.codeguard.intel.dataflow import Flow
 from app.codeguard.model import Endpoint, EngineFinding, SourceFile
 
@@ -41,16 +41,7 @@ class Intel:
 def build(repo_name: str, files: list[SourceFile], endpoints: list[Endpoint], findings: list[EngineFinding], flows: list[Flow],
           checkpoint: Callable[[], None] = lambda: None, dependencies: list[dict[str, str]] | None = None) -> Intel:
     code_files = [f for f in files if f.language in SUPPORTED_LANGUAGES]
-    sym = symbols.build_symbols(code_files, checkpoint)
-    roots, unresolved = reach.route_roots(sym, endpoints)
-    anon: dict[str, list[tuple[str, int]]] = {}
-    for ep in unresolved:
-        lang = next((f.language for f in code_files if f.path == ep.file), "")
-        if lang and lang != "python":
-            anon.setdefault(ep.file, []).append((f"<route {ep.method} {ep.path}>", ep.line))
-    if anon:
-        sym = symbols.build_symbols(code_files, checkpoint, anon)
-        roots, unresolved = reach.route_roots(sym, endpoints)
+    sym, roots, unresolved = reach.symbols_and_roots(code_files, endpoints, checkpoint)
     checkpoint()
     res = reach.resolve_calls(sym)
     reaches = reach.reach_from_roots(roots, res)

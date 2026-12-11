@@ -19,10 +19,11 @@ from __future__ import annotations
 
 import re
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.codeguard.intel.symbols import Symbols
+from app.codeguard.intel.symbols import Func, Symbols, build_symbols
 from app.codeguard.model import Endpoint, EngineFinding, SourceFile
 
 STATES = ("confirmed_reachable", "potentially_reachable", "unreachable_in_scope", "unknown")
@@ -207,6 +208,67 @@ def route_roots(sym: Symbols, endpoints: list[Endpoint]) -> tuple[list[Root], li
         else:
             unresolved.append(ep)
     return roots, unresolved
+
+
+def _is_empty_synthetic(fn: Func) -> bool:
+    return fn.name.startswith("<route") and fn.end <= fn.start
+
+
+def join_routes(sym: Symbols, endpoints: list[Endpoint], texts: dict[str, str]) -> tuple[list[Root], list[Endpoint]]:
+    """Route -> handler function, one Root per joined route. On top of `route_roots`:
+
+    * a wrapped handler on the registration line (`app.put('/x', asyncHandler(applyCoupon()))`): the innermost call on
+      that line to a function defined exactly once;
+    * the method just below the registration (an annotation such as @PostMapping sits above its method).
+
+    A handler factory (`function addItem() { return async (req, res) => {...} }`) needs nothing extra: the lexical
+    splitter keeps the returned closure inside the factory's line range.
+
+    A synthetic inline handler with no body counts as not joined, so a better fallback can be tried."""
+    roots, unresolved = route_roots(sym, endpoints)
+    joined: list[Root] = []
+    for r in roots:
+        if _is_empty_synthetic(sym.funcs[r.fid]):
+            unresolved.append(r.entry)
+        else:
+            joined.append(r)
+    still: list[Endpoint] = []
+    lines_of: dict[str, list[str]] = {}
+    for ep in unresolved:
+        text = texts.get(ep.file)
+        if text is not None:
+            ls = lines_of.setdefault(ep.file, text.splitlines())
+            reg = ls[ep.line - 1] if 0 < ep.line <= len(ls) else ""
+            tail = reg[reg.find(ep.path) + len(ep.path):] if ep.path and ep.path in reg else reg
+            named = [n for n in re.findall(r"([A-Za-z_$][\w$]*)\s*\(", tail) if len(sym.by_name.get(n, ())) == 1]
+            if named:
+                joined.append(Root(ep, sym.by_name[named[-1]][0], synthetic=True))
+                continue
+        below = [sym.funcs[f] for f in sym.by_file.get(ep.file, []) if ep.line < sym.funcs[f].start <= ep.line + 6
+                 and not sym.funcs[f].name.startswith("<route")]
+        if below:
+            joined.append(Root(ep, min(below, key=lambda f: f.start).fid, synthetic=True))
+        else:
+            still.append(ep)
+    return joined, still
+
+
+def symbols_and_roots(files: list[SourceFile], endpoints: list[Endpoint],
+                      checkpoint: Callable[[], None] = lambda: None) -> tuple[Symbols, list[Root], list[Endpoint]]:
+    """Build the symbol table and join routes to handlers. Routes still unjoined in a lexical language get a synthetic
+    inline-handler function at their registration line (closures such as `app.post('/x', (req, res) => {...})`)."""
+    texts = {f.path: f.text for f in files}
+    sym = build_symbols(files, checkpoint)
+    roots, unresolved = join_routes(sym, endpoints, texts)
+    lang = {f.path: f.language for f in files}
+    anon: dict[str, list[tuple[str, int]]] = {}
+    for ep in unresolved:
+        if lang.get(ep.file, "python") != "python":
+            anon.setdefault(ep.file, []).append((f"<route {ep.method} {ep.path}>", ep.line))
+    if anon:
+        sym = build_symbols(files, checkpoint, anon)
+        roots, unresolved = join_routes(sym, endpoints, texts)
+    return sym, roots, unresolved
 
 
 # ------------------------------------------------------------------------------------- traversal
