@@ -400,3 +400,67 @@ def test_express_router_level_use_with_path_scopes_auth() -> None:
     by = _by_path(eps)
     assert by["GET /admin/users"].auth == "required"
     assert by["GET /public/info"].auth != "required"
+
+
+HANDLER_AUTH_SERVER = """
+    const app = express()
+    app.post('/avatar', uploadToMemory.single('file'), utils.asyncHandler(avatarUpload()))
+    app.post('/notes', notesHandler)
+    app.get('/mine', (req, res) => {
+      const t = req.cookies.token
+      if (!t) { return res.status(401).end() }
+      res.send('ok')
+    })
+    app.get('/peek', peek())
+    app.get('/soft', soft())
+    app.get('/free', free())
+"""
+HANDLER_AUTH_ROUTES = """
+    export function avatarUpload () {
+      return async (req, res, next) => {
+        const user = security.authenticatedUsers.get(req.cookies.token)
+        if (user) {
+          save(user)
+        } else {
+          next(new Error('Blocked illegal activity'))
+          return
+        }
+        res.redirect('/profile')
+      }
+    }
+    export function notesHandler (req, res) {
+      const auth = req.headers.authorization
+      const session = verify(auth)
+      if (!session) return res.status(401).send('no')
+      res.json(list(session))
+    }
+    export function peek () {
+      return (req, res) => {
+        const user = lookup(req.cookies.token)
+        if (user) { audit(user) }
+        res.json(everything())
+      }
+    }
+    export function soft () {
+      return (req, res) => {
+        const user = lookup(req.cookies.token)
+        if (user) { log(user) } else { log('anonymous') }
+        res.json(everything())
+      }
+    }
+    export function free () {
+      return (req, res) => { res.json(everything()) }
+    }
+"""
+
+
+def test_express_handler_that_rejects_a_missing_session_counts_as_authentication() -> None:
+    """The check lives in the handler (or the factory it is registered through), not in a middleware. Reading the
+    credential without rejecting when it is missing is not authentication."""
+    eps, _ = run(server_dot_ts=HANDLER_AUTH_SERVER, routes__handlers_dot_ts=HANDLER_AUTH_ROUTES)
+    by = _by_path(eps)
+    for route in ("POST /avatar", "POST /notes", "GET /mine"):
+        assert by[route].auth == "required", (route, by[route].auth_evidence)
+        assert "rejects the request" in by[route].auth_evidence
+    for route in ("GET /peek", "GET /soft", "GET /free"):
+        assert by[route].auth == "none-detected", (route, by[route].auth_evidence)

@@ -632,6 +632,56 @@ def _mount_covers(prefix: str, path: str) -> bool:
     return len(a) <= len(b) and all(x == y or x.startswith(":") or y.startswith(":") or x == "*" for x, y in zip(a, b, strict=False))
 
 
+_CRED_SRC = re.compile(r"req\.(?:cookies|signedCookies|headers)\b|req\.(?:get|header)\(|\bauthorization\b", re.I)
+_REJECT = re.compile(r"\b(?:401|403)\b|sendStatus|next\(\s*(?:new\s+\w*Error|err\w*)|\bthrow\b|\breturn\b|redirect\(|Unauthorized|Forbidden", re.I)
+
+
+def _block_close(lines: list[str], start: int) -> tuple[int, int]:
+    """(line, column) of the brace that closes the first `{` at or after line `start`; the last line if it never closes."""
+    depth, seen = 0, False
+    for k in range(start, len(lines)):
+        for col, ch in enumerate(lines[k]):
+            if ch == "{":
+                depth, seen = depth + 1, True
+            elif ch == "}":
+                depth -= 1
+                if seen and depth <= 0:
+                    return k, col
+    return len(lines) - 1, len(lines[-1])
+
+
+def _session_enforced(body: str) -> str:
+    """Evidence text when a handler reads a credential from the request (cookie, Authorization header), turns it into
+    a session/user and REJECTS the request when that is missing. Reading a credential without branching on it, or
+    branching without rejecting, is not evidence. Only `if (!x) reject`, `if (x == null) reject` and `if (x) {...} else
+    reject` count."""
+    lines = body.splitlines()
+    names: set[str] = set()
+    for _ in range(2):  # a second pass lets `user = verify(token)` follow `token = req.headers.authorization`
+        for ln in lines:
+            m = re.match(r"\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(.*)", ln)
+            if not m:
+                continue
+            rhs = m.group(2)
+            if _CRED_SRC.search(rhs) or (names and "(" in rhs and any(re.search(rf"(?<![\w$.]){re.escape(n)}(?![\w$])", rhs) for n in names)):
+                names.add(m.group(1))
+    guards = [rf"!\s*{re.escape(n)}\b|{re.escape(n)}\s*(?:===?|==)\s*(?:undefined|null)\b" for n in sorted(names)]
+    guards.append(r"!\s*req\.(?:user|isAuthenticated\(\)|session\.user|auth)\b")
+    for i, ln in enumerate(lines):
+        for g in guards:
+            if re.search(rf"\bif\s*\(\s*(?:{g})", ln) and _REJECT.search("\n".join(lines[i:i + 4])):
+                return f"handler rejects the request when the session is missing (line {i + 1} of the handler)"
+    for n in sorted(names):
+        for i, ln in enumerate(lines):
+            if re.search(rf"\bif\s*\(\s*{re.escape(n)}\s*\)\s*\{{", ln):
+                end, col = _block_close(lines, i)
+                following = lines[end][col + 1:] + chr(10) + chr(10).join(lines[end + 1:end + 7])
+                if re.match(r"\s*else\b", following) and _REJECT.search(following):
+                    return f"handler rejects the request when the session is missing (line {i + 1} of the handler)"
+    return ""
+
+
+
 class _LexAnalyzer:
     def __init__(self, files: list[SourceFile]) -> None:
         self.files = files
@@ -643,6 +693,7 @@ class _LexAnalyzer:
         self.asp_fallback = False
         self._rails_idx: tuple[dict[str, SourceFile], dict[str, str]] | None = None
         self.express_prefix = _express_mount_prefixes(files)
+        self._js_funcs: dict[str, list[tuple[str, int]]] | None = None
         self._scan_globals()
 
     def _scan_globals(self) -> None:
@@ -766,6 +817,28 @@ class _LexAnalyzer:
                         r.param_use.append(p)
                         break
 
+    def _handler_defs(self, name: str, prefer: str) -> str:
+        """Body of the JS/TS function `name` (a handler or a handler factory); the one in `prefer` first, otherwise only
+        when exactly one file defines it."""
+        if self._js_funcs is None:
+            self._js_funcs = {}
+            rx = re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(|"
+                            r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|[A-Za-z_$][\w$]*\s*=>)")
+            for sf in self.files:
+                if sf.language not in ("javascript", "typescript"):
+                    continue
+                for ln_no, ln in enumerate(sf.text.splitlines()):
+                    dm = rx.match(ln)
+                    if dm:
+                        self._js_funcs.setdefault(dm.group(1) or dm.group(2), []).append((sf.path, ln_no))
+        defs = self._js_funcs.get(name, [])
+        pick = [d for d in defs if d[0] == prefer] or (defs if len(defs) == 1 else [])
+        if len(pick) != 1:
+            return ""
+        path, ln_no = pick[0]
+        sf = next(f for f in self.files if f.path == path)
+        return _brace_region(sf.text.splitlines(), ln_no, 300)
+
     def _express(self, sf: SourceFile) -> list[_Route]:
         out: list[_Route] = []
         lines = sf.text.splitlines()
@@ -815,6 +888,22 @@ class _LexAnalyzer:
                         break
             if not r.auth_evidence and "express" in self.global_auth:
                 r.auth_evidence.append(self.global_auth["express"][0])
+            if not r.auth_evidence:
+                # the inline handler, or every function named in the registration (a handler factory such as
+                # `wrap(handler())`, or a custom middleware): any of them rejecting a missing session is auth
+                ev = _session_enforced(body)
+                if not ev and "=>" not in rest and "function" not in rest:
+                    plain = re.sub(r"(['\"`])[^'\"`]*\1", "", rest)
+                    seen_names: set[str] = set()
+                    for nm in reversed(re.findall(r"[A-Za-z_$][\w$]*(?=\s*[(,)])", plain)[:12]):
+                        if nm in seen_names or nm in ("req", "res", "next", "err"):
+                            continue
+                        seen_names.add(nm)
+                        ev = _session_enforced(self._handler_defs(nm, sf.path))
+                        if ev:
+                            break
+                if ev:
+                    r.auth_evidence.append(ev)
             if re.search(r"(?i)req\.(user|session\.user|auth)|res\.locals\.user", body) and not r.auth_evidence:
                 r.notes.append("handler reads req.user without visible auth middleware")
             self._body_evidence(r, body)
