@@ -8,10 +8,17 @@
                                  write a redacted diagnostic ZIP for troubleshooting (never a
                                  restorable backup; no evidence blobs; full finding records
                                  only with --include-findings)
+    python -m app codeguard-ci [PATH] [--baseline FILE] [--write-baseline FILE] [--fail-on SEV]
+                                 [--sarif FILE] [--markdown FILE] [--json FILE]
+                                 headless CodeGuard run for CI/CD: scans a checkout, compares with a
+                                 baseline file, gates on the exit code, writes SARIF/Markdown/JSON;
+                                 no server, no storage, no network
     python -m app --version
 
 Exit codes: 0 ok · 1 not ready (diagnose) · 2 configuration error (including an unwritable
 `support-bundle --output` path) · 3 storage error.
+`codeguard-ci` uses its own codes: 0 gate passed · 1 gate failed · 2 usage/config error ·
+3 scan incomplete (an engine failed; override with --allow-incomplete).
 """
 
 from __future__ import annotations
@@ -52,6 +59,10 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="include full (redacted) finding records per project; never evidence blobs",
     )
+    from app.codeguard.ci import cli as ci_cli
+
+    ci = sub.add_parser("codeguard-ci", help="headless CI/CD run with a baseline gate")
+    ci_cli.add_arguments(ci)
     return parser
 
 
@@ -159,6 +170,10 @@ def main(argv: list[str] | None = None) -> int:
         return _diagnose()
     if args.command == "integrations":
         return _integrations()
+    if args.command == "codeguard-ci":
+        from app.codeguard.ci import cli as ci_cli
+
+        return ci_cli.run(args)
     if args.command == "support-bundle":
         return _support_bundle(args.output, args.include_findings)
     return _serve()
