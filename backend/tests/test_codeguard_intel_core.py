@@ -537,3 +537,38 @@ def test_finding_on_a_route_registration_is_reached_from_that_route(tmp_path: Pa
     }))
     regs = [r for r in res.intel.reach if any(f.fingerprint == r.fingerprint and f.line == 4 for f in res.findings)]
     assert regs and all(r.state == "confirmed_reachable" and r.entry for r in regs), [(r.state, r.reason) for r in regs]
+
+
+def test_words_inside_strings_and_object_keys_are_not_references() -> None:
+    from app.codeguard.intel.symbols import _mask_js_strings
+
+    masked = _mask_js_strings(["const p = `use the searchProducts tool ${run(x)}`; // call helper", "const s = 'helper';"])
+    assert "searchProducts" not in masked[0] and "helper" not in masked[0]
+    assert "run(x)" in masked[0]  # ${...} is code and stays
+    assert len(masked[0]) == len("const p = `use the searchProducts tool ${run(x)}`; // call helper")
+    assert "helper" not in masked[1]
+
+
+def test_lexical_finding_on_a_confirmed_route_path_is_rated_by_its_class_severity() -> None:
+    from app.codeguard.intel.attackpath import _effective_severity
+    from app.codeguard.intel.reach import FindingReach
+
+    class _F:
+        severity = "medium"
+        extra = {"analysis": "lexical", "vuln_class": "sql_injection", "source_kind": "http"}
+
+    fr = FindingReach.__new__(FindingReach)
+    fr.state, fr.source_to_sink = "confirmed_reachable", True
+    sev, why = _effective_severity(_F(), fr)  # type: ignore[arg-type]
+    assert sev in ("high", "critical") and "class severity" in why
+    fr.state = "potentially_reachable"
+    assert _effective_severity(_F(), fr)[0] == "medium"  # type: ignore[arg-type]
+
+
+def test_lexical_fix_text_is_language_aware() -> None:
+    from app.codeguard.taint_lexical import _fix_text
+
+    fix, example = _fix_text("code_injection", "javascript")
+    assert "JSON.parse" in example and "ast.literal_eval" not in fix + example
+    fix, example = _fix_text("code_injection", "go")
+    assert example == "" and "ast." not in fix

@@ -124,6 +124,20 @@ def pick_def(sym: Symbols, from_path: str, name: str, receiver: str = "") -> str
     return None
 
 
+def _nested_funcs(sym: Symbols) -> set[str]:
+    """Functions whose line range lies inside another function of the same file."""
+    out: set[str] = set()
+    for fids in sym.by_file.values():
+        stack: list[Func] = []
+        for f in sorted((sym.funcs[x] for x in fids), key=lambda fn: (fn.start, -fn.end)):
+            while stack and stack[-1].end < f.start:
+                stack.pop()
+            if stack and f.end <= stack[-1].end:
+                out.add(f.fid)
+            stack.append(f)
+    return out
+
+
 def resolve_calls(sym: Symbols) -> Resolved:
     res = Resolved()
     seen: dict[tuple[str, str], Edge] = {}
@@ -134,12 +148,18 @@ def resolve_calls(sym: Symbols) -> Resolved:
         if cur is None or (cur.strength == "potential" and e.strength == "confirmed"):
             seen[key] = e
 
+    nested = _nested_funcs(sym)
     for c in sym.calls:
         cands = [f for f in sym.by_name.get(c.name, ()) if f != c.caller]
         if not cands:
             res.unresolved_calls += 1
             continue
         cpath = _caller_path(c.caller)
+        # a function declared inside another function (a helper in a handler factory) cannot be called from another file
+        cands = [f for f in cands if f not in nested or sym.funcs[f].path == cpath]
+        if not cands:
+            res.unresolved_calls += 1
+            continue
         caller_fn = sym.funcs.get(c.caller)
         caller_lang = caller_fn.language if caller_fn else next((f.language for f in sym.funcs.values() if f.path == cpath), "")
         # callee must be in the same language family

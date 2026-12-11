@@ -405,8 +405,71 @@ def _extract_lexical_defs(sf: SourceFile, sym: Symbols, anon: tuple[tuple[str, i
     return _LexDefs(lines, defs)
 
 
+def _mask_js_strings(lines: list[str]) -> list[str]:
+    """The lines with the inside of string literals, template-literal text and comments blanked (same length, same line
+    count). `${...}` expressions inside a template literal are code and are kept, so `use the searchProducts tool` in a
+    prompt string is not a reference to a function of that name."""
+    out: list[str] = []
+    mode = "code"  # code | block (comment) | ' | " | `
+    tpl: list[int] = []  # brace depth of each open `${ ... }`
+    for line in lines:
+        res: list[str] = []
+        j, n = 0, len(line)
+        while j < n:
+            ch = line[j]
+            if mode == "block":
+                if line.startswith("*/", j):
+                    mode = "code"
+                    res.append("  ")
+                    j += 2
+                else:
+                    res.append(" ")
+                    j += 1
+            elif mode in ("'", '"', "`"):
+                if ch == "\\":
+                    res.append("  ")
+                    j += 2
+                elif ch == mode:
+                    mode = "code"
+                    res.append(ch)
+                    j += 1
+                elif mode == "`" and line.startswith("${", j):
+                    tpl.append(1)
+                    mode = "code"
+                    res.append("${")
+                    j += 2
+                else:
+                    res.append(" ")
+                    j += 1
+            else:
+                if line.startswith("//", j):
+                    res.append(" " * (n - j))
+                    break
+                if line.startswith("/*", j):
+                    mode = "block"
+                    res.append("  ")
+                    j += 2
+                    continue
+                if ch in "'\"`":
+                    mode = ch
+                elif tpl and ch == "{":
+                    tpl[-1] += 1
+                elif tpl and ch == "}":
+                    tpl[-1] -= 1
+                    if tpl[-1] == 0:
+                        tpl.pop()
+                        mode = "`"
+                res.append(ch)
+                j += 1
+        if mode in ("'", '"'):  # an ordinary string does not continue on the next line
+            mode = "code"
+        out.append("".join(res))
+    return out
+
+
 def _extract_lexical_calls(sf: SourceFile, sym: Symbols, ld: _LexDefs, known: frozenset[str]) -> None:
     lines, defs = ld.lines, ld.defs
+    masked = _mask_js_strings(lines) if sf.language in ("javascript", "typescript") else lines
     comment = re.compile(r"^\s*(//|#|\*|/\*)")
     def_lines = {d[1]: d[0] for d in defs}
     func_lines: dict[int, str] = {}
@@ -424,6 +487,7 @@ def _extract_lexical_calls(sf: SourceFile, sym: Symbols, ld: _LexDefs, known: fr
             continue
         caller = func_lines.get(i, module)
         is_def = i in def_lines
+        line = masked[i - 1]  # calls and references are read from code, not from string text
         for m in _CALL.finditer(line):
             name = m.group(3)
             if name not in known or name in KEYWORDS or (is_def and name == def_lines[i]):
@@ -432,8 +496,11 @@ def _extract_lexical_calls(sf: SourceFile, sym: Symbols, ld: _LexDefs, known: fr
             recv = "self" if self_recv else (m.group(2) or "")
             sym.calls.append(Call(caller, name, m.group(0).rstrip("( ").strip(), i, "call", recv if recv else ""))
         for m in _IDENT.finditer(line):
-            nxt = line[m.end():].lstrip()[:1]
-            if nxt != "(" and m.group(0) in known and m.group(0) not in KEYWORDS and not is_def:
+            rest = line[m.end():].lstrip()
+            nxt = rest[:1]
+            # `{ searchProducts: tool(...) }` / `(name: string)`: an object key or a typed parameter, not a use of the function
+            is_key = nxt == ":" and not rest.startswith("::") and line[:m.start()].rstrip()[-1:] in ("", "{", ",", "(")
+            if nxt != "(" and not is_key and m.group(0) in known and m.group(0) not in KEYWORDS and not is_def:
                 sym.calls.append(Call(caller, m.group(0), m.group(0), i, "ref", ""))
 
 

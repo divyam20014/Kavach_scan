@@ -399,10 +399,12 @@ EXTRA_RULES: tuple[Rule, ...] = (
             _fx("a.js", "const u = await User.find(req.query);\n", True),
             _fx("a.js", "const u = await User.findOne({ name: String(req.body.name) });\n", False),
             _fx("a.js", "const u = await User.findOne({ _id: ObjectId(req.params.id) });\n", False),
+            # Sequelize/TypeORM `where` objects are not Mongo operator queries
+            _fx("a.js", "const u = await User.findOne({ where: { id: req.params.id, owner: req.body.owner } });\n", False),
         ),
         pattern=r"\.(find|findOne|findOneAndUpdate|updateOne|updateMany|deleteOne|deleteMany|countDocuments)\(\s*"
         r"(req\.(body|query|params)\b|\{[^}]*:\s*req\.(body|query)\.\w+\s*[,}])",
-        unless=r"String\(|toString\(|Number\(|parseInt\(|sanitize|ObjectId\(|\$eq",
+        unless=r"String\(|toString\(|Number\(|parseInt\(|sanitize|ObjectId\(|\$eq|\(\s*\{\s*where\s*:",
     ),
     # ---------------------------------------------------------------- infrastructure as code
     Rule(

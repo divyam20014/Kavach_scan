@@ -848,6 +848,9 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
             return True
     if sk.vuln == "open_redirect" and sf.language == "ruby" and re.search(r"only_path:\s*true", stmt):
         return True
+    if sk.vuln == "deserialization" and sf.language in ("javascript", "typescript") \
+            and re.match(r"\s*(?:await\s+)?(?:fs(?:\.promises)?\.)?readFile(?:Sync)?\s*\(", hay):
+        return True  # `yaml.load(fs.readFileSync(path))` loads file content; a tainted path is the path-traversal sink's concern
     if sk.vuln == "nosql_injection" and sf.language in ("javascript", "typescript"):
         # `Model.findOne({ where: ... })` is Sequelize/TypeORM (operators are symbols, not strings); `arr.find(x => ...)`
         # is an array search
@@ -1084,6 +1087,45 @@ def _source_kind(origin: str) -> str:
     return "cli" if _CLI_ORIGIN.search(origin) else "http"
 
 
+# The class texts in taint_python.VULN_CLASSES are written for Python. Lexical findings in other languages get the JS/TS
+# wording below or, for the classes whose text names a Python API, language-neutral wording and no example.
+_JS_FIX: dict[str, tuple[str, str]] = {
+    "sql_injection": ("Use parameterised queries / bound parameters; never build SQL text from request data.",
+                      "db.query('SELECT * FROM users WHERE id = ?', [userId])"),
+    "command_injection": ("Avoid shells; use execFile/spawn with an argument array (no shell: true) and validate arguments against an allow-list.",
+                          "execFile('ping', ['-c', '1', host])"),
+    "code_injection": ("Never eval, Function or vm request data; parse it with JSON.parse or a purpose-built parser.",
+                       "const value = JSON.parse(raw)"),
+    "path_traversal": ("Resolve the path and verify it stays inside the base directory; use path.basename for file names.",
+                       "const p = path.resolve(BASE, path.basename(name)); if (!p.startsWith(BASE + path.sep)) throw new Error('bad path')"),
+    "ssrf": ("Allow-list destination hosts, resolve and block private/link-local ranges, disable redirects.",
+             "if (!ALLOWED_HOSTS.includes(new URL(url).hostname)) return res.sendStatus(400)"),
+    "xss": ("HTML-escape untrusted data (or use auto-escaping templates) before it reaches an HTML response.",
+            "res.send(escapeHtml(name))"),
+    "ssti": ("Render fixed template files and pass user data only as template variables.", "res.render('page', { name })"),
+    "deserialization": ("Use a data-only format (JSON) instead of deserialising untrusted input into objects.",
+                        "const data = JSON.parse(payload)"),
+    "open_redirect": ("Redirect only to relative paths or validated allow-listed hosts.",
+                      "if (!isAllowedHost(next)) next = '/'"),
+    "nosql_injection": ("Validate input types (strings only) and build the filter from explicit fields.",
+                        "collection.findOne({ user: String(user) })"),
+}
+_NEUTRAL_FIX: dict[str, str] = {
+    "command_injection": "Avoid shells; pass an argument list to the process API and validate arguments against an allow-list.",
+    "code_injection": "Never evaluate request data as code; parse it with a purpose-built parser.",
+    "path_traversal": "Normalise the file name and verify the resolved path stays inside the base directory.",
+    "deserialization": "Use a data-only format (JSON) instead of deserialising untrusted input into objects.",
+    "ldap_injection": "Escape filter values with the platform's LDAP filter-escaping function.",
+}
+
+
+def _fix_text(vuln: str, language: str) -> tuple[str, str]:
+    spec = VULN_CLASSES[vuln]
+    if language in ("javascript", "typescript"):
+        return _JS_FIX.get(vuln, (str(spec["fix"]), ""))
+    return _NEUTRAL_FIX.get(vuln, str(spec["fix"])), ""
+
+
 def _severity(spec: dict[str, object], kind: str) -> str:
     if kind == "cli":
         return "low"
@@ -1107,7 +1149,7 @@ def _finding_inter(sf: SourceFile, summ: _FuncSummary, pname: str, r: _SinkReach
         severity=_severity(spec, _source_kind(t.origin)),
         confidence="potential", path=r.path, line=r.line, cwe=list(spec["cwe"]),
         owasp=list(spec["owasp"]), category=str(spec["category"]), code=r.code[:200], trace=steps,
-        remediation=str(spec["fix"]), secure_example=str(spec["example"]), impact=str(spec["impact"]),
+        remediation=_fix_text(r.vuln, sf.language)[0], secure_example=_fix_text(r.vuln, sf.language)[1], impact=str(spec["impact"]),
         explanation=(f"{t.origin} is read at {sf.path}:{t.line or lineno} and passed to {summ.name}() at line {lineno}; "
                      f"inside {summ.name}() ({summ.path}:{summ.line}) parameter '{pname}' reaches {r.desc} at line "
                      f"{r.line} with no sanitiser for {r.vuln.replace('_', ' ')} recognised on either side. Calls are "
@@ -1131,7 +1173,7 @@ def _finding(sf: SourceFile, sk: LexSink, t: _Var, lineno: int, code: str) -> En
         severity=_severity(spec, _source_kind(t.origin)),
         confidence="potential", path=sf.path, line=lineno, cwe=list(spec["cwe"]),
         owasp=list(spec["owasp"]), category=str(spec["category"]), code=code[:200], trace=steps,
-        remediation=str(spec["fix"]), secure_example=str(spec["example"]), impact=str(spec["impact"]),
+        remediation=_fix_text(sk.vuln, sf.language)[0], secure_example=_fix_text(sk.vuln, sf.language)[1], impact=str(spec["impact"]),
         explanation=(f"{t.origin} is read at {sf.path}:{t.line or lineno} and used by {sk.desc} at line {lineno} with no "
                      f"sanitiser for {sk.vuln.replace('_', ' ')} recognised in between. This language uses lexical analysis "
                      "(no AST/call graph): treat as a lead to verify." + (_CLI_NOTE if _source_kind(t.origin) == "cli" else "")),

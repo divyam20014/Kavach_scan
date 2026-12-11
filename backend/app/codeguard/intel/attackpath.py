@@ -20,6 +20,7 @@ from app.codeguard.intel.graph import AppGraph, fid_node, route_node, vuln_node
 from app.codeguard.intel.reach import FindingReach
 from app.codeguard.intel.symbols import Symbols
 from app.codeguard.model import Endpoint, EngineFinding
+from app.codeguard.taint_python import VULN_CLASSES
 
 EXPLOIT_CATEGORIES = frozenset({"injection", "deserialization", "xss", "file_security"})
 WEAKNESS_CATEGORIES = frozenset({"cryptography", "information_disclosure", "configuration", "api_security"})
@@ -154,22 +155,37 @@ def _confidence(base: str, fr: FindingReach, steps: list[dict[str, Any]], entry:
     return {2: "probable", 1: "potential", 0: "needs_review"}[rank], basis
 
 
-def _risk(exploit: EngineFinding, exposure: str, assets: list[dict[str, Any]], supporting: list[dict[str, Any]]) -> tuple[str, str]:
-    sev = SEV_RANK.get(exploit.severity, 1)
-    why = [f"underlying finding severity is {exploit.severity}"]
+def _effective_severity(f: EngineFinding, fr: FindingReach) -> tuple[str, str]:
+    """Severity used for the path's risk. The lexical engine caps `high` at `medium` because it matches patterns, not parsed
+    code; on a confirmed route path where a request value reaches the sink, the class's own severity applies, so the path is
+    rated like the same flaw found by the Python AST engine."""
+    if f.extra.get("analysis") == "lexical" and fr.state == "confirmed_reachable" and fr.source_to_sink \
+            and f.extra.get("source_kind", "http") == "http":
+        base = str(VULN_CLASSES.get(str(f.extra.get("vuln_class")), {}).get("severity", f.severity))
+        if SEV_RANK.get(base, 0) > SEV_RANK.get(f.severity, 0):
+            return base, (f"underlying finding severity is {f.severity} (pattern-matched code); {base} is the class severity, "
+                          "used because a request value reaches the sink on a confirmed route path")
+    return f.severity, f"underlying finding severity is {f.severity}"
+
+
+def _risk(exploit: EngineFinding, exposure: str, assets: list[dict[str, Any]], supporting: list[dict[str, Any]],
+          severity: tuple[str, str] | None = None) -> tuple[str, str]:
+    eff, first = severity or (exploit.severity, f"underlying finding severity is {exploit.severity}")
+    sev = SEV_RANK.get(eff, 1)
+    why = [first]
     sensitive = any(a["type"] == "sensitive_data" or (a["type"] == "table" and a["relation"] in ("reads", "writes")) for a in assets)
     if exposure == "unauthenticated" and sev >= 3:
         why.append("the entry point shows no authentication")
         if sensitive:
             why.append("the chain touches stored or sensitive data")
             return "critical", "; ".join(why)
-        if any(s["role"] == "access_control" for s in supporting) and exploit.severity == "high":
+        if any(s["role"] == "access_control" for s in supporting) and eff == "high":
             return "critical", "; ".join(why + ["missing access control is reported on the same route"])
         return "high", "; ".join(why)
     if exposure == "authenticated" and sev >= 3:
         why.append("an authenticated session is required")
-        return ("high" if sensitive else exploit.severity), "; ".join(why)
-    return exploit.severity, "; ".join(why)
+        return ("high" if sensitive else eff), "; ".join(why)
+    return eff, "; ".join(why)
 
 
 def _remediation(exploit: EngineFinding, ep: Endpoint, supporting: list[dict[str, Any]], fr: FindingReach) -> list[str]:
@@ -246,7 +262,7 @@ def build_paths(findings: list[EngineFinding], reach: dict[str, FindingReach], s
         conf, basis = _confidence(f.confidence, fr, steps, ep)
         if set(fr.path[i]["file"] for i in range(len(fr.path))) & dynamic_files:
             basis.append("a file on the path uses dynamic dispatch; real call targets may differ")
-        risk, risk_basis = _risk(f, fr.exposure, assets, supporting)
+        risk, risk_basis = _risk(f, fr.exposure, assets, supporting, _effective_severity(f, fr))
         pid = "AP-" + hashlib.sha256(f"{ep.method}|{ep.path}|{ep.file}|{f.fingerprint}".encode()).hexdigest()[:10]
         impact = _impact(f)
         if fr.exposure == "unauthenticated":
