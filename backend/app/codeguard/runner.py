@@ -380,6 +380,11 @@ class CodeGuardRunner(RepoScanRunner):
             ctx.write_output("codeguard_containers.json", _json({
                 "summary": cr.summary(), "images": cr.images[:2000], "services": cr.services[:2000],
                 "files": [{"path": u.path, "kind": u.kind, "parsed": u.parsed, "note": u.note, "findings": len(u.findings)} for u in cr.units[:2000]]}))
+        if result.contract_result is not None:
+            kr = result.contract_result
+            ctx.write_output("codeguard_contract.json", _json({
+                "summary": kr.summary(), "specs": kr.specs, "operations": kr.operations[:5000], "undocumented": kr.undocumented[:2000],
+                "files": [{"path": u.path, "parsed": u.parsed, "note": u.note, "findings": len(u.findings)} for u in kr.units[:500]]}))
         if result.sbom_error:
             ctx.warn(f"sbom: the package inventory failed ({result.sbom_error}); other results are unaffected")
         if result.sbom is not None:

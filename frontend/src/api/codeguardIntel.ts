@@ -272,3 +272,26 @@ export function useCodeGuardContainers(projectId: string, scanId: string, enable
     enabled, retry: false,
   });
 }
+
+export interface ContractOperation {
+  spec: string; method: string; path: string; line: number; operation_id: string; deprecated: boolean;
+  security: "required" | "optional" | "none"; state: "matched" | "not_found_in_code" | "not_assessed";
+  code: { file: string; line: number; handler: string; auth: string; authz: string } | null;
+}
+export interface CodeGuardContract {
+  scan_id: string;
+  summary: { spec_files?: number; operations?: number; matched?: number; documented_not_found?: number; undocumented_routes?: number; drift_assessed?: boolean };
+  specs: { file: string; kind: string; version: string; title: string; operations: number; servers: string[]; security_schemes: string[] }[];
+  total: number; truncated: boolean;
+  operations: ContractOperation[];
+  undocumented: { method: string; path: string; file: string; line: number; handler: string; auth: string; path_documented_for: string[] }[];
+  files: { path: string; parsed: boolean; note: string; findings: number }[];
+  limitations: string[];
+}
+export function useCodeGuardContract(projectId: string, scanId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["cg-contract", projectId, scanId],
+    queryFn: () => api.get<CodeGuardContract>(`${scanBase(projectId, scanId)}/contract`),
+    enabled, retry: false,
+  });
+}

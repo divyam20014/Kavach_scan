@@ -545,3 +545,25 @@ def container_inventory(project_id: str, scan_id: str, repo: Repository) -> dict
     return {"scan_id": scan_id, "summary": data.get("summary", {}), "images": data.get("images", []), "services": data.get("services", []),
             "files": data.get("files", []), "limitations": CONTAINER_LIMITATIONS}
 
+
+
+# ------------------------------------------------------------------------------------------- API contract
+
+CONTRACT_LIMITATIONS = [
+    "OpenAPI 3.0/3.1 and Swagger 2.0 documents are read as data (JSON or safe YAML). Nothing is sent to a running service, so the contract is a claim about the API, not evidence of how it behaves.",
+    "Drift compares method and path with the routes found in source code. Routes registered dynamically, by unsupported frameworks or by a gateway are not seen, and a generated, stale or partial document produces differences that are not defects.",
+    "A document that matches none of the routes found in code is assumed to describe another service and is excluded from drift analysis; it is still checked on its own.",
+    "Remote $ref targets are never fetched, and schemas are inspected to a bounded depth. Line numbers in a document are found by searching for the path key and can be approximate.",
+    "Authentication in the code column means a control was found in this repository; a gateway or proxy that enforces it elsewhere is invisible.",
+]
+
+
+@router.get("/projects/{project_id}/scans/{scan_id}/codeguard/contract")
+def contract_inventory(project_id: str, scan_id: str, repo: Repository, state: Annotated[str, Query(pattern=r"^(|matched|not_found_in_code|not_assessed)$")] = "",
+                       q: Annotated[str, Query(max_length=100)] = "") -> dict[str, Any]:
+    """API documents found in a scan, each documented operation with its match in code, and routes missing from the contract."""
+    _codeguard_scan(repo, project_id, scan_id)
+    data = _read(repo, project_id, scan_id, "codeguard_contract.json")
+    ops = [o for o in data.get("operations", []) if (not state or o["state"] == state) and (not q or q.lower() in f"{o['method']} {o['path']}".lower())]
+    return {"scan_id": scan_id, "summary": data.get("summary", {}), "specs": data.get("specs", []), "total": len(ops), "operations": ops[:2000],
+            "truncated": len(ops) > 2000, "undocumented": data.get("undocumented", []), "files": data.get("files", []), "limitations": CONTRACT_LIMITATIONS}

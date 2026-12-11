@@ -17,6 +17,7 @@ from app.codeguard import (
     ENGINE_VERSION,
     api_security,
     container,
+    contract,
     correlate,
     gitlog,
     iac,
@@ -35,7 +36,7 @@ from app.codeguard.rules import CATALOG_VERSION, RULES, Rule, run_rules
 log = logging.getLogger("app.codeguard")
 
 ALL_ENGINES = ("injection", "sast", "authentication", "authorization", "api_security", "secrets",
-               "configuration", "dependencies", "git_history", "sensitive_data", "iac", "container")
+               "configuration", "dependencies", "git_history", "sensitive_data", "iac", "container", "contract")
 DEFAULT_ENGINES = ALL_ENGINES
 
 ENGINE_DESCRIPTIONS = {
@@ -50,6 +51,7 @@ ENGINE_DESCRIPTIONS = {
     "git_history": "Credentials and removed access controls in past commits",
     "iac": "Infrastructure-as-code: Kubernetes manifests, Terraform and CloudFormation read structurally (absent settings, wildcards in policies, missing companion resources, literal credentials)",
     "container": "Dockerfile and Compose definitions read structurally: final-stage user, secrets in ENV/ARG/RUN, credential files copied, build context, end-of-life bases, host namespaces, capabilities, sensitive mounts (no image is built or scanned)",
+    "contract": "OpenAPI/Swagger documents read on their own (unauthenticated operations, weak schemes, cleartext servers, privileged or sensitive properties) and compared with the routes found in code (undocumented routes, stale operations, authentication mismatches)",
     "sensitive_data": "Sensitive-data flow analysis: passwords, tokens, card/identity/financial/personal data and keys traced to logs, responses, storage and outbound calls (configurable classification policy)",
 }
 RULE_ENGINE = {"cryptography": "sast", "injection": "sast", "deserialization": "sast", "xss": "sast",
@@ -87,6 +89,7 @@ class ScanResult:
     sbom_error: str = ""
     iac_result: iac.IacResult | None = None
     container_result: container.ContainerResult | None = None
+    contract_result: contract.ContractResult | None = None
 
     @property
     def failed_engines(self) -> list[str]:
@@ -110,6 +113,7 @@ class _Ctx:
         self.data_result: dataflow.DataResult | None = None
         self.iac_result: iac.IacResult | None = None
         self.container_result: container.ContainerResult | None = None
+        self.contract_result: contract.ContractResult | None = None
 
     def all_files(self) -> list[SourceFile]:
         seen = {f.path for f in self.inv.files}
@@ -197,6 +201,14 @@ def _run_container(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     return res.findings
 
 
+def _run_contract(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
+    res = contract.analyze(ctx.all_files(), ctx.api_result()[0], ctx.checkpoint)
+    ctx.contract_result = res
+    st.files_analyzed = len(res.specs)
+    st.warnings.extend(res.warnings[:5])
+    return res.findings
+
+
 def _run_dependencies(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     from app.scanners.repo_scan.dependency_scanner import scan as scan_deps
 
@@ -250,6 +262,7 @@ RUNNERS: dict[str, Callable[[_Ctx, EngineStatus], list[EngineFinding]]] = {
     "sensitive_data": _run_sensitive,
     "iac": _run_iac,
     "container": _run_container,
+    "contract": _run_contract,
 }
 
 
@@ -293,6 +306,7 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
     res.flows = ctx.data_result.flows if ctx.data_result else []
     res.iac_result = ctx.iac_result
     res.container_result = ctx.container_result
+    res.contract_result = ctx.contract_result
     if intelligence:
         on_stage("intelligence")
         try:

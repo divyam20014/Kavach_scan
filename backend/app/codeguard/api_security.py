@@ -160,7 +160,7 @@ class _PyAnalyzer:
         return out
 
     def _scan_config(self) -> None:
-        for tree in self.trees.values():
+        for tree_path, tree in self.trees.items():
             for n in ast.walk(tree):
                 if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call):
                     fn = _dotted(n.value.func)
@@ -172,9 +172,13 @@ class _PyAnalyzer:
                                 self.router_deps[t] = deps
                                 if fn.endswith("FastAPI"):
                                     self.global_auth.extend(f"app {d}" for d in deps)
+                            # Per-file entries: every module typically names its router `router`, so the name alone is not an identity.
+                            self.router_deps[f"{tree_path}::{t}"] = deps
+                            self.router_prefix[f"{tree_path}::{t}"] = ""
                             for kw in n.value.keywords:
                                 if kw.arg == "prefix" and isinstance(kw.value, ast.Constant):
                                     self.router_prefix[t] = str(kw.value.value)
+                                    self.router_prefix[f"{tree_path}::{t}"] = str(kw.value.value)
                     if fn.endswith("Blueprint"):
                         for t in targets:
                             if len(n.value.keywords):
@@ -188,9 +192,14 @@ class _PyAnalyzer:
                         deps = self._deps_of(n)
                         if deps:
                             self.router_deps.setdefault(rname, []).extend(deps)
+                            if f"{tree_path}::{rname}" in self.router_deps:
+                                self.router_deps[f"{tree_path}::{rname}"] = [*self.router_deps[f"{tree_path}::{rname}"], *deps]
                         for kw in n.keywords:
                             if kw.arg == "prefix" and isinstance(kw.value, ast.Constant):
                                 self.router_prefix[rname] = str(kw.value.value) + self.router_prefix.get(rname, "")
+                                local = f"{tree_path}::{rname}"
+                                if local in self.router_prefix:  # router declared in this same file
+                                    self.router_prefix[local] = str(kw.value.value) + self.router_prefix[local]
                     if fn.endswith("add_middleware") and n.args:
                         mw = _dotted(n.args[0])
                         if AUTH_NAME.search(mw) and "CORS" not in mw:
@@ -275,7 +284,8 @@ class _PyAnalyzer:
         for fw, path, call, ownermeth in route_decos:
             owner, _, method = ownermeth.partition("|")
             r = _Route(method, "", fw, sf.path, fn.lineno, fn.name)
-            prefix = self.router_prefix.get(owner, "") if owner else ""
+            local = f"{sf.path}::{owner}"
+            prefix = (self.router_prefix[local] if local in self.router_prefix else self.router_prefix.get(owner, "")) if owner else ""
             r.path = _join_path(prefix, path)
             r.params = [a.arg for a in [*fn.args.args, *fn.args.kwonlyargs] if a.arg not in ("self", "cls", "request", "response")]
             self._python_evidence(r, fn, call, owner, sf)
@@ -346,8 +356,9 @@ class _PyAnalyzer:
         # route-level and router-level dependencies
         if call is not None:
             r.auth_evidence.extend(self._deps_of(call))
-        if owner in self.router_deps:
-            r.auth_evidence.extend(f"router {owner} {d}" for d in self.router_deps[owner])
+        local_deps = self.router_deps.get(f"{sf.path}::{owner}")
+        for d in (local_deps if local_deps is not None else self.router_deps.get(owner, [])):
+            r.auth_evidence.append(f"router {owner} {d}")
         for ev in r.auth_evidence:
             if ROLE_NAME.search(ev) and not r.role_evidence:
                 r.role_evidence = ev
