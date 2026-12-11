@@ -347,3 +347,56 @@ def test_inventory_records_uploads_and_outbound_calls() -> None:
     """
     eps, _ = run(app_dot_py=code)
     assert "file-upload" in eps[0].notes and "outbound-http" in eps[0].notes
+
+
+EXPRESS_SCOPED = """
+    import * as security from './lib/insecurity'
+    import dataErasure from './routes/dataErasure'
+    const app = express()
+    app.use(helmet.frameguard())
+    app.use(securityTxt({ contact: 'mailto:sec@example.com' }))
+    app.use(security.updateAuthenticatedUsers())
+    app.use('/rest/basket', security.isAuthorized())
+    app.use('/dataerasure', dataErasure)
+    app.get('/rest/basket/:id', retrieveBasket())
+    app.get('/rest/products/search', searchProducts())
+    // app.put('/api/Products/:id', security.isAuthorized())
+"""
+ERASURE = """
+    const router = express.Router()
+    router.get('/', async (req, res) => { res.render('page') })
+"""
+
+
+def _by_path(endpoints):
+    return {f"{e.method} {e.path}": e for e in endpoints}
+
+
+def test_express_path_scoped_auth_protects_only_its_prefix() -> None:
+    """`app.use('/rest/basket', auth)` covers /rest/basket/... only; helmet.frameguard, securityTxt and a middleware that
+    only records identity (updateAuthenticatedUsers) are not authentication for the whole app."""
+    eps, _ = run(server_dot_ts=EXPRESS_SCOPED, routes__dataErasure_dot_ts=ERASURE)
+    by = _by_path(eps)
+    assert by["GET /rest/basket/:id"].auth == "required"
+    assert by["GET /rest/products/search"].auth == "none-detected", by["GET /rest/products/search"].auth_evidence
+    assert by["GET /dataerasure"].auth == "none-detected", by["GET /dataerasure"].auth_evidence
+
+
+def test_express_router_mount_prefix_and_commented_routes() -> None:
+    eps, _ = run(server_dot_ts=EXPRESS_SCOPED, routes__dataErasure_dot_ts=ERASURE)
+    by = _by_path(eps)
+    assert "GET /dataerasure" in by and "GET /" not in by, sorted(by)
+    assert "PUT /api/Products/:id" not in by
+
+
+def test_express_router_level_use_with_path_scopes_auth() -> None:
+    routes = """
+        const router = express.Router()
+        router.use('/admin', requireAuth)
+        router.get('/admin/users', (req, res) => res.json([]))
+        router.get('/public/info', (req, res) => res.json({}))
+    """
+    eps, _ = run(routes_dot_js=routes)
+    by = _by_path(eps)
+    assert by["GET /admin/users"].auth == "required"
+    assert by["GET /public/info"].auth != "required"

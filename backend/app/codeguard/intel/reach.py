@@ -23,7 +23,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.codeguard.intel.symbols import Func, Symbols, build_symbols, with_anonymous_routes
+from app.codeguard.intel.symbols import (
+    Func,
+    Symbols,
+    build_symbols,
+    call_end,
+    with_anonymous_routes,
+)
 from app.codeguard.model import Endpoint, EngineFinding, SourceFile
 
 STATES = ("confirmed_reachable", "potentially_reachable", "unreachable_in_scope", "unknown")
@@ -89,6 +95,35 @@ def _imports_file(sym: Symbols, from_path: str, target_path: str) -> bool:
     return False
 
 
+def _namespace_module(sym: Symbols, from_path: str, receiver: str) -> str:
+    """Module stem a lexical file binds to `receiver`: `import * as r from './x'`, `import r from './x'`, `r = require('./x')`."""
+    rx = re.compile(rf"(?:\*\s*as\s+|import\s+){re.escape(receiver)}\b[^'\"]*from\s*['\"]([^'\"]+)['\"]"
+                    rf"|\b{re.escape(receiver)}\s*=\s*require\(\s*['\"]([^'\"]+)['\"]")
+    for alias, target in sym.imports.get(from_path, {}).items():
+        if alias.startswith("line"):
+            m = rx.search(target)
+            if m:
+                return _stem(m.group(1) or m.group(2))
+    return ""
+
+
+def pick_def(sym: Symbols, from_path: str, name: str, receiver: str = "") -> str | None:
+    """The single definition of `name` that code in `from_path` means: the only one, the only one in its own file, or the only
+    one in a file it imports (through `receiver`'s import when the call is `receiver.name`). None when that stays ambiguous."""
+    cands = sym.by_name.get(name, [])
+    if receiver:
+        mod = _namespace_module(sym, from_path, receiver)
+        hit = [f for f in cands if mod and _stem(sym.funcs[f].path) == mod]
+        return hit[0] if len(hit) == 1 else None
+    if len(cands) == 1:
+        return cands[0]
+    for pick in ([f for f in cands if sym.funcs[f].path == from_path],
+                 [f for f in cands if _imports_file(sym, from_path, sym.funcs[f].path)]):
+        if len(pick) == 1:
+            return pick[0]
+    return None
+
+
 def resolve_calls(sym: Symbols) -> Resolved:
     res = Resolved()
     seen: dict[tuple[str, str], Edge] = {}
@@ -140,7 +175,11 @@ def resolve_calls(sym: Symbols) -> Resolved:
                     targets, strength = cands, "confirmed" if near else "potential"
                     note = "" if near else "callee is in another directory and not imported by the caller"
                 else:
-                    note = "name is defined more than once"
+                    imported_defs = [f for f in cands if _imports_file(sym, cpath, sym.funcs[f].path)]
+                    if len(imported_defs) == 1:  # several definitions, but the caller imports exactly one of their files
+                        targets, strength = imported_defs, "confirmed"
+                    else:
+                        note = "name is defined more than once"
         else:  # obj.name(...) or module.name(...)
             imported = sym.imports.get(cpath, {}).get(c.receiver, "")
             if imported:  # `import mod` / `import mod as m` -> module function call
@@ -148,6 +187,10 @@ def resolve_calls(sym: Symbols) -> Resolved:
                 hit = [f for f in cands if sym.funcs[f].path.rsplit(".", 1)[0].replace("/", ".").endswith(mod) or _stem(sym.funcs[f].path) == mod.split(".")[-1]]
                 if len(hit) == 1:
                     targets, strength = hit, "confirmed"
+            elif caller_lang != "python":  # `import * as ns from './x'` / `ns = require('./x')`, then ns.name(...)
+                one = pick_def(sym, cpath, c.name, c.receiver)
+                if one is not None:
+                    targets, strength = [one], "confirmed"
             if strength != "confirmed":
                 note = "call through a receiver object: the receiver type is not known"
         if len(targets) > MAX_AMBIGUOUS:
@@ -180,14 +223,22 @@ def _parse_handler(handler: str) -> tuple[str, str, str]:
     return (parts[-2] if len(parts) > 1 else ""), parts[-1], hint
 
 
+def _family(language: str) -> str:
+    return "js" if language in ("javascript", "typescript") else language
+
+
 def route_roots(sym: Symbols, endpoints: list[Endpoint]) -> tuple[list[Root], list[Endpoint]]:
     roots: list[Root] = []
     unresolved: list[Endpoint] = []
     for ep in endpoints[:MAX_ROUTES]:
         cls, name, hint = _parse_handler(ep.handler)
         fid = ""
+        if name.lower() == ep.method.lower():  # `router.get('/')`: a registration label, not a handler name
+            name = ""
         if name:
-            cands = [sym.funcs[f] for f in sym.by_name.get(name, ())]
+            family = _family(next((sym.funcs[f].language for f in sym.by_file.get(ep.file, ())), ""))
+            cands = [sym.funcs[f] for f in sym.by_name.get(name, ())
+                     if not family or _family(sym.funcs[f].language) == family]
             in_file = [f for f in cands if f.path == ep.file]
             pool = in_file or ([f for f in cands if hint.startswith(f.path + ":")] if hint else []) or (cands if len(cands) == 1 else [])
             if cls:
@@ -210,39 +261,48 @@ def route_roots(sym: Symbols, endpoints: list[Endpoint]) -> tuple[list[Root], li
     return roots, unresolved
 
 
-def _is_empty_synthetic(fn: Func) -> bool:
-    return fn.name.startswith("<route") and fn.end <= fn.start
+_INLINE_FN = re.compile(r"=>|\bfunction\b|\bfunc\b|\blambda\b|->|\bdo\b")
+
+
+def _is_empty_synthetic(fn: Func, lines: list[str] | None = None) -> bool:
+    """A synthetic inline handler whose registration holds no function (`app.get('/x', auth())`): nothing was joined."""
+    if not fn.name.startswith("<route"):
+        return False
+    if lines is None:
+        return fn.end <= fn.start
+    return not any(_INLINE_FN.search(lines[i - 1]) for i in range(fn.start, min(fn.end, len(lines)) + 1))
 
 
 def join_routes(sym: Symbols, endpoints: list[Endpoint], texts: dict[str, str]) -> tuple[list[Root], list[Endpoint]]:
     """Route -> handler function, one Root per joined route. On top of `route_roots`:
 
-    * a wrapped handler on the registration line (`app.put('/x', asyncHandler(applyCoupon()))`): the innermost call on
-      that line to a function defined exactly once;
-    * the method just below the registration (an annotation such as @PostMapping sits above its method).
+    * a wrapped handler in the registration statement (`app.put('/x', asyncHandler(applyCoupon()))`, a namespaced
+      reference `asyncHandler(passkey.loginVerify)`, a registration spread over lines): the innermost name that resolves
+      to one definition, using the registering file's imports when the name is defined more than once;
+    * the method just below the registration (an annotation such as @PostMapping sits above its method);
+    * every later registration of the same method and path in that file (Express chains them).
 
-    A handler factory (`function addItem() { return async (req, res) => {...} }`) needs nothing extra: the lexical
-    splitter keeps the returned closure inside the factory's line range.
+    A handler factory (`function addItem() { return async (req, res) => {...} }`) needs nothing extra: function ranges
+    follow braces, so the returned closure is inside the factory and outside helpers the factory defines first.
 
-    A synthetic inline handler with no body counts as not joined, so a better fallback can be tried."""
+    A synthetic inline handler whose registration holds no function (`app.get('/x', auth())`) counts as not joined."""
     roots, unresolved = route_roots(sym, endpoints)
     joined: list[Root] = []
+    lines_of: dict[str, list[str]] = {}
     for r in roots:
-        if _is_empty_synthetic(sym.funcs[r.fid]):
+        fn = sym.funcs[r.fid]
+        text = texts.get(fn.path)
+        if _is_empty_synthetic(fn, lines_of.setdefault(fn.path, text.splitlines()) if text is not None else None):
             unresolved.append(r.entry)
         else:
             joined.append(r)
     still: list[Endpoint] = []
-    lines_of: dict[str, list[str]] = {}
     for ep in unresolved:
         text = texts.get(ep.file)
         if text is not None:
-            ls = lines_of.setdefault(ep.file, text.splitlines())
-            reg = ls[ep.line - 1] if 0 < ep.line <= len(ls) else ""
-            tail = reg[reg.find(ep.path) + len(ep.path):] if ep.path and ep.path in reg else reg
-            named = [n for n in re.findall(r"([A-Za-z_$][\w$]*)\s*\(", tail) if len(sym.by_name.get(n, ())) == 1]
-            if named:
-                joined.append(Root(ep, sym.by_name[named[-1]][0], synthetic=True))
+            fid = _registration_handler(sym, ep, lines_of.setdefault(ep.file, text.splitlines()), ep.line)
+            if fid is not None:
+                joined.append(Root(ep, fid, synthetic=True))
                 continue
         below = [sym.funcs[f] for f in sym.by_file.get(ep.file, []) if ep.line < sym.funcs[f].start <= ep.line + 6
                  and not sym.funcs[f].name.startswith("<route")]
@@ -250,7 +310,54 @@ def join_routes(sym: Symbols, endpoints: list[Endpoint], texts: dict[str, str]) 
             joined.append(Root(ep, min(below, key=lambda f: f.start).fid, synthetic=True))
         else:
             still.append(ep)
+    # Express-style chains register one method + path several times (`app.post('/x', a())` ... `app.post('/x', b())`);
+    # the inventory keeps one endpoint, so every later registration's handler is another root of that route.
+    for ep in [r.entry for r in joined] + still:
+        ls = lines_of.get(ep.file) or (texts[ep.file].splitlines() if ep.file in texts else [])
+        lines_of.setdefault(ep.file, ls)
+        raw = re.search(r"\(\s*['\"`]([^'\"`]*)['\"`]", ep.handler)
+        if not ls or not raw or not ep.method.isalpha():
+            continue
+        reg_rx = re.compile(rf"\.{ep.method.lower()}\(\s*['\"`]{re.escape(raw.group(1))}['\"`]\s*[,)]")
+        have = {r.fid for r in joined if r.entry is ep}
+        for k, line in enumerate(ls, 1):
+            if k == ep.line or not reg_rx.search(line) or line.lstrip().startswith(("//", "/*", "*")):
+                continue
+            fid = _registration_handler(sym, ep, ls, k)
+            if fid is not None and fid not in have:
+                have.add(fid)
+                joined.append(Root(ep, fid, synthetic=True))
+    still = [ep for ep in still if not any(r.entry is ep for r in joined)]
     return joined, still
+
+
+def _registration_handler(sym: Symbols, ep: Endpoint, ls: list[str], line: int) -> str | None:
+    """The handler a registration statement at `line` names: the innermost call `name(` or namespaced reference `ns.name`
+    that resolves to one definition (see `pick_def`), e.g. `app.put('/x', asyncHandler(applyCoupon()))` -> applyCoupon."""
+    reg = ls[line - 1] if 0 < line <= len(ls) else ""
+    if not reg:
+        return None
+    # a registration spread over lines (`app.post('/x',\n  limiter,\n  ns.handler())`): read up to its closing
+    # parenthesis, but not into an inline closure, whose calls are the handler's body, not the handler
+    close = call_end(ls, line)
+    if close and close > line and not re.search(r"=>|\bfunction\b", reg):
+        for k in range(line, min(close, line + 8)):
+            if re.search(r"=>|\bfunction\b", ls[k]):
+                break
+            reg += " " + ls[k].strip()
+    raw = re.search(r"\(\s*['\"`]([^'\"`]*)['\"`]", reg)
+    tail = reg[raw.end():] if raw else reg
+    named = []
+    for m in re.finditer(r"(?:([A-Za-z_$][\w$]*)\.)?([A-Za-z_$][\w$]*)(\s*\()?", tail):
+        recv, name, called = m.group(1) or "", m.group(2), bool(m.group(3))
+        if not called and not recv:
+            continue
+        fid = pick_def(sym, ep.file, name) if called and not recv else None
+        if fid is None and recv:
+            fid = pick_def(sym, ep.file, name, recv) or (pick_def(sym, ep.file, name) if called else None)
+        if fid is not None:
+            named.append(fid)
+    return named[-1] if named else None
 
 
 def symbols_and_roots(files: list[SourceFile], endpoints: list[Endpoint],
@@ -394,12 +501,21 @@ def classify(findings: list[EngineFinding], sym: Symbols, res: Resolved, reaches
     root_fids = {r.fid for r in roots}
     by_path = {f.path: f for f in files}
     strong_dynamic = {p for p, ms in sym.dynamic.items() if {"reflection", "eval", "plugin-loading"} & set(ms)}
+    reg_at: dict[tuple[str, int], Endpoint] = {}
+    for ep in endpoints:
+        reg_at.setdefault((ep.file, ep.line), ep)
     for f in findings:
         fp = f.fingerprint
         s2s = bool(f.trace) and any(t.kind == "source" for t in f.trace) and any(t.kind == "sink" for t in f.trace) \
             and f.extra.get("source_kind", "http") == "http"
         sf = by_path.get(f.path)
         fn = sym.enclosing(f.path, f.line) if f.line else None
+        reg = reg_at.get((f.path, f.line)) if f.line else None
+        if reg is not None and (fn is None or fn.name.startswith("<route")):
+            # a finding about the route itself (missing authorization on `app.delete('/x', ...)`): the route is the entry
+            out.append(FindingReach(fp, "confirmed_reachable", "the finding is on the route's registration, so it applies to that route",
+                                    fn.qual if fn else "", _entry_dict(reg), exposure_of(reg), [], 0, 0, s2s))
+            continue
         if sf is not None and sf.language not in supported_languages and fn is None:
             out.append(FindingReach(fp, "unknown", f"{sf.language or 'this file type'} is not covered by the call graph", source_to_sink=s2s))
             continue

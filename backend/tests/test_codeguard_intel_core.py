@@ -382,3 +382,158 @@ def test_sdk_union_matches_exactly_when_an_sdk_pattern_does() -> None:
                "Firebase.initializeApp()", "hooks.slack.com/services", "const x = stripes + 1", "plain line", "AWS.S3()"]
     for s in samples:
         assert bool(_SDK_ANY.search(s)) == any(rx.search(s) for _, rx in _SDK), s
+
+
+def _funcs(path: str, text: str, lang: str = "typescript") -> dict[str, tuple[int, int]]:
+    from app.codeguard.intel import symbols
+    from app.codeguard.model import SourceFile
+
+    t = textwrap.dedent(text).lstrip("\n")
+    sym = symbols.build_symbols([SourceFile(path, lang, t, len(t))])
+    return {sym.funcs[f].qual: (sym.funcs[f].start, sym.funcs[f].end) for f in sym.by_file.get(path, [])}
+
+
+def test_brace_ranges_keep_a_factory_closure_out_of_its_nested_helper() -> None:
+    """`login()` defines `afterLogin` and then returns the handler: the handler's lines belong to login, not afterLogin."""
+    funcs = _funcs("routes/login.ts", """
+        class ErrorWithParent extends Error {
+          parent: Error | undefined
+        }
+        export function login () {
+          function afterLogin (user: User, res: Response) {
+            res.json({ token: sign(user) })
+          }
+          return (req: Request, res: Response) => {
+            db.query(`SELECT * FROM Users WHERE email = '${req.body.email}'`)
+          }
+        }
+        export const readFixes = (key: string) => {
+          return cache[key]
+        }
+        export const checkFix = () => async (req: Request<Record<string, unknown>>, res: Response) => {
+          res.json(readFixes(req.body.key))
+        }
+    """)
+    assert funcs["login"] == (4, 11), funcs
+    assert funcs["afterLogin"] == (5, 7), funcs
+    assert funcs["readFixes"] == (12, 14) and funcs["checkFix"] == (15, 17), funcs  # arrow functions bound to names
+
+
+def test_bodyless_definitions_fall_back_to_the_next_definition() -> None:
+    funcs = _funcs("lib/a.ts", """
+        export const double = (x: number) => x * 2
+        export function f (a: string): Promise<{ ok: boolean }> {
+          return g({ a })
+        }
+    """)
+    assert funcs["f"] == (2, 4), funcs  # braces inside the generic return type are not the body
+
+
+def test_import_picks_the_definition_among_copies() -> None:
+    """The real handler and fixture copies share a name; the registration file imports one of them."""
+    handler = """
+        export function searchProducts () {
+          return (req, res) => { db.query(`SELECT * FROM P WHERE n LIKE '%${req.query.q}%'`) }
+        }
+    """
+    joined, missing = _roots({
+        "server.ts": """
+            import { searchProducts } from './routes/search'
+            app.get('/rest/products/search', searchProducts())
+        """,
+        "routes/search.ts": handler,
+        "data/codefixes/search_1.ts": handler,
+        "data/codefixes/search_2.ts": handler,
+    })
+    assert joined["GET /rest/products/search"][0] == "searchProducts", joined
+    assert joined["GET /rest/products/search"][1:] == (1, 3)
+
+
+def test_namespace_reference_and_multiline_registrations_join() -> None:
+    joined, missing = _roots({
+        "server.ts": """
+            import * as passkey from './routes/passkey'
+            import * as twoFactor from './routes/2fa'
+            app.post('/rest/passkey/login-verify', utils.asyncHandler(passkey.loginVerify))
+            app.post('/rest/2fa/disable',
+              new RateLimit({ windowMs: 5 * 60 * 1000, max: 100 }),
+              twoFactor.disable()
+            )
+            app.get('/api/Users', security.isAuthorized())
+            app.get('/inline', (req, res) => res.send('ok'))
+            app.get('/later', laterHandler())
+        """,
+        "routes/passkey.ts": """
+            export async function loginVerify (req, res) {
+              res.json({})
+            }
+        """,
+        "routes/2fa.ts": """
+            export function disable () {
+              return (req, res) => { res.json({}) }
+            }
+        """,
+        "server2.ts": """
+            export function laterHandler () {
+              return (req, res) => { res.json({}) }
+            }
+        """,
+    })
+    assert joined["POST /rest/passkey/login-verify"][0] == "loginVerify", joined
+    assert joined["POST /rest/2fa/disable"][0] == "disable", joined
+    assert joined["GET /inline"] == ("<route GET /inline>", 9, 9), joined  # bounded by its registration call
+    assert "GET /api/Users" not in joined and missing == 1  # middleware only: no handler in the repository
+
+
+def test_repeated_registrations_each_join_and_a_method_label_is_not_a_handler() -> None:
+    """Express chains `app.post('/x', a())` and a later `app.post('/x', b())`: both handlers are roots of POST /x.
+    A router label such as `router.get('/')` must not join a same-named method elsewhere (a frontend `get()`)."""
+    joined, missing = _roots({
+        "server.ts": """
+            import { verifyImageCaptcha } from './routes/imageCaptcha'
+            import { dataExport } from './routes/dataExport'
+            import erasure from './routes/erasure'
+            app.post('/rest/user/data-export', utils.asyncHandler(verifyImageCaptcha()))
+            app.use('/dataerasure', erasure)
+            app.post('/rest/user/data-export', utils.asyncHandler(dataExport()))
+        """,
+        "routes/imageCaptcha.ts": """
+            export function verifyImageCaptcha () {
+              return (req, res, next) => { next() }
+            }
+        """,
+        "routes/dataExport.ts": """
+            export function dataExport () {
+              return (req, res) => { db.query(`SELECT * FROM Users WHERE id = ${req.body.UserId}`) }
+            }
+        """,
+        "routes/erasure.ts": """
+            const router = express.Router()
+            router.get('/', (req, res) => {
+              res.render('erasure')
+            })
+            export default router
+        """,
+        "frontend/sandbox.component.ts": """
+            export class SandboxComponent {
+              get (key: string) {
+                return this.store[key]
+              }
+            }
+        """,
+    })
+    assert joined["GET /dataerasure"][0] == "<route GET /dataerasure>", joined
+    assert missing == 0
+
+
+def test_finding_on_a_route_registration_is_reached_from_that_route(tmp_path: Path) -> None:
+    res = scan(write(tmp_path, {
+        "server.js": """
+            const express = require('express')
+            const app = express()
+            app.delete('/api/Products/:id', (req, res) => { Product.destroy({ where: { id: req.params.id } }); res.end() })
+            app.listen(3000)
+        """,
+    }))
+    regs = [r for r in res.intel.reach if any(f.fingerprint == r.fingerprint and f.line == 4 for f in res.findings)]
+    assert regs and all(r.state == "confirmed_reachable" and r.entry for r in regs), [(r.state, r.reason) for r in regs]

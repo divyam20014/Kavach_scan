@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 
 from app.codeguard import taint_lexical as tl
@@ -225,6 +225,121 @@ _CLASS = re.compile(r"^\s*(?:export\s+)?(?:public\s+|private\s+|protected\s+|int
 _IMPORT = re.compile(r"^\s*(?:import\b|from\b.*\bimport\b|using\b|use\b|require(?:_once)?\b|include\b|#include\b|const\b.*=\s*require\()")
 
 
+_NO_BRACES = frozenset({"ruby"})
+# `const name = (a) => {`, `export const name = () => async (req, res) => {`, class property `name = async req => {`.
+_ARROW_DEF = re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:(?:const|let|var)\s+|(?:(?:public|private|protected|static|readonly)\s+)*)"
+                        r"([A-Za-z_$][\w$]*)\s*(?::[^=]*)?=\s*(?:async\s+)?(?:\(|[A-Za-z_$][\w$]*\s*=>)")
+
+
+def _parse_arrow(stmt: str) -> tuple[str, list[str]] | None:
+    """Name and parameters (those of the last arrow, the one the body belongs to) of an arrow function bound to a name."""
+    m = _ARROW_DEF.match(stmt)
+    if not m or "=>" not in stmt:
+        return None
+    head = stmt[m.end(1):stmt.rindex("=>")]
+    groups: list[str] = []
+    depth, start = 0, -1
+    for i, ch in enumerate(head):
+        if ch == "(":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == ")" and depth:
+            depth -= 1
+            if depth == 0:
+                groups.append(head[start + 1:i])
+    if groups:
+        names = [tl._param_name(p, "typescript") for p in tl._split_top(groups[-1])]  # noqa: SLF001
+    else:
+        bare = re.search(r"([A-Za-z_$][\w$]*)\s*$", head)
+        names = [bare.group(1)] if bare else []
+    return m.group(1), [n for n in names if n and n not in ("this", "_")]
+_BODY_SEARCH_LINES = 8
+
+
+def _code_chars(lines: list[str], ln: int, last: int, hash_comments: bool) -> Iterator[tuple[int, str, str]]:
+    """(1-based line, char, previous char) for each character of lines ln..last outside strings, template literals and comments."""
+    quote = ""
+    block_comment = False
+    for i in range(ln, last + 1):
+        line = lines[i - 1]
+        j, n = 0, len(line)
+        while j < n:
+            ch = line[j]
+            if block_comment:
+                if line.startswith("*/", j):
+                    block_comment = False
+                    j += 1
+            elif quote:
+                if ch == "\\":
+                    j += 1
+                elif ch == quote:
+                    quote = ""
+            elif line.startswith("//", j) or (hash_comments and ch == "#"):
+                break
+            elif line.startswith("/*", j):
+                block_comment = True
+                j += 1
+            elif ch in "'\"`":
+                quote = ch
+            else:
+                yield i, ch, line[j - 1:j]
+            j += 1
+        if quote in "'\"":  # unterminated ordinary string: do not carry it to the next line
+            quote = ""
+        yield i, "\n", ""
+
+
+def _block_end(lines: list[str], ln: int, stop: int, hash_comments: bool = False) -> int | None:
+    """1-based line of the brace closing the block that a definition on line `ln` opens, or None when no body brace is found.
+
+    The body brace is the first `{` outside parentheses and angle brackets (destructured parameters, TS generic return
+    types), found before line `stop` and within a few lines; a `;` or `=` ... `=>` expression body before it means none.
+    Strings, template literals and comments are skipped, so braces inside them do not count."""
+    depth = paren = angle = 0
+    opened = False
+    last = min(len(lines), ln + MAX_FUNC_LINES)
+    for i, ch, prev in _code_chars(lines, ln, last, hash_comments):
+        if not opened and (i >= stop > ln or i > ln + _BODY_SEARCH_LINES):
+            return None
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren = max(0, paren - 1)
+        elif not opened and ch == "<" and paren == 0:
+            angle += 1
+        elif not opened and ch == ">" and paren == 0 and angle and prev != "=":
+            angle -= 1
+        elif ch == "{" and (opened or (paren == 0 and angle == 0)):
+            depth += 1
+            opened = True
+        elif ch == "}" and opened:
+            depth -= 1
+            if depth == 0:
+                return i
+        elif ch == ";" and not opened and paren == 0:
+            return None
+    return last if opened else None
+
+
+def call_end(lines: list[str], ln: int, hash_comments: bool = False) -> int | None:
+    """1-based line where the first call opened on line `ln` closes its parentheses (a route registration such as
+    `app.post('/x', mw, (req, res) => {...})` spanning several lines), or None when it does not close within the cap."""
+    depth = 0
+    opened = False
+    for i, ch, _prev in _code_chars(lines, ln, min(len(lines), ln + MAX_FUNC_LINES), hash_comments):
+        if ch == "(":
+            depth += 1
+            opened = True
+        elif ch == ")" and opened:
+            depth -= 1
+            if depth == 0:
+                return i
+        elif ch == "\n" and not opened:
+            return None
+    return None
+
+
 @dataclass
 class _LexDefs:
     lines: list[str]
@@ -242,6 +357,8 @@ def _extract_lexical_defs(sf: SourceFile, sym: Symbols, anon: tuple[tuple[str, i
     defs: list[tuple[str, int, tuple[str, ...]]] = []
     for ln, st in stmts:
         parsed = tl._parse_funcdef(st, sf.language)  # noqa: SLF001
+        if parsed is None and sf.language in ("javascript", "typescript"):
+            parsed = _parse_arrow(st)
         if parsed is None:
             continue
         defs.append((parsed[0], ln, tuple(parsed[1])))
@@ -249,17 +366,40 @@ def _extract_lexical_defs(sf: SourceFile, sym: Symbols, anon: tuple[tuple[str, i
         if not any(d[1] == ln for d in defs):
             defs.append((label, ln, ()))
     defs.sort(key=lambda d: d[1])
-    cur_class = ""
-    class_at: dict[int, str] = {}
+    braces = sf.language not in _NO_BRACES
+    hashes = sf.language == "php"
+    # Brace languages: a class covers its braces (else, until the next class). A method is in the innermost class around it.
+    class_spans: list[tuple[int, int, str]] = []
+    cur_class, cur_start = "", 0
     for i, line in enumerate(lines, 1):
         m = _CLASS.match(line)
-        if m:
-            cur_class = m.group(1)
-            sym.classes.setdefault(sf.path, []).append(cur_class)
-        class_at[i] = cur_class
+        if not m:
+            continue
+        sym.classes.setdefault(sf.path, []).append(m.group(1))
+        end = _block_end(lines, i, 0, hashes) if braces else None
+        if end is not None:
+            class_spans.append((i, end, m.group(1)))
+        else:
+            if cur_class:
+                class_spans.append((cur_start, i - 1, cur_class))
+            cur_class, cur_start = m.group(1), i
+    if cur_class:
+        class_spans.append((cur_start, len(lines), cur_class))
+
+    def class_at(ln: int) -> str:
+        inside = [c for c in class_spans if c[0] <= ln <= c[1]]
+        return max(inside)[2] if inside else ""
+
     for k, (name, ln, params) in enumerate(defs):
-        end = min(defs[k + 1][1] - 1 if k + 1 < len(defs) else len(lines), ln + MAX_FUNC_LINES)
-        cls = class_at.get(ln, "")
+        nxt = defs[k + 1][1] if k + 1 < len(defs) else 0
+        if not braces:
+            block = None
+        elif name.startswith("<route "):  # inline handler: the registration call's own parentheses bound it
+            block = call_end(lines, ln, hashes)
+        else:
+            block = _block_end(lines, ln, nxt, hashes)
+        end = block if block is not None else min(nxt - 1 if nxt else len(lines), ln + MAX_FUNC_LINES)
+        cls = class_at(ln)
         qual = f"{cls}.{name}" if cls else name
         sym.add(Func(_fid(sf.path, qual, ln), name, qual, sf.path, sf.language, ln, max(end, ln), cls, params))
     return _LexDefs(lines, defs)

@@ -81,7 +81,7 @@ def build(repo_name: str, files: list[SourceFile], endpoints: list[Endpoint], fi
         "call_graph": {"functions": len(sym.funcs), "edges": len(res.edges), "confirmed_edges": confirmed_edges,
                        "potential_edges": len(res.edges) - confirmed_edges, "unresolved_calls": res.unresolved_calls,
                        "too_ambiguous_calls_skipped": res.too_ambiguous, "files_with_dynamic_dispatch": len(dyn),
-                       "entry_points": len(roots), "routes_without_handler": len(unresolved)},
+                       "entry_points": len({id(r.entry) for r in roots}), "routes_without_handler": len(unresolved)},
         "reachability": {"by_state": states, "exposure_of_reachable_findings": exposure, "findings_classified": len(classified)},
         "attack_paths": {"total": len(paths), "by_kind": by_kind, "by_risk": by_risk, "by_confidence": by_conf},
         "graph": g.counts(), "warnings": warnings, "limitations": LIMITATIONS,

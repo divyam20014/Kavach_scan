@@ -535,33 +535,136 @@ def _signature_params(lines: list[str], idx: int) -> list[str]:
     return names
 
 
+_USE_NOT_AUTH = re.compile(r"(?i)cors|helmet|rate|morgan|bodyParser|static")
+# Middleware whose name says it records or decodes identity rather than rejecting requests (`updateAuthenticatedUsers`).
+_NON_ENFORCING = re.compile(r"(?i)^(update|track|log|set|load|parse|decode|populate|attach|init|refresh)[A-Z_]")
+
+
+def _express_use(args: str) -> tuple[list[str], str]:
+    """Split the arguments of `x.use(...)` into its mount paths (a string or an array of strings) and the middleware text."""
+    s = args.lstrip()
+    if s[:1] in "'\"`":
+        m = re.match(r"(['\"`])([^'\"`]*)\1\s*,?", s)
+        if m:
+            return [m.group(2)], s[m.end():]
+    if s.startswith("["):
+        end = s.find("]")
+        if end > 0:
+            return re.findall(r"['\"`]([^'\"`]*)['\"`]", s[:end]), s[end + 1:].lstrip(" ,")
+    return [], s
+
+
+def _use_auth_names(mw: str) -> list[str]:
+    """Names in middleware text that read as an authentication control: judged on the called name, not the receiver."""
+    if _USE_NOT_AUTH.search(mw):
+        return []
+    mw = re.sub(r"(['\"`])[^'\"`]*\1", "", mw)
+    out = []
+    for tok in re.findall(r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*", mw):
+        seg = tok.rsplit(".", 1)[-1]
+        m = AUTH_NAME.search(seg)
+        if not m or _NON_ENFORCING.search(seg) or (m.group(0).lower() == "security" and seg.lower() != "security"):
+            continue
+        out.append(tok)
+    return out
+
+
+_JS_IMPORT_BINDING = re.compile(r"\bimport\s+(?:\*\s+as\s+)?([A-Za-z_$][\w$]*)\s+from\s*['\"]([^'\"]+)['\"]"
+                                r"|\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\(\s*['\"]([^'\"]+)['\"]\s*\)")
+_JS_EXTS = (".ts", ".js", ".mjs", ".cjs", ".tsx", ".jsx")
+
+
+def _express_mount_prefixes(files: list[SourceFile]) -> dict[str, str]:
+    """File path -> URL prefix for router modules mounted with `x.use('/prefix', importedRouter)`; nested mounts are chained
+    (a router mounted by a file that is itself mounted through a router gets both prefixes)."""
+    by_stem: dict[str, str] = {}
+    for sf in files:
+        for ext in _JS_EXTS:
+            if sf.path.endswith(ext):
+                base = sf.path[: -len(ext)]
+                by_stem[base] = sf.path
+                if base.endswith("/index"):
+                    by_stem[base[:-6]] = sf.path
+    mounts: dict[str, tuple[str, str, bool]] = {}  # target file -> (prefix, mounting file, mounted on the app object)
+    for sf in files:
+        if sf.language not in ("javascript", "typescript") or ".use(" not in sf.text:
+            continue
+        bindings = {(m.group(1) or m.group(3)): (m.group(2) or m.group(4)) for m in _JS_IMPORT_BINDING.finditer(sf.text)}
+        folder = sf.path.rsplit("/", 1)[0] if "/" in sf.path else ""
+        for m in re.finditer(r"\b([A-Za-z_$][\w$]*)\.use\(\s*['\"`]([^'\"`]+)['\"`]\s*,([^;]*?)\)\s*;?\s*$", sf.text, re.M):
+            idents = re.findall(r"(?<![\w$.])([A-Za-z_$][\w$]*)(?![\w$])(?!\s*[.(])", m.group(3))  # bare names, not calls or receivers
+            target = next((bindings[i] for i in reversed(idents) if i in bindings and bindings[i].startswith(".")), None)
+            if target is None:
+                continue
+            parts = [p for p in f"{folder}/{target}".split("/") if p and p != "."]
+            norm: list[str] = []
+            for p in parts:
+                if p == "..":
+                    if norm:
+                        norm.pop()
+                else:
+                    norm.append(p)
+            path = "/".join(norm)
+            for ext in _JS_EXTS:
+                if path.endswith(ext):
+                    path = path[: -len(ext)]
+            dest = by_stem.get(path)
+            if dest and dest not in mounts:
+                mounts[dest] = (m.group(2), sf.path, m.group(1) == "app")
+    out: dict[str, str] = {}
+    for dest in mounts:
+        prefix, cur, seen = "", dest, set[str]()
+        while cur in mounts and cur not in seen and len(seen) < 5:
+            seen.add(cur)
+            p, parent, on_app = mounts[cur]
+            prefix = _join_path(p, prefix)
+            if on_app:
+                break
+            cur = parent
+        out[dest] = prefix
+    return out
+
+
+def _mount_covers(prefix: str, path: str) -> bool:
+    """Express `app.use(prefix, ...)` applies to a route when prefix's segments lead its path; `:param` matches any segment."""
+    a = [s for s in prefix.lower().split("/") if s]
+    b = [s for s in path.lower().split("/") if s]
+    return len(a) <= len(b) and all(x == y or x.startswith(":") or y.startswith(":") or x == "*" for x, y in zip(a, b, strict=False))
+
+
 class _LexAnalyzer:
     def __init__(self, files: list[SourceFile]) -> None:
         self.files = files
         self.global_auth: dict[str, list[str]] = {}  # framework -> evidence
         self.protected_mounts: list[tuple[str, str]] = []  # (router identifier lower, evidence)
+        self.protected_paths: list[tuple[str, str, str, int]] = []  # (mount path, evidence, file, line) from app.use(path, auth)
         self.permit_all: list[re.Pattern[str]] = []
         self.spring_any_authenticated = False
         self.asp_fallback = False
         self._rails_idx: tuple[dict[str, SourceFile], dict[str, str]] | None = None
+        self.express_prefix = _express_mount_prefixes(files)
         self._scan_globals()
 
     def _scan_globals(self) -> None:
         for sf in self.files:
             t = sf.text
             if sf.language in ("javascript", "typescript"):
-                for m in re.finditer(r"app\.use\(\s*(?:['\"`]([^'\"`]*)['\"`]\s*,\s*)?([^)]*)\)", t):
-                    args = m.group(2)
-                    if AUTH_NAME.search(args) and not re.search(r"(?i)cors|helmet|rate|morgan|bodyParser|static", args):
-                        ev = f"app.use({m.group(0)[8:60]})"
-                        idents = re.findall(r"[A-Za-z_$][\w$]*", args)
-                        auth_idents = [i for i in idents if AUTH_NAME.search(i)]
-                        routers = [i for i in idents if i not in auth_idents and re.search(r"(?i)route", i)]
-                        if routers:
-                            for rt in routers:
-                                self.protected_mounts.append((rt.lower(), ev))
-                        else:
-                            self.global_auth.setdefault("express", []).append(ev)
+                for m in re.finditer(r"app\.use\(([^)]*)\)", t):
+                    paths, mw = _express_use(m.group(1))
+                    auth = _use_auth_names(mw)
+                    if not auth:
+                        continue
+                    ev = f"app.use({m.group(0)[8:60]})"
+                    idents = re.findall(r"[A-Za-z_$][\w$]*", re.sub(r"(['\"`])[^'\"`]*\1", "", mw))
+                    routers = [i for i in idents if not AUTH_NAME.search(i) and re.search(r"(?i)route", i)]
+                    if routers:
+                        for rt in routers:
+                            self.protected_mounts.append((rt.lower(), ev))
+                    elif paths:
+                        line = t.count("\n", 0, m.start()) + 1
+                        self.protected_paths.extend((p, ev, sf.path, line) for p in paths)
+                    else:
+                        self.global_auth.setdefault("express", []).append(ev)
                 if re.search(r"useGlobalGuards\(|provide:\s*APP_GUARD", t):
                     self.global_auth.setdefault("nestjs", []).append("global guard (APP_GUARD/useGlobalGuards)")
             elif sf.language in ("java", "kotlin"):
@@ -668,12 +771,14 @@ class _LexAnalyzer:
         lines = sf.text.splitlines()
         base = sf.path.rsplit("/", 1)[-1].split(".")[0].lower()
         for i, line in enumerate(lines):
-            m = _EXPRESS_RT.search(line)
+            m = None if line.lstrip().startswith(("//", "/*", "*")) else _EXPRESS_RT.search(line)
             if not m or m.group("obj") in ("axios", "http", "https", "got", "request", "superagent", "map", "cache", "headers", "params", "query"):
                 continue
             if not re.search(r"\b(app|router|route|api|server|\w*[Rr]outer)\b", m.group("obj")):
                 continue
-            r = _Route(m.group("m").upper(), m.group("path"), "express", sf.path, i + 1, f"{m.group('obj')}.{m.group('m')}('{m.group('path')}')")
+            prefix = self.express_prefix.get(sf.path, "") if m.group("obj") != "app" else ""
+            r = _Route(m.group("m").upper(), _join_path(prefix, m.group("path")) if prefix else m.group("path"), "express", sf.path, i + 1,
+                       f"{m.group('obj')}.{m.group('m')}('{m.group('path')}')")
             rest = m.group("rest") or ""
             # middleware between path and handler
             mids = re.findall(r"[A-Za-z_$][\w$.]*(?:\([^)]*\))?", rest.split("=>")[0].split("function")[0])
@@ -692,11 +797,20 @@ class _LexAnalyzer:
                     if base and (base in rt or rt.replace("router", "").replace("routes", "").strip("_") and rt.replace("router", "").replace("routes", "") in base):
                         r.auth_evidence.append(f"mounted behind auth: {ev}")
                         break
-            # router-level `router.use(auth)` earlier in the same file
+            # `app.use('/prefix', auth)` covering this route's path (registered earlier when in the same file)
+            if not r.auth_evidence:
+                for prefix, ev, pfile, pline in self.protected_paths:
+                    if _mount_covers(prefix, r.path) and (pfile != sf.path or pline < i + 1):
+                        r.auth_evidence.append(f"path-scoped auth: {ev}")
+                        break
+            # router-level `router.use(auth)` or `router.use('/prefix', auth)` earlier in the same file
             if not r.auth_evidence:
                 for j in range(i):
                     um = re.search(rf"\b{re.escape(m.group('obj'))}\.use\(([^)]*)\)", lines[j])
-                    if um and AUTH_NAME.search(um.group(1)):
+                    if not um:
+                        continue
+                    paths, mw = _express_use(um.group(1))
+                    if _use_auth_names(mw) and (not paths or any(_mount_covers(p, r.path) for p in paths)):
                         r.auth_evidence.append(f"{m.group('obj')}.use({um.group(1)[:30]})")
                         break
             if not r.auth_evidence and "express" in self.global_auth:
