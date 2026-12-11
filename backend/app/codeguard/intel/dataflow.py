@@ -75,6 +75,8 @@ HTTP_CALL = re.compile(r"^(?:requests|httpx|urllib3?|aiohttp|http|session|client
                        r"delete|request|head|options|urlopen)$|^(?:urlopen|urlretrieve)$|(?:^|\.)(?:session|client)\.(?:get|post|put|patch|delete|request)$")
 FILE_WRITE = re.compile(r"(?:^|\.)(?:write|writelines|dump|write_text|write_bytes)$")
 AUTH_ROUTE = re.compile(r"/(?:login|signin|sign-in|token|oauth|auth|authenticate|refresh|session|register|signup|reset|password|otp|verify|mfa)\b", re.I)
+_TEST_PATH = re.compile(r"(?i)(?:^|/)(?:tests?|spec|specs|__tests__|__mocks__|fixtures?|e2e|cypress)(?:/|$)|(?:^|/)test_\w+\.py$|"
+                       r"\.(?:spec|test|stories)\.\w+$|_test\.(?:go|py)$|Tests?\.(?:java|cs|kt)$")
 SENS_ORDER = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 SEV_BY_SENS = {"critical": "high", "high": "high", "medium": "medium", "low": "low"}
 
@@ -695,7 +697,7 @@ def _analyze_lexical(sf: SourceFile, policy: Policy, endpoints_by_file: dict[str
         eps = [e for e in endpoints_by_file.get(sf.path, []) if abs(e.line - lineno) < 400 and e.line <= lineno]
         ep = max(eps, key=lambda e: e.line) if eps else None
         m = _ASSIGN_LEX.match(s)
-        hits = _lex_hits(s, policy, env, exclude=None)
+        hits = [(c, i, ln or lineno) for c, i, ln in _lex_hits(s, policy, env, exclude=None)]  # no earlier origin: the sink line
         masked = bool(_MASK_LEX.search(s))
         if m and not masked:
             var = m.group(1)
@@ -819,6 +821,8 @@ def analyze(files: list[SourceFile], endpoints: list[Endpoint], policy: Policy,
             continue
     for sf in files:
         checkpoint()
+        if _TEST_PATH.search(sf.path):
+            continue  # fixtures and specs hold fake data; flows there are noise
         if sf.language == "python":
             _analyze_python(sf, policy, handlers, out.models, out)
         elif sf.language in _LANG_FAMILY:
@@ -826,6 +830,8 @@ def analyze(files: list[SourceFile], endpoints: list[Endpoint], policy: Policy,
         else:
             continue
         out.files_analyzed += 1
+    # movement evidence for low-sensitivity data (an email address reaching a database) is noise; findings are kept
+    out.flows = [f for f in out.flows if f.risk != "none" or f.sensitivity != "low"]
     # one finding per fingerprint (keep first)
     uniq: dict[str, EngineFinding] = {}
     for f in out.findings:

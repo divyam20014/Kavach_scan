@@ -126,7 +126,7 @@ then `authentication` (3.5-4.2 s) and `injection` (2.7-2.8 s); the remainder is 
 ## Next exact tasks
 0. Security intelligence (M17), next steps:
    - validate reachability on a second real repository (non-Express);
-   - sensitive-data flows: reduce noise seen on Juice Shop (test/spec files, codefix copies, `email` flagged as PII, flows with no source line); attack paths were reviewed on Juice Shop 2026-12-11 (see LIMITATIONS);
+   - attack paths and sensitive-data flows were reviewed and cleaned up on Juice Shop (2026-12-11/12, see LIMITATIONS); next: handler-internal auth checks, global `app.use` middleware, type-guard sanitisation;
    - the unimplemented M17 items (image-layer scanning, licence policy, Git-host PR comments/status checks, patches beyond the five fixers).
 1. Validate the Go, Ruby, Kotlin, Rust, C/C++, Swift, Scala and Objective-C taint engines and the Rails, Go, Kotlin, Rust, Play, Vapor and C++ route inventories against real repositories; all of it is tested on synthetic fixtures only (this machine holds no real Go/Rust/Kotlin/Swift/Scala/Ruby corpus), so real-world precision and recall are unmeasured for those languages.
 2. Interprocedural flow through objects, interfaces, overrides and callbacks for the lexical languages (call chains by name are done to four levels).

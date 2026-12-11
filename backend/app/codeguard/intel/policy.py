@@ -22,6 +22,9 @@ MAX_PATTERNS = 30
 MAX_PATTERN_LEN = 200
 
 # Identifiers carrying these tokens describe *about* a value (its hash, length, validity ...), not the value.
+# A WebAuthn/passkey credential id is a public identifier, not a secret.
+_PUBLIC_ID = re.compile(r"credential_?ids?")
+
 NEUTRAL_TOKENS = frozenset({
     "hash", "hashed", "digest", "encrypted", "encrypt", "cipher", "masked", "mask", "redacted", "length", "len", "count",
     "valid", "validator", "validate", "validation", "policy", "regex", "pattern", "placeholder", "label", "hint", "expired",
@@ -83,7 +86,7 @@ class Policy:
         if not norm or len(norm) > 80:
             return None
         tokens = set(norm.split("_"))
-        if tokens & NEUTRAL_TOKENS:
+        if tokens & NEUTRAL_TOKENS or _PUBLIC_ID.fullmatch(norm):
             return None
         for cat in self.categories.values():
             if any(p.search(norm) for p in cat.patterns):

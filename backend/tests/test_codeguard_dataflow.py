@@ -210,3 +210,24 @@ def test_exposure_path_requires_a_response_to_the_caller_not_a_log(tmp_path: Pat
     assert res.intel is not None
     titles = " ".join(p.title for p in res.intel.paths)
     assert "/debug" in titles and "/signup" not in titles
+
+
+def test_fixture_and_spec_paths_are_not_analysed() -> None:
+    code = 'def f(password):\n    print(password)\n'
+    assert rules(run("app.py", "python", code))
+    for path in ("tests/test_app.py", "src/app.spec.ts", "frontend/__mocks__/a.py", "test_app.py"):
+        assert not run(path, "python", code).flows, path
+
+
+def test_lexical_flow_without_an_earlier_origin_uses_the_sink_line_as_source() -> None:
+    res = run("a.js", "javascript", "function f() {\n  console.log(password);\n}\n")
+    flow = next(f for f in res.flows if f.risk == "finding")
+    assert flow.source_line == flow.sink_line == 2
+
+
+def test_passkey_credential_id_is_public_and_low_sensitivity_movement_is_dropped() -> None:
+    policy = build_policy(None)
+    assert policy.classify("credentialID") is None and policy.classify("credential_ids") is None
+    assert policy.classify("credential") is not None
+    res = run("a.js", "javascript", "function f(email) {\n  db.insert(email);\n}\n")
+    assert not [f for f in res.flows if f.risk == "none" and f.sensitivity == "low"]
