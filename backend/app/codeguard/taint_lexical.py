@@ -56,14 +56,16 @@ JS = LangSpec(
     sources=_c(r"\b(req|request|ctx\.request)\.(query|body|params|headers|cookies|files|file|url|originalUrl|hostname)\b"
                r"|\bctx\.(query|params)\b|\bprocess\.argv\b|\bevent\.(body|queryStringParameters|pathParameters)\b"),
     sinks=(
-        LexSink("sql_injection", _c(r"(?<!Promise)\.(query|execute|raw|\$queryRawUnsafe|\$executeRawUnsafe|queryRaw|run|all|get)\s*\("),
+        # sqlite-style `db.get/all/run(sql)` only on receivers named like a database: `Map.get(key)` is not SQL
+        LexSink("sql_injection", _c(r"(?<!Promise)\.(query|execute|raw|\$queryRawUnsafe|\$executeRawUnsafe|queryRaw)\s*\(|"
+                                    r"\b(?:db|database|sqlite\d*|conn|connection|pool|knex|stmt|statement)\.(?:run|all|get)\s*\("),
                 "SQL execution", True),
         LexSink("command_injection", _c(r"\b(child_process\.)?(exec|execSync)\s*\(|\bspawn(Sync)?\s*\([^)]*shell\s*:\s*true"),
                 "shell command", needs_file=_c(r"child_process|shelljs")),
         LexSink("code_injection", _c(r"\beval\s*\(|new\s+Function\s*\(|\bvm\.(runIn\w+|Script)\s*\("), "dynamic code"),
         LexSink("path_traversal", _c(r"\bfs(\.promises)?\.(readFile|readFileSync|writeFile|writeFileSync|createReadStream|"
                                      r"createWriteStream|unlink|unlinkSync|readdir|readdirSync|appendFile|rm|rmSync|stat)\s*\(|"
-                                     r"\bres\.(sendFile|download)\s*\(|\bsendFile\s*\("), "file access"),
+                                     r"\bres\.(sendFile|download)\s*\(|\bsendFile\s*\("), "file access", True),  # the path, not the data
         LexSink("ssrf", _c(r"\baxios(\.(get|post|put|delete|request|head|patch))?\s*\(|\bfetch\s*\(|"
                            r"\bhttps?\.(get|request)\s*\(|\bgot(\.\w+)?\s*\(|\brequest(\.\w+)?\s*\(\s*(\{|\w)|\bsuperagent\.\w+\s*\("),
                 "outbound HTTP request"),
@@ -74,7 +76,11 @@ JS = LangSpec(
                 "template compilation"),
         LexSink("deserialization", _c(r"\bunserialize\s*\(|yaml\.load\s*\("), "deserialization"),
         LexSink("nosql_injection", _c(r"\.(find|findOne|findOneAndUpdate|updateOne|updateMany|deleteOne|deleteMany|aggregate|"
-                                      r"countDocuments)\s*\(|\$where"), "MongoDB query", True),
+                                      r"countDocuments)\s*\(|\$where|"
+                                      r"\b(?:db\.\w+|\w*[Cc]ollection)\.(?:update|remove|findAndModify)\s*\("), "MongoDB query", True),
+        # libxml with entity expansion enabled somewhere in the file (`noent: true`, XML_PARSE_NOENT)
+        LexSink("xxe", _c(r"\b(?:libxmljs2?\.)?parseXml(?:String)?\s*\(|\bXmlDocument\.fromString\s*\("), "XML parsing with external entities",
+                needs_file=_c(r"noent\s*:\s*true|XML_PARSE_NOENT")),
     ),
     sanitizers=(
         (_c(r"\b(parseInt|parseFloat|Number|Boolean)\s*\(|\bMath\.(floor|round|trunc)\s*\(|\bBigInt\s*\("), _NUM),
@@ -86,7 +92,7 @@ JS = LangSpec(
         (_c(r"\bvalidator\.(isInt|isUUID|isNumeric|isAlphanumeric)\s*\(|\bjoi\b|\bzod\b|\.parse\s*\(\s*req"), _NUM),
     ),
     func_start=_c(r"^\s*(export\s+)?(async\s+)?function\b|=>\s*\{\s*$|^\s*(public|private|protected|async|static)?\s*"
-                  r"(async\s+)?\w+\s*\([^)]*\)\s*(:\s*[\w<>\[\]|]+\s*)?\{\s*$|\.(get|post|put|delete|patch|use)\s*\("),
+                  r"(async\s+)?\w+\s*\([^)]*\)\s*(:\s*[\w<>\[\]|]+\s*)?\{\s*$|\.(get|post|put|delete|patch|use)\s*\(\s*['\"`]"),
     assign=_c(rf"^\s*(?:(?:const|let|var)\s+)?(?:\{{\s*)?({IDENT}(?:\s*,\s*{IDENT})*)(?:\s*\}})?\s*(?::\s*[\w<>\[\]|]+\s*)?=(?!=)\s*(.+)$"),
     param_sources=_c(rf"@(Query|Param|Body|Headers|Req)\s*\(\s*(?:['\"][^'\"]*['\"])?\s*\)\s*(?:readonly\s+)?({IDENT})\s*(?::\s*([\w\[\]<>]+))?"),
 )
@@ -582,7 +588,12 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
         if not raw or comment_re.match(raw) or len(raw) > 4000:
             continue
         # function boundary: reset taint, seed handler parameters
-        is_func = spec.func_start.search(stmt) and not CONTROL.match(stmt)
+        is_func = bool(spec.func_start.search(stmt)) and not CONTROL.match(stmt)
+        js = sf.language in ("javascript", "typescript")
+        if is_func and js and _is_callback(stmt):
+            # `.then((rows) => {` / `.forEach(function (x) {`: a closure passed to a call still sees the enclosing
+            # function's variables, so taint is kept; the statement itself may hold a sink (`.find(q).then(...)`)
+            is_func = False
         if is_func:
             env = {}
             if spec.param_sources is not None:
@@ -590,6 +601,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             for pname in seed_params:
                 env[pname] = _Var(f"parameter '{pname}'", lineno, frozenset(), raw)
             pending_annotations = ""
+        if js and ("=>" in stmt or "function" in stmt):  # also `return ({ params }: Request, res) => {` in a factory
+            _seed_destructured_request(stmt, lineno, raw, env)
         if raw.startswith(("@", "[")) and not raw.startswith("[]"):
             pending_annotations += " " + raw
         elif not is_func and raw:
@@ -637,6 +650,15 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                 ct = _taint_in(cm.group(2), spec, env)
                 if ct is not None:
                     env[cm.group(1)] = _Var(ct.origin, ct.line or lineno, ct.sanitized, raw)
+        # `for (const entry of tainted)`: the loop variable carries the collection's taint
+        fm = _FOR_OF.search(stmt) if sf.language in ("javascript", "typescript") else None
+        if fm is not None:
+            ft = _taint_in(fm.group(2), spec, env)
+            for n in re.findall(IDENT, fm.group(1)):
+                if ft is not None:
+                    env[n] = _Var(ft.origin, ft.line, ft.sanitized, ft.code or raw)
+                else:
+                    env.pop(n, None)
         # assignment propagation
         am = spec.assign.match(stmt)
         if am is not None and not is_func:
@@ -653,6 +675,54 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                 for n in lhs_names:
                     env.pop(n, None)
     return findings
+
+
+_REQ_KEYS = frozenset({"query", "body", "params", "headers", "cookies", "files", "file", "url", "originalUrl", "hostname"})
+# `({ params, body: b }: Request, res)`: an object pattern as the first parameter of a request handler
+_DESTRUCTURED_PARAM = re.compile(rf"\(\s*\{{([^{{}}]*)\}}\s*(?::\s*([\w.<>]+)[^,)]*)?\s*(?:,\s*({IDENT}))?")
+_FOR_OF = re.compile(rf"\bfor\s*\(\s*(?:const|let|var)\s+(\{{[^}}]*\}}|\[[^\]]*\]|{IDENT})\s+of\s+(.+)\)")
+
+
+_ROUTE_REGISTRATION = re.compile(r"\b[\w$]+\.(?:get|post|put|delete|patch|all|use|route|options|head)\s*\(\s*['\"`]")
+
+
+def _is_callback(stmt: str) -> bool:
+    """Is the function this statement opens an argument of a call (`x.then((r) => {`), not a definition?"""
+    m = re.search(r"=>\s*\{\s*$|\bfunction\b", stmt)
+    if m is None or _ROUTE_REGISTRATION.search(stmt):  # an inline route handler is a new function: no taint carries over
+        return False
+    head = stmt[:m.start()]
+    if "=>" in head:  # `() => async (req, res) => {`: curried definition
+        return False
+    depth = 0
+    opened_call = False
+    for i, ch in enumerate(head):
+        if ch == "(":
+            # a call's parenthesis follows an identifier or `)`; a parameter list follows `=`, `return`, `async` or start
+            before = head[:i].rstrip()
+            if depth == 0 and re.search(r"[\w$\)\]]$", before) and not re.search(r"\b(async|return|function|\w+\s*=)$", before):
+                opened_call = True
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                opened_call = False
+    return depth > 0 and opened_call
+
+
+def _seed_destructured_request(stmt: str, lineno: int, raw: str, env: dict[str, _Var]) -> None:
+    """Express-style handlers that destructure the request (`({ params }: Request, res) => ... params.file`): the request
+    fields named in the pattern are sources. Requires a Request type or a following res/response/reply/next parameter."""
+    for m in _DESTRUCTURED_PARAM.finditer(stmt):
+        typ, nxt = m.group(2) or "", m.group(3) or ""
+        if "Request" not in typ and nxt not in ("res", "response", "reply", "next"):
+            continue
+        for piece in m.group(1).split(","):
+            key, _, alias = piece.partition(":")
+            key, alias = key.split("=")[0].strip(), alias.split("=")[0].strip()
+            if key in _REQ_KEYS:
+                name = alias if re.fullmatch(IDENT, alias) else key
+                env[name] = _Var(f"req.{key} (destructured)", lineno, frozenset(), raw)
 
 
 def _seed_params(spec: LangSpec, sf: SourceFile, lineno: int, text: str, env: dict[str, _Var]) -> None:
@@ -713,7 +783,32 @@ def _tainted_vars(stmt: str, env: dict[str, _Var], interp: bool = False) -> dict
     return {v: t for v, t in env.items() if _var_regex(v, interp).search(hay)}
 
 
+def _ternary(text: str) -> tuple[str, str] | None:
+    """The two branches of a top-level `cond ? a : b` (not `?.`, `??` or a `?` inside brackets or strings)."""
+    depth, quote, q = 0, "", -1
+    for i, ch in enumerate(text):
+        if quote:
+            if ch == quote and text[i - 1:i] != "\\":
+                quote = ""
+        elif ch in "'\"`":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif depth == 0 and ch == "?" and q < 0 and text[i + 1:i + 2] not in (".", "?") and text[i - 1:i] in (" ", "\t", ")", "]"):
+            # (a `?` right after a name is Ruby's `empty?` or Swift/Kotlin optional syntax, not an operator)
+            q = i
+        elif depth == 0 and ch == ":" and q >= 0:
+            return text[q + 1:i], text[i + 1:]
+    return None
+
+
 def _sanitizer_classes(text: str, spec: LangSpec) -> frozenset[str]:
+    # `c ? Number(x) : trunc(x)` sanitises only what both branches sanitise
+    branches = _ternary(text) if "?" in text else None
+    if branches is not None:
+        return _sanitizer_classes(branches[0], spec) & _sanitizer_classes(branches[1], spec)
     out: frozenset[str] = frozenset()
     for rx, classes in spec.sanitizers:
         if rx.search(text):
@@ -753,6 +848,16 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
             return True
     if sk.vuln == "open_redirect" and sf.language == "ruby" and re.search(r"only_path:\s*true", stmt):
         return True
+    if sk.vuln == "nosql_injection" and sf.language in ("javascript", "typescript"):
+        # `Model.findOne({ where: ... })` is Sequelize/TypeORM (operators are symbols, not strings); `arr.find(x => ...)`
+        # is an array search
+        if re.match(r"\s*\{\s*where\s*:", hay) or re.match(r"\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>|\s*function\b", hay):
+            return True
+    if sk.vuln == "code_injection" and re.search(r"\bvm\.(runIn\w+|Script)\s*\(\s*(['\"`])", stmt):
+        # vm with literal code: tainted data in the sandbox is only code when that literal evaluates it
+        code = re.search(r"\bvm\.(?:runIn\w+|Script)\s*\(\s*(['\"`])((?:(?!\1).)*)\1", stmt)
+        if code is not None and "${" not in code.group(2) and not re.search(r"\b(eval|safeEval|Function|runInThisContext)\s*\(", code.group(2)):
+            return True
     if sk.vuln == "xss" and sf.language in ("javascript", "typescript") and "res.send" in stmt:
         # JSON/object responses are not HTML
         if re.search(r"res\.send\(\s*\{|res\.json|\.status\(\d+\)\.json", stmt):
@@ -858,7 +963,7 @@ def _parse_funcdef(stmt: str, language: str) -> tuple[str, list[str]] | None:
 
 
 def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: None
-                     ) -> dict[tuple[str, str], _FuncSummary]:
+                     ) -> dict[tuple[str, ...], _FuncSummary]:
     comment_re = re.compile(r"^\s*(//|#|\*|/\*)")
     defs: dict[tuple[str, str], list[tuple[SourceFile, LangSpec, list[str], int, int, list[str]]]] = {}
     for sf in files:
@@ -877,14 +982,27 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
             end = starts[k + 1][0] - 1 if k + 1 < len(starts) else len(lines)
             if params and end - lineno <= MAX_SUMMARY_LINES:
                 defs.setdefault((sf.language, name), []).append((sf, spec, lines, lineno, end, params))
-    unique = {k: v[0] for k, v in defs.items() if len(v) == 1}  # ambiguous names are not resolved
-    out: dict[tuple[str, str], _FuncSummary] = {}
+    # A name defined once is resolved everywhere. A name defined more than once is resolved only inside a file that
+    # defines it exactly once (a file-local helper such as `verify`), under the key (language, name, path).
+    unique: dict[tuple[str, ...], tuple[SourceFile, LangSpec, list[str], int, int, list[str]]] = {}
+    for dkey, v in defs.items():
+        if len(v) == 1:
+            unique[dkey] = v[0]
+            continue
+        per_file: dict[str, list[tuple[SourceFile, LangSpec, list[str], int, int, list[str]]]] = {}
+        for d in v:
+            per_file.setdefault(d[0].path, []).append(d)
+        for path, ds in per_file.items():
+            if len(ds) == 1:
+                unique[(*dkey, path)] = ds[0]
+    out: dict[tuple[str, ...], _FuncSummary] = {}
     # Round 1 sees only sinks inside each body; every further round also resolves calls with the
     # previous round's summaries, so a chain of N calls needs N rounds. Stop when nothing changes.
     for _round in range(MAX_CALL_DEPTH):
         inter = _Inter(out) if out else None
-        nxt: dict[tuple[str, str], _FuncSummary] = {}
-        for (language, name), (sf, spec, lines, lineno, end, params) in unique.items():
+        nxt: dict[tuple[str, ...], _FuncSummary] = {}
+        for ukey, (sf, spec, lines, lineno, end, params) in unique.items():
+            language, name = ukey[0], ukey[1]
             checkpoint()
             body = "\n".join([""] * (lineno - 1) + lines[lineno - 1:end])
             synth = SourceFile(sf.path, language, body, len(body))
@@ -898,7 +1016,7 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
                 reach.setdefault(pm.group(1), {}).setdefault(key, _SinkReach(
                     key[0], f.path, f.line, sink.description.split(" receives")[0], f.code, tuple(f.trace[1:-1])))
             if reach:
-                nxt[(language, name)] = _FuncSummary(
+                nxt[ukey] = _FuncSummary(
                     name, sf.path, lineno, tuple(params), {p: list(v.values()) for p, v in reach.items()})
         unchanged = (
             {k: sum(len(v) for v in x.reach.values()) for k, x in nxt.items()}
@@ -911,7 +1029,7 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
 
 
 class _Inter:
-    def __init__(self, summaries: dict[tuple[str, str], _FuncSummary]) -> None:
+    def __init__(self, summaries: dict[tuple[str, ...], _FuncSummary]) -> None:
         self.summaries = summaries
         self._visible_cache: dict[tuple[str, str], bool] = {}
 
@@ -934,7 +1052,7 @@ class _Inter:
                       env: dict[str, _Var], raw: str) -> list[EngineFinding]:
         out: list[EngineFinding] = []
         for m in re.finditer(r"(?<![@\w$])([A-Za-z_]\w*)\s*\(", stmt):
-            summ = self.summaries.get((sf.language, m.group(1)))
+            summ = self.summaries.get((sf.language, m.group(1))) or self.summaries.get((sf.language, m.group(1), sf.path))
             if summ is None or not self._visible(sf, summ):
                 continue
             _, allargs = _first_arg(stmt, m.end() - 1)

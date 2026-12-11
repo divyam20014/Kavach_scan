@@ -114,9 +114,16 @@ def test_a_sanitised_argument_and_an_untainted_argument_are_not_reported(tmp_pat
     assert _inter(_scan(d, {"a.js": literal})) == []
 
 
-def test_ambiguous_function_names_are_left_unresolved(tmp_path: Path) -> None:
+def test_ambiguous_function_names_resolve_only_to_the_callers_own_file(tmp_path: Path) -> None:
+    """A name defined in several files is the caller's own definition when its file has one (a file-local helper);
+    a caller in a third file is left unresolved."""
     other = "function runQuery(db, term) {\n  return 1;\n}\n"
-    assert _inter(_scan(tmp_path, {"a.js": JS, "b.js": other})) == []
+    assert _inter(_scan(tmp_path, {"a.js": JS, "b.js": other})) == [("sql_injection", "a.js", 2)]
+    d = tmp_path / "third"
+    d.mkdir()
+    sink = JS.split("app.get")[0]
+    caller = "app.get" + JS.split("app.get")[1]
+    assert _inter(_scan(d, {"a.js": sink, "b.js": sink, "c.js": caller})) == []
 
 
 def test_one_sink_reached_from_two_call_sites_is_reported_once_and_direct_findings_win(tmp_path: Path) -> None:

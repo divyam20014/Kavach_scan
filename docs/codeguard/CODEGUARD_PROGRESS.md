@@ -117,18 +117,14 @@ then `authentication` (3.5-4.2 s) and `injection` (2.7-2.8 s); the remainder is 
   - Name resolution ignored imports when a name was defined more than once. Six fixture copies of `searchProducts` left the search SQL injection only "potentially reachable". The registering file's import now picks the definition, and so does `ns.name` via `import * as ns`. The join also reads namespaced handler references, multi-line registrations and repeated registrations of the same route. Inline handlers are bounded by their registration call: before, one swallowed the rest of `server.ts`, and once more routes were joined, POST /rest/2fa/disable "reached" most of the app. Registration-line findings (missing authorization) map to their route, and a `router.get('/')` label no longer joins a frontend `get()` method.
   - Result: every code finding in `routes/` and `server.ts` (94) is `confirmed_reachable`, through the correct route. Spot-checked all of them against the source. 156 of 247 routes are joined. The 91 unjoined are 19 middleware-only registrations served by the generated REST layer plus 72 in `data/static/codefixes` fixtures, so they have no handler in the repository.
 - Global Express middleware (`app.use(fn())` with no path) is not modelled as reachable from every route: a finding inside it is "called from module-level code".
-- Injection detection on Juice Shop is low. Of 16 known server-side injection-class bugs, 2 are found: the search and login SQL injections. Causes found:
-  - Destructured request parameters (`({ params }: Request) => params.file`) are not taint sources. This misses the 4 file-server path traversals and the open redirect.
-  - `$where` NoSQL queries, `vm.runInContext`, XXE and zip slip are not sinks.
-  - The JS `.get(` SQL sink flags `authenticatedUsers.get(...)` (false positive), while the SSRF in `profileImageUrlUpload` is missed.
+- Injection detection on Juice Shop: 2 of 15 known server-side injection-class bugs found before 2026-12-11, 14 of 15 after the lexical-engine fixes (see CODEGUARD_LIMITATIONS, lexical injection on Juice Shop). Other injection findings in its server code fell from 33 to 17: 16 Sequelize `findOne({ where })` NoSQL false positives and 10 SQL false positives on `authenticatedUsers.get(token)` are gone; true positives outside the answer key now include the `eval` in userProfile and `yaml.load` in fileUpload. Not found: file inclusion through `res.render(view, { ...req.body })`. Type-guard sanitisation (`typeof x === 'string'`) is not modelled.
 - `/ping`-style paths are treated as intentionally public (name heuristic); a real sensitive route with such a name is not flagged.
 - Lexical engines follow at most four call levels (callee defined exactly once, same directory or imported); calls resolved through objects, interfaces, overrides, callbacks or dynamic dispatch are not linked.
 - Ad-hoc rule tester guards ReDoS only by pattern-shape heuristics; Python `re` has no timeout.
 - URL clones are shallow, so history analysis there sees only fetched commits (a warning is emitted).
 
 ## Next exact tasks
-0. Injection detection recall on real JS/TS code (measured on Juice Shop 2026-12-11, 2 of 16; see Outstanding defects): destructured request parameters as taint sources, `$where`/`vm`/XXE/zip-slip sinks, the `.get(` SQL-sink false positive, SSRF through a validated-looking variable. Then:
-   - re-run the Juice Shop answer key;
+0. Security intelligence (M17), next steps:
    - validate reachability on a second real repository (non-Express);
    - validate attack paths and sensitive-data flows (reachability was validated on Juice Shop 2026-12-11);
    - the unimplemented M17 items (image-layer scanning, licence policy, Git-host PR comments/status checks, patches beyond the five fixers).

@@ -106,6 +106,12 @@ VULN_CLASSES: dict[str, dict[str, Any]] = {
         impact="An attacker can alter XPath queries to read arbitrary document nodes.",
         fix="Use parameterised XPath variables.",
         example='tree.xpath("//u[@name=$n]", n=name)'),
+    "xxe": dict(
+        rule="CG-PY-XXE", title="XML external entity (XXE) injection", cwe=[611], owasp=["A05:2021-Security Misconfiguration"],
+        severity="high", category="injection",
+        impact="An attacker-supplied XML document can read local files or reach internal hosts through external entities.",
+        fix="Parse untrusted XML with entity expansion and DTD loading disabled (libxmljs: omit noent; libxml2: omit XML_PARSE_NOENT/DTDLOAD).",
+        example="libxmljs.parseXml(xml, { noent: false, dtdload: false })"),
     "unsafe_reflection": dict(
         rule="CG-PY-REFL", title="Unsafe reflection with untrusted name", cwe=[470],
         owasp=["A03:2021-Injection"], severity="medium", category="injection",

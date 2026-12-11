@@ -68,3 +68,55 @@ def test_positive(name, vuln, code) -> None:
 def test_negative(name, code) -> None:
     findings = run(name, code)
     assert findings == [], [(f.extra["vuln_class"], f.line, f.code) for f in findings]
+
+
+# Shapes found validating against OWASP Juice Shop (2026-12-11).
+JS_POS = [
+    # destructured request in a handler factory: `return ({ params }: Request, res) => {`
+    ("a.ts", "path_traversal", "export function serveKeyFiles () {\n  return ({ params }: Request, res: Response, next: NextFunction) => {\n"
+                               "    const file = params.file\n    res.sendFile(path.resolve('keys/', file))\n  }\n}\n"),
+    ("a.ts", "open_redirect", "export function go () {\n  return ({ query }: Request, res: Response) => {\n    const to: string = query.to as string\n"
+                              "    res.redirect(to)\n  }\n}\n"),
+    # tainted data reaches code through a vm sandbox whose literal code evaluates it
+    ("a.ts", "code_injection", "export function b2b () {\n  return ({ body }: Request, res: Response) => {\n    const data = body.lines || ''\n"
+                               "    const sandbox = { safeEval, data }\n    vm.runInContext('safeEval(data)', sandbox)\n  }\n}\n"),
+    # a sink on a statement that also opens a callback; a sanitiser in one ternary branch only
+    ("a.ts", "nosql_injection", "export function show () {\n  return (req: Request, res: Response) => {\n"
+                                "    const id = !enabled ? Number(req.params.id) : trunc(req.params.id, 40)\n"
+                                "    db.reviews.find({ $where: 'this.product == ' + id }).then((rows) => {\n      res.json(rows)\n    })\n  }\n}\n"),
+    ("a.ts", "nosql_injection", "export function upd () {\n  return (req: Request, res: Response) => {\n"
+                                "    db.reviewsCollection.update({ _id: req.body.id }, { $set: { message: req.body.message } })\n  }\n}\n"),
+    # a Map lookup between source and sink must not end the function's taint
+    ("a.ts", "ssrf", "export function img () {\n  return async (req: Request, res: Response) => {\n    const url = req.body.imageUrl\n"
+                     "    const user = sessions.get(req.cookies.token)\n    const r = await fetch(url)\n  }\n}\n"),
+    # zip slip: archive entry names through a for...of loop
+    ("a.ts", "path_traversal", "async function handle ({ file }: Request, res: Response) {\n  const dir = await unzipper.Open.buffer(file.buffer)\n"
+                               "  for (const entry of dir.files) {\n    const name = entry.path\n"
+                               "    await pipeline(entry.stream(), fs.createWriteStream('uploads/' + name))\n  }\n}\n"),
+    ("a.ts", "xxe", "function upload ({ file }: Request, res: Response) {\n  const doc = libxml.parseXml(file.buffer.toString(), { noent: true })\n}\n"),
+]
+JS_NEG = [
+    ("a.ts", "export function me () {\n  return (req: Request, res: Response) => {\n    const user = authenticatedUsers.get(req.cookies.token)\n"
+             "    res.json(user)\n  }\n}\n"),
+    ("a.ts", "export function card () {\n  return async (req: Request, res: Response) => {\n"
+             "    const c = await CardModel.findOne({ where: { id: req.params.id, UserId: req.body.UserId } })\n  }\n}\n"),
+    ("a.ts", "export function fix () {\n  return (req: Request, res: Response) => {\n    const sel = req.body.selected\n"
+             "    const info = infos.fixes.find(({ id }: { id: number }) => id === sel + 1)\n  }\n}\n"),
+    ("a.ts", "function save (req: Request, res: Response) {\n  const buffer = req.file.buffer\n  fs.writeFile('uploads/avatar.png', buffer)\n}\n"),
+    ("a.ts", "function parse (req: Request, res: Response) {\n  const sandbox = { libxml2, data: req.body.xml }\n"
+             "  vm.runInContext('libxml2.parse(data)', sandbox)\n}\n"),
+    ("a.ts", "function both (req: Request, res: Response) {\n  const id = flag ? Number(req.params.id) : parseInt(req.params.id, 10)\n"
+             "  db.query(`SELECT * FROM t WHERE id = ${id}`)\n}\n"),
+]
+
+
+@pytest.mark.parametrize(("name", "vuln", "code"), JS_POS, ids=[f"{v}:{i}" for i, (_, v, _) in enumerate(JS_POS)])
+def test_js_handler_shapes_positive(name, vuln, code) -> None:
+    findings = run(name, code)
+    assert vuln in [f.extra["vuln_class"] for f in findings], [(f.extra["vuln_class"], f.line) for f in findings]
+
+
+@pytest.mark.parametrize(("name", "code"), JS_NEG, ids=[str(i) for i in range(len(JS_NEG))])
+def test_js_handler_shapes_negative(name, code) -> None:
+    findings = run(name, code)
+    assert findings == [], [(f.extra["vuln_class"], f.line, f.code) for f in findings]
