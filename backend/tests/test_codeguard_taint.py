@@ -286,3 +286,26 @@ def test_fingerprint_is_stable_across_line_shifts() -> None:
     a, _ = run(src)
     b, _ = run("\n\n# comment\n" + src)
     assert a[0].fingerprint == b[0].fingerprint and a[0].line != b[0].line
+
+
+def test_pillow_imagemath_eval_and_xml_parsers_with_entities_are_sinks() -> None:
+    code_pos = """
+        from flask import request
+        from PIL import ImageMath
+        def f():
+            expr = request.form["expr"]
+            return ImageMath.eval(expr)
+    """
+    assert classes(run(code_pos)[0]) == ["code_injection"]
+    lxml_pos = "from flask import request\nfrom lxml import etree\ndef f():\n    return etree.fromstring(request.data)\n"
+    assert classes(run(lxml_pos)[0]) == ["xxe"]
+    lxml_neg = ("from flask import request\nfrom lxml import etree\ndef f():\n"
+                "    p = etree.XMLParser(resolve_entities=False)\n    return etree.fromstring(request.data, p)\n")
+    assert classes(run(lxml_neg)[0]) == []
+    sax_pos = ("from flask import request\nfrom xml.sax import make_parser\nfrom xml.sax.handler import feature_external_ges\n"
+               "from xml.dom.pulldom import parseString\ndef f():\n    p = make_parser()\n    p.setFeature(feature_external_ges, True)\n"
+               "    return parseString(request.data.decode(), parser=p)\n")
+    assert classes(run(sax_pos)[0]) == ["xxe"]
+    sax_default = ("from flask import request\nfrom xml.dom.pulldom import parseString\ndef f():\n"
+                   "    return parseString(request.data.decode())\n")
+    assert classes(run(sax_default)[0]) == []

@@ -149,6 +149,9 @@ SINKS: tuple[SinkSpec, ...] = (
              _f(r"subprocess\.(run|call|check_call|check_output|Popen|getoutput|getstatusoutput)"),
              frozenset(), (0,), frozenset({"args"}), "subprocess"),
     SinkSpec("code_injection", _f(r"eval|exec|compile"), frozenset(), (0,), frozenset(), "dynamic code"),
+    SinkSpec("code_injection", _f(r"PIL\.ImageMath\.(eval|unsafe_eval)"), frozenset(), (0,), frozenset(), "Pillow ImageMath expression"),
+    SinkSpec("xxe", _f(r"lxml\.etree\.(fromstring|XML|parse)|xml\.(sax|dom\.pulldom|dom\.minidom)\.(parse|parseString)"),
+             frozenset(), (0,), frozenset({"source", "text"}), "XML parser"),
     SinkSpec("path_traversal", _f(r"open|io\.open|codecs\.open|os\.(remove|unlink|rmdir|listdir|"
              r"makedirs|mkdir|rename|stat|walk|scandir)|shutil\.(copy|copy2|copyfile|move|rmtree|copytree)|"
              r"flask\.send_file|send_file|flask\.send_from_directory|send_from_directory|"
@@ -721,6 +724,12 @@ class FunctionAnalyzer:
         if spec.vuln == "ssti" and resolved == "Template" and not self.ctx.imports.get("Template", "").startswith(
                 ("jinja2", "mako", "django")):
             return False
+        if spec.vuln == "xxe":
+            text = self.ctx.sf.text
+            if resolved.startswith("lxml."):  # lxml resolves entities by default; a parser configured otherwise is the fix
+                return not re.search(r"resolve_entities\s*=\s*False", text)
+            # the expat-based parsers refuse external entities until a feature turns them on
+            return bool(re.search(r"feature_external_(?:ges|pes)|resolve_entities\s*=\s*True", text))
         if spec.vuln == "unsafe_reflection" and resolved == "getattr" and len(node.args) < 2:
             return False
         if spec.vuln == "path_traversal" and spec.full is not None and resolved in ("open", "builtins.open"):

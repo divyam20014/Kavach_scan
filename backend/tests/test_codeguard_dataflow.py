@@ -231,3 +231,13 @@ def test_passkey_credential_id_is_public_and_low_sensitivity_movement_is_dropped
     assert policy.classify("credential") is not None
     res = run("a.js", "javascript", "function f(email) {\n  db.insert(email);\n}\n")
     assert not [f for f in res.flows if f.risk == "none" and f.sensitivity == "low"]
+
+
+def test_token_issued_by_a_hyphenated_token_route_is_not_a_leak() -> None:
+    res = run("app.py", "python", """
+        from flask import jsonify
+        def get_token():
+            token = make_jwt()
+            return jsonify({"token": token})
+    """, [ep("app.py", "get_token", method="POST", route="/lab3/get-token")])
+    assert "CG-DATA-002" not in rules(res)

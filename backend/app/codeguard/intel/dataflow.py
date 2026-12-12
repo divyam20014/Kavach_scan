@@ -74,7 +74,7 @@ DB_WRITE = re.compile(r"(?:^|\.)(?:insert\w*|create\w*|save|add|add_all|update\w
 HTTP_CALL = re.compile(r"^(?:requests|httpx|urllib3?|aiohttp|http|session|client|self\.session|self\.client|self\.http)\.(?:get|post|put|patch|"
                        r"delete|request|head|options|urlopen)$|^(?:urlopen|urlretrieve)$|(?:^|\.)(?:session|client)\.(?:get|post|put|patch|delete|request)$")
 FILE_WRITE = re.compile(r"(?:^|\.)(?:write|writelines|dump|write_text|write_bytes)$")
-AUTH_ROUTE = re.compile(r"/(?:login|signin|sign-in|token|oauth|auth|authenticate|refresh|session|register|signup|reset|password|otp|verify|mfa)\b", re.I)
+AUTH_ROUTE = re.compile(r"[/_-](?:login|signin|sign-in|token|oauth|auth|authenticate|refresh|session|register|signup|reset|password|otp|verify|mfa)\b", re.I)
 _TEST_PATH = re.compile(r"(?i)(?:^|/)(?:tests?|spec|specs|__tests__|__mocks__|fixtures?|e2e|cypress)(?:/|$)|(?:^|/)test_\w+\.py$|"
                        r"\.(?:spec|test|stories)\.\w+$|_test\.(?:go|py)$|Tests?\.(?:java|cs|kt)$")
 SENS_ORDER = {"critical": 4, "high": 3, "medium": 2, "low": 1}
