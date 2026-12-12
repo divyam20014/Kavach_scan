@@ -570,3 +570,50 @@ func run(w http.ResponseWriter, r *http.Request) {
     # a helper that sanitises its result is not a source
     clean = helper.replace('return r.URL.Query().Get("input")', 'return uuid.MustParse(r.URL.Query().Get("input")).String()')
     assert _go(("common/in.go", clean), ("main.go", use)) == []
+
+
+def _kt(code: str, lang: str = "kotlin") -> list[tuple[str, int]]:
+    from app.codeguard.model import SourceFile
+
+    ext = "kt" if lang == "kotlin" else "java"
+    return sorted((f.extra["vuln_class"], f.line) for f in analyze([SourceFile(f"A.{ext}", lang, code, len(code))]))
+
+
+ANDROID_KT = """import android.webkit.WebView
+import android.content.Intent
+
+class WebActivity : AppCompatActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val webview = findViewById<WebView>(R.id.webview)
+        val url = intent.getStringExtra("url")
+        webview.loadUrl(url)
+        webview.loadUrl("https://shop.example.com")
+        val extra = intent.getParcelableExtra<Intent>("extra_intent")
+        startActivity(extra)
+        val uri = intent.data
+        contentResolver.query(uri, null, null, null, null)
+        contentResolver.openInputStream(uri)
+        db.rawQuery("SELECT * FROM t WHERE n = '" + url + "'", null)
+    }
+}
+"""
+
+
+def test_android_intent_extras_reach_webview_intent_launch_content_and_sql_sinks() -> None:
+    got = _kt(ANDROID_KT)
+    assert got == [("intent_redirection", 11), ("path_traversal", 14), ("sql_injection", 15), ("webview_injection", 8)], got
+
+
+def test_android_java_getintent_extras() -> None:
+    code = """import android.webkit.WebView;
+public class W extends Activity {
+  protected void onCreate(Bundle b) {
+    String u = getIntent().getStringExtra("url");
+    webView.loadUrl(u);
+    db.execSQL("DELETE FROM t WHERE n = '" + u + "'");
+  }
+}
+"""
+    assert _kt(code, "java") == [("sql_injection", 6), ("webview_injection", 5)]
+    # not an Android file: no WebView sink
+    assert _kt(code.replace("WebView", "Page").replace("loadUrl", "load"), "java") == [("sql_injection", 6)]

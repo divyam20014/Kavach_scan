@@ -110,24 +110,31 @@ JAVA = LangSpec(
                r"getReader|getRequestURI|getRequestURL|getPathInfo|getParameterMap)\s*\(|\bgetPart\s*\("
                # JWT header values the token's sender chooses: `header.get("kid")`, `getHeaderClaim("jku")`
                r"|\bheader\.get\(\s*\"(?:kid|jku|x5u)\"\s*\)|\.getHeaderClaim\(\s*\"(?:kid|jku|x5u)\"\s*\)|"
-               r"\.getHeaderParam\(\s*\"(?:kid|jku|x5u)\"\s*\)|\.getKeyId\s*\(\s*\)"),
+               r"\.getHeaderParam\(\s*\"(?:kid|jku|x5u)\"\s*\)|\.getKeyId\s*\(\s*\)"
+               # Android: data another app puts into the Intent that starts a component
+               r"|\b(?:intent|getIntent\(\))\??\.(?:get(?:String|Int|Long|Boolean|Bundle|CharSequence|Parcelable|Serializable|StringArrayList)?Extras?|"
+               r"getData|getDataString|extras|data|dataString)\b"),
     archive=_c(r"\b\w*(?:[eE]ntry|ze)\.getName\s*\(\s*\)"),
     sinks=(
-        LexSink("sql_injection", _c(r"(?<!super)(?<!this)\.(execute|executeQuery|executeUpdate|executeLargeUpdate|createQuery|"
+        LexSink("sql_injection", _c(r"(?<!super)(?<!this)(?<!ontentResolver)(?<!ontentResolver\(\))\.(execute|executeQuery|executeUpdate|executeLargeUpdate|createQuery|"
                                     r"createNativeQuery|prepareStatement|queryForObject|queryForList|queryForMap|query|update|"
-                                    r"batchUpdate)\s*\("),
+                                    r"batchUpdate|rawQuery|execSQL|rawQueryWithFactory|compileStatement)\s*\("),
                 "SQL execution", True),
         LexSink("command_injection", _c(r"Runtime\.getRuntime\(\)\.exec\s*\(|new\s+ProcessBuilder\s*\("), "shell command"),
         LexSink("code_injection", _c(r"ScriptEngine\w*\.eval\s*\(|\.eval\s*\(|GroovyShell\w*\.evaluate\s*\("), "dynamic code"),
         LexSink("path_traversal", _c(r"new\s+File(InputStream|OutputStream|Reader|Writer)?\s*\(|Paths\.get\s*\(|"
                                      r"Files\.(read\w*|write\w*|newInputStream|newOutputStream|delete\w*|copy|move)\s*\(|"
-                                     r"new\s+FileSystemResource\s*\("), "file access"),
+                                     r"new\s+FileSystemResource\s*\(|[cC]ontentResolver(?:\(\))?\.open\w+\s*\("), "file access"),
         LexSink("ssrf", _c(r"new\s+URL\s*\(|URI\.create\s*\(|restTemplate\.\w+\s*\(|\.uri\s*\(|HttpRequest\.newBuilder\s*\(|"
                            r"new\s+HttpGet\s*\(|new\s+HttpPost\s*\("), "outbound HTTP request"),
         LexSink("xss", _c(r"getWriter\(\)\.(print|println|write|append)\s*\(|response\.getOutputStream\(\)\.(print|write)\s*\("),
                 "HTML response"),
         LexSink("open_redirect", _c(r"sendRedirect\s*\(|new\s+RedirectView\s*\(|\"redirect:\"\s*\+"), "redirect"),
         LexSink("deserialization", _c(r"\.readObject\s*\(|new\s+Yaml\s*\(\s*\)\s*\.load\s*\(|\.fromXML\s*\("), "deserialization"),
+        LexSink("webview_injection", _c(r"\.(?:loadUrl|loadData|loadDataWithBaseURL|evaluateJavascript)\s*\("), "WebView load",
+                needs_file=_c(r"android\.webkit|WebView")),
+        LexSink("intent_redirection", _c(r"\b(?:startActivity|startActivityForResult|startService|startForegroundService|sendBroadcast|"
+                                         r"bindService)\s*\("), "component launch", needs_file=_c(r"android\.")),
         LexSink("ldap_injection", _c(r"\.search\s*\(\s*[^,]+,\s*[^,)]+"), "LDAP search", needs_file=_c(r"javax\.naming\.(directory|ldap)")),
         LexSink("xpath_injection", _c(r"xpath\.(evaluate|compile)\s*\(|\.selectNodes\s*\("), "XPath query"),
         LexSink("xxe", _c(r"\.unmarshal\s*\(|\.createXML(?:Stream|Event)Reader\s*\(|\.newDocumentBuilder\s*\(\s*\)\s*\.parse\s*\(|"
@@ -296,16 +303,20 @@ RUBY = LangSpec(
 KOTLIN = LangSpec(
     sources=_c(r"\b(request|req)\.(getParameter|getParameterValues|getHeader|getCookies|getQueryString|getInputStream|getReader|"
                r"getRequestURI|getPathInfo|getParameterMap)\s*\(|\bcall\.(parameters|receive\w*|receiveText|receiveParameters)\b|"
-               r"\bcall\.request\.(queryParameters|headers|cookies|uri|path\(\))|\bcall\.receive<"),
+               r"\bcall\.request\.(queryParameters|headers|cookies|uri|path\(\))|\bcall\.receive<"
+               # Android: data another app puts into the Intent that starts a component
+               r"|\b(?:intent|getIntent\(\))\??\.(?:get(?:String|Int|Long|Boolean|Bundle|CharSequence|Parcelable|Serializable|StringArrayList)?Extras?|"
+               r"getData|getDataString|extras|data|dataString)\b"),
     sinks=(
-        LexSink("sql_injection", _c(r"(?<!getRuntime\(\))\.(execute|executeQuery|executeUpdate|createQuery|createNativeQuery|"
-                                    r"prepareStatement|queryForObject|queryForList|queryForMap|query|update|batchUpdate|exec)\s*\("),
+        LexSink("sql_injection", _c(r"(?<!getRuntime\(\))(?<!contentResolver)\.(execute|executeQuery|executeUpdate|createQuery|createNativeQuery|"
+                                    r"prepareStatement|queryForObject|queryForList|queryForMap|query|update|batchUpdate|exec|rawQuery|"
+                                    r"execSQL|rawQueryWithFactory|compileStatement)\s*\("),
                 "SQL execution", True),
         LexSink("command_injection", _c(r"Runtime\.getRuntime\(\)\.exec\s*\(|\bProcessBuilder\s*\("), "shell command"),
         LexSink("code_injection", _c(r"ScriptEngine\w*\.eval\s*\(|\.eval\s*\(|GroovyShell\w*\.evaluate\s*\("), "dynamic code"),
         LexSink("path_traversal", _c(r"\bFile(InputStream|OutputStream|Reader|Writer)?\s*\(|Paths\.get\s*\(|"
                                      r"Files\.(read\w*|write\w*|newInputStream|newOutputStream|delete\w*|copy|move)\s*\(|"
-                                     r"\bFileSystemResource\s*\("), "file access"),
+                                     r"\bFileSystemResource\s*\(|[cC]ontentResolver(?:\(\))?\.open\w+\s*\("), "file access"),
         LexSink("ssrf", _c(r"\bURL\s*\(|URI\.create\s*\(|restTemplate\.\w+\s*\(|HttpRequest\.newBuilder\s*\(|\.url\s*\(|"
                            r"\bclient\.(get|post|put|delete|request)\s*\(|webClient\.\w+\s*\("), "outbound HTTP request"),
         LexSink("xss", _c(r"getWriter\(\)\.(print|println|write|append)\s*\(|"
@@ -313,6 +324,10 @@ KOTLIN = LangSpec(
         LexSink("open_redirect", _c(r"sendRedirect\s*\(|\bRedirectView\s*\(|respondRedirect\s*\(|\"redirect:\s*(\"\s*\+|\$)"),
                 "redirect"),
         LexSink("deserialization", _c(r"\.readObject\s*\(|\bYaml\s*\(\s*\)\s*\.load\s*\(|\.fromXML\s*\("), "deserialization"),
+        LexSink("webview_injection", _c(r"\.(?:loadUrl|loadData|loadDataWithBaseURL|evaluateJavascript)\s*\("), "WebView load",
+                needs_file=_c(r"android\.webkit|WebView")),
+        LexSink("intent_redirection", _c(r"\b(?:startActivity|startActivityForResult|startService|startForegroundService|sendBroadcast|"
+                                         r"bindService)\s*\("), "component launch", needs_file=_c(r"android\.")),
     ),
     sanitizers=(
         (_c(r"\.to(Int|Long|Double|Float|Short|Boolean|Byte)(OrNull)?\s*\(\s*\)|UUID\.fromString\s*\(|"

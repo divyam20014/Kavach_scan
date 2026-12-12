@@ -39,7 +39,7 @@ _OBJC_MARKERS = re.compile(r"@(?:interface|implementation|protocol|end|property|
 CONFIG_NAMES = {
     "dockerfile", "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml",
     "nginx.conf", ".env", "web.config", "appsettings.json", "application.properties",
-    "application.yml", "application.yaml", "settings.py", "php.ini", ".htaccess",
+    "application.yml", "application.yaml", "settings.py", "php.ini", ".htaccess", "androidmanifest.xml",
 }
 CONFIG_EXT = {".yml", ".yaml", ".conf", ".properties", ".env", ".ini", ".tf", ".json", ".toml"}
 MANIFESTS = {

@@ -82,6 +82,21 @@ VULN_CLASSES: dict[str, dict[str, Any]] = {
         impact="Deserialising attacker-controlled data can lead to arbitrary code execution.",
         fix="Use a data-only format (json) or yaml.safe_load; never unpickle untrusted bytes.",
         example="data = json.loads(payload)"),
+    "webview_injection": dict(
+        rule="CG-PY-WEBV", title="Untrusted content or URL loaded in a WebView", cwe=[79, 939],
+        owasp=["A03:2021-Injection"], severity="high", category="injection",
+        impact="A third-party app can make the WebView load an attacker page or script inside the app, and with JavaScript "
+               "or file access enabled read the app's local data.",
+        fix="Load only URLs whose scheme and exact host are on an allow-list, and keep JavaScript and file access off for "
+            "content you do not control.",
+        example='if (Uri.parse(url).host == "shop.example.com") webView.loadUrl(url)'),
+    "intent_redirection": dict(
+        rule="CG-PY-INTENT", title="Intent redirection", cwe=[926, 927],
+        owasp=["A01:2021-Broken Access Control"], severity="high", category="injection",
+        impact="An Intent supplied by another app is launched with this app's permissions, so a third-party app can start "
+               "components that are not exported.",
+        fix="Do not launch an Intent taken from extras; rebuild it from validated fields and resolve it before starting.",
+        example="startActivity(Intent(this, ProductActivity::class.java).putExtra(\"id\", id))"),
     "open_redirect": dict(
         rule="CG-PY-REDIR", title="Open redirect", cwe=[601], owasp=["A01:2021-Broken Access Control"],
         severity="low", category="redirect",
