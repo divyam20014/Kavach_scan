@@ -237,8 +237,11 @@ GO = LangSpec(
                 "file access"),
         LexSink("ssrf", _c(r"\bhttp\.(Get|Post|Head|PostForm|NewRequest|NewRequestWithContext)\s*\(|"
                            r"\b(client|Client|httpClient)\.(Get|Post|Head)\s*\("), "outbound HTTP request"),
-        LexSink("xss", _c(r"\btemplate\.(HTML|JS|HTMLAttr|URL)\s*\(|\bfmt\.Fprint(f|ln)?\s*\(\s*w\b|\bw\.Write\s*\(|"
-                          r"\bio\.WriteString\s*\(\s*w\b"), "HTML response"),
+        LexSink("xss", _c(r"\btemplate\.(HTML|JS|HTMLAttr|URL)\s*\(|\bfmt\.Fprint(f|ln)?\s*\(\s*(?:w|rw|wr|writer|resp|res)\b|"
+                          r"\b(?:w|rw|wr|writer|resp)\.Write\s*\(|\bio\.WriteString\s*\(\s*(?:w|rw|wr|writer|resp)\b"),
+                "HTML response"),
+        LexSink("ldap_injection", _c(r"\bldap\.NewSearchRequest\s*\(|\.Search\s*\(\s*&?ldap\.SearchRequest"), "LDAP search",
+                needs_file=_c(r"go-ldap|ldap\.")),
         LexSink("open_redirect", _c(r"\bhttp\.Redirect\s*\(|\bc\.Redirect\s*\("), "redirect"),
         LexSink("ssti", _c(r"\b(template\.New\([^)]*\)|tmpl|t)\.Parse\s*\("), "template compilation",
                 needs_file=_c(r"\"(html|text)/template\"")),
@@ -248,6 +251,7 @@ GO = LangSpec(
         (_c(r"\b(html|template)\.(EscapeString|HTMLEscapeString|JSEscapeString)\s*\(|\burl\.(QueryEscape|PathEscape)\s*\(|"
             r"\bbluemonday\.\w+\(\)\.Sanitize\s*\("), frozenset({"xss", "ssti", "open_redirect", "ssrf"})),
         (_c(r"\bfilepath\.Base\s*\(|\bpath\.Base\s*\("), frozenset({"path_traversal"})),
+        (_c(r"\bldap\.EscapeFilter\s*\(|\bgoldap\.EscapeFilter\s*\("), frozenset({"ldap_injection"})),
     ),
     func_start=_c(r"\bfunc\b[^{]*\{\s*$"),
     assign=_c(rf"^\s*(?:var\s+)?({IDENT}(?:\s*,\s*{IDENT})*)\s*:?=(?!=)\s*(.+?);?\s*$"),
@@ -577,11 +581,14 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
     out: list[EngineFinding] = []
     writes: dict[str, dict[str, tuple[str, int]]] = {}
     inter = _Inter(_build_summaries(files, checkpoint), {f.path: f.text for f in files})
+    helpers = _source_helpers(files)
     for sf in files:
         spec = SPECS.get(sf.language)
         if spec is None:
             continue
         checkpoint()
+        if helpers.get(sf.language):
+            spec = replace(spec, sources=re.compile(spec.sources.pattern + "|" + _helper_rx(helpers[sf.language]).pattern))
         out.extend(_analyze_file(sf, spec, inter=inter if inter.summaries else None,
                                  writes=writes.setdefault(sf.language, {}) if sf.language in _STORED_LANGS else None))
     for lang, wr in writes.items():
@@ -798,7 +805,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                 else:
                     env.pop(n, None)
         # assignment propagation
-        am = spec.assign.match(stmt)
+        am = spec.assign.match(_go_init(stmt) if sf.language == "go" else stmt)
         if am is not None and not is_func:
             lhs_names = [n.strip() for n in am.group(1).split(",") if n.strip() not in ("_", "err")]
             rhs = am.group(2)
@@ -836,6 +843,15 @@ def _apply_type_guards(stmt: str, lineno: int, raw: str, env: dict[str, _Var], g
             stmt = re.sub(rf"(?<![\w$.]){re.escape(expr)}(?![\w$])", alias, stmt)
             env[alias] = _Var(expr, lineno, frozenset({"nosql_injection"}), raw)
     return stmt
+
+
+_GO_INIT = re.compile(r"^\s*(?:\}\s*else\s+)?(?:if|switch)\s+(.+?:=.+?);")
+
+
+def _go_init(stmt: str) -> str:
+    """`if v, ok := r.Form["x"]; ok {` assigns like the plain statement `v, ok := r.Form["x"]`."""
+    m = _GO_INIT.match(stmt)
+    return m.group(1) if m else stmt
 
 
 _BRANCH_HEAD = re.compile(r"(?:\}\s*)?(?:else\b|if\b|for\b|foreach\b|while\b|case\b|default\b)")
@@ -989,9 +1005,14 @@ def _sanitizer_classes(text: str, spec: LangSpec) -> frozenset[str]:
     return out
 
 
+_LEN_CALL = re.compile(r"\b(?:len|cap)\s*\((?:[^()]|\([^()]*(?:\([^()]*\)[^()]*)*\))*\)")
+
+
 def _taint_in(text: str, spec: LangSpec, env: dict[str, _Var]) -> _Var | None:
     """Taint of an expression: a source or tainted variable, minus classes sanitised in-expression."""
     found: list[_Var] = []
+    if "len(" in text or "cap(" in text:
+        text = _LEN_CALL.sub("0", text)  # a length is a number, whatever it measured
     m = spec.sources.search(text)
     if m:
         found.append(_Var(m.group(0), 0, frozenset(), text.strip()))
@@ -1167,6 +1188,60 @@ def _parse_funcdef(stmt: str, language: str) -> tuple[str, list[str]] | None:
         return None
     names = [_param_name(p, language) for p in _split_top(head[start + 1:end])]
     return m.group(1), [n for n in names if n and n not in _SKIP_PARAMS]
+
+
+_RETURN = re.compile(r"^\s*return\s+(.+?);?\s*$")
+
+
+def _source_helpers(files: list[SourceFile]) -> dict[str, set[str]]:
+    """Functions that hand request data back to their caller (`func getInput(r) string { return r.URL.Query().Get("x") }`):
+    a call to one is itself a source. Only names defined once in a language count, so `get` or `value` never qualify
+    through a different definition; a return that passes through a sanitiser for every class does not count."""
+    comment_re = re.compile(r"^\s*(//|#|\*|/\*)")
+    defs: dict[tuple[str, str], list[tuple[LangSpec, list[tuple[int, str]]]]] = {}
+    for sf in files:
+        spec = SPECS.get(sf.language)
+        if spec is None or sf.language == "objective-c":
+            continue
+        stmts = [(ln, st) for ln, st in _statements(sf.text.splitlines())
+                 if st.strip() and not comment_re.match(st.strip())]
+        heads = [k for k, (_, st) in enumerate(stmts) if spec.func_start.search(st) and not CONTROL.match(st)]
+        for n, k in enumerate(heads):
+            parsed = _parse_funcdef(stmts[k][1], sf.language)
+            if parsed is None or len(parsed[0]) < 4:
+                continue
+            end = heads[n + 1] if n + 1 < len(heads) else len(stmts)
+            if end - k <= 60:
+                defs.setdefault((sf.language, parsed[0]), []).append((spec, stmts[k + 1:end]))
+    found: dict[str, set[str]] = {}
+    for _ in range(3):  # a helper that returns another helper's result is found on the next round
+        grew = False
+        for (lang, name), ds in defs.items():
+            if len(ds) != 1 or name in found.get(lang, set()):
+                continue
+            spec, body = ds[0]
+            sources = spec.sources
+            if found.get(lang):
+                sources = re.compile(sources.pattern + "|" + _helper_rx(found[lang]).pattern)
+            assigned = {m.group(1) for _, st in body if (m := re.match(rf"\s*(?:var\s+)?({IDENT})\s*:?=(?!=)\s*(.+)", st))
+                        and sources.search(m.group(2))}
+            for _, st in body:
+                rm = _RETURN.match(st)
+                if rm is None:
+                    continue
+                expr = rm.group(1)
+                if (sources.search(expr) or (re.fullmatch(IDENT, expr.strip()) and expr.strip() in assigned)) \
+                        and _sanitizer_classes(expr, spec) != _NUM:
+                    found.setdefault(lang, set()).add(name)
+                    grew = True
+                    break
+        if not grew:
+            break
+    return found
+
+
+def _helper_rx(names: set[str]) -> re.Pattern[str]:
+    return re.compile(r"\b(?:" + "|".join(re.escape(n) for n in sorted(names)) + r")\s*\(")
 
 
 def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: None

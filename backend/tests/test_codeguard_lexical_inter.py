@@ -518,3 +518,55 @@ def test_csharp_stored_property_read_is_a_second_order_source() -> None:
              SourceFile("src/Job.cs", "csharp", CS_READ, len(CS_READ))]
     got = [(f.extra["vuln_class"], f.path, f.line, f.extra["source_kind"]) for f in analyze(files)]
     assert got == [("sql_injection", "src/Job.cs", 3, "stored")], got
+
+
+def _go(*sources: tuple[str, str]) -> list[tuple[str, str, int]]:
+    from app.codeguard.model import SourceFile
+
+    files = [SourceFile(path, "go", code, len(code)) for path, code in sources]
+    return sorted((f.extra["vuln_class"], f.path, f.line) for f in analyze(files))
+
+
+GO_LDAP = """package main
+
+func handleItem(w http.ResponseWriter, r *http.Request) {
+	r.ParseForm()
+	var cn string
+	if val, ok := r.Form["cn"]; ok {
+		cn = val[0]
+	}
+	filter := fmt.Sprintf("(cn=%s)", cn)
+	res, _ := conn.Search(ldap.NewSearchRequest("dc=x", 2, 0, 0, 0, false, filter, nil, nil))
+	fmt.Fprintf(w, "<p>%d</p>", len(res.Entries))
+	safe := fmt.Sprintf("(cn=%s)", ldap.EscapeFilter(cn))
+	conn.Search(ldap.NewSearchRequest("dc=x", 2, 0, 0, 0, false, safe, nil, nil))
+}
+"""
+
+
+def test_go_if_init_assignment_ldap_sink_escape_and_len() -> None:
+    assert _go(("main.go", GO_LDAP)) == [("ldap_injection", "main.go", 10)]
+
+
+def test_helper_that_returns_request_data_is_a_source_in_other_files() -> None:
+    helper = """package common
+
+func GetUserInput(r *http.Request) string {
+	return r.URL.Query().Get("input")
+}
+
+func Wrapper(r *http.Request) string {
+	return GetUserInput(r)
+}
+"""
+    use = """package main
+
+func run(w http.ResponseWriter, r *http.Request) {
+	in := common.Wrapper(r)
+	exec.Command("sh", "-c", in).Run()
+}
+"""
+    assert _go(("common/in.go", helper), ("main.go", use)) == [("command_injection", "main.go", 5)]
+    # a helper that sanitises its result is not a source
+    clean = helper.replace('return r.URL.Query().Get("input")', 'return uuid.MustParse(r.URL.Query().Get("input")).String()')
+    assert _go(("common/in.go", clean), ("main.go", use)) == []
