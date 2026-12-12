@@ -464,3 +464,52 @@ def test_express_handler_that_rejects_a_missing_session_counts_as_authentication
         assert "rejects the request" in by[route].auth_evidence
     for route in ("GET /peek", "GET /soft", "GET /free"):
         assert by[route].auth == "none-detected", (route, by[route].auth_evidence)
+
+
+DJANGO_URLS = """
+    from django.conf.urls import include, url
+    urlpatterns = [url(r'^app/', include('proj.app_urls'))]
+"""
+DJANGO_APP_URLS = """
+    from django.conf.urls import url
+    from proj import views
+    urlpatterns = [
+        url(r'^(?P<project_id>\\d+)/edit/$', views.edit),
+        url(r'^list/$', views.listing),
+        url(r'^guarded/$', views.guarded),
+        url(r'^early/$', views.early),
+        url(r'^flag/$', views.flag),
+    ]
+"""
+DJANGO_VIEWS = """
+    def edit(request, project_id):
+        return render(request, 'x.html')
+    def listing(request):
+        return render(request, 'y.html')
+    def guarded(request):
+        user = request.user
+        if user.is_authenticated():
+            return render(request, 'z.html')
+        return redirect('/login/')
+    def early(request):
+        if not request.user.is_authenticated:
+            return HttpResponse(status=401)
+        return render(request, 'w.html')
+    def flag(request):
+        logged_in = True
+        if not request.user.is_authenticated():
+            logged_in = False
+        return render(request, 'v.html', {'logged_in': logged_in})
+"""
+
+
+def test_django_route_templates_and_in_view_authentication() -> None:
+    eps, _ = run(proj__urls_dot_py=DJANGO_URLS, proj__app_urls_dot_py=DJANGO_APP_URLS, proj__views_dot_py=DJANGO_VIEWS)
+    by = {e.path: e for e in eps}
+    assert "/app/{project_id}/edit/" in by or "/app/{project_id}/edit" in by, sorted(by)
+    for path in ("/app/guarded/", "/app/early/"):
+        e = by.get(path) or by.get(path.rstrip("/"))
+        assert e is not None and e.auth == "required", (path, sorted(by))
+    for path in ("/app/list/", "/app/flag/"):
+        e = by.get(path) or by.get(path.rstrip("/"))
+        assert e is not None and e.auth == "none-detected", (path, e and e.auth_evidence)

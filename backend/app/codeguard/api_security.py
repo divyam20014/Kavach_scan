@@ -112,6 +112,68 @@ def _brace_region(lines: list[str], start: int, limit: int = 150) -> str:
 
 # ----------------------------------------------------------------------------------- Python
 
+def _django_pattern(pat: str) -> str:
+    """A Django URL pattern as a route template: named groups and `<int:id>` converters become `{id}`, anchors and
+    regex escapes are dropped."""
+    pat = re.sub(r"\(\?P<(\w+)>(?:[^()]|\([^()]*\))*\)", r"{\1}", pat.strip())
+    pat = re.sub(r"<(?:\w+:)?(\w+)>", r"{\1}", pat)
+    pat = pat.lstrip("^").rstrip("$").replace("\\/", "/").replace("\\.", ".").replace("/?", "")
+    return pat
+
+
+def _auth_subject_names(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """Names that stand for the request's user: `request.user`, `current_user`, `g.user` and variables assigned from them."""
+    names = {"request.user", "current_user", "g.user", "self.request.user"}
+    for st in ast.walk(fn):
+        if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name) \
+                and ast.unparse(st.value) in names:
+            names.add(st.targets[0].id)
+    return names
+
+
+def _py_session_enforced(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    """Evidence when a view checks `<user>.is_authenticated` and REJECTS (return/raise/abort) when it is false:
+    `if not user.is_authenticated: return ...`, `if user.is_authenticated: ... else: return ...`, or `if
+    user.is_authenticated: ...` followed only by a final return/raise. Reading the flag without rejecting is not evidence."""
+    subjects = _auth_subject_names(fn)
+
+    def is_auth(e: ast.expr) -> bool:
+        if isinstance(e, ast.Call):
+            e = e.func
+        return isinstance(e, ast.Attribute) and e.attr == "is_authenticated" and ast.unparse(e.value) in subjects
+
+    def rejects(stmts: list[ast.stmt]) -> bool:
+        if not stmts:
+            return False
+        last = stmts[-1]
+        if isinstance(last, (ast.Return, ast.Raise)):
+            return True
+        return isinstance(last, ast.Expr) and isinstance(last.value, ast.Call) and _dotted(last.value.func).endswith("abort")
+
+    def scan(stmts: list[ast.stmt]) -> bool:
+        for i, st in enumerate(stmts):
+            if not isinstance(st, ast.If):
+                continue
+            t = st.test
+            if isinstance(t, ast.UnaryOp) and isinstance(t.op, ast.Not) and is_auth(t.operand) and rejects(st.body):
+                return True
+            if is_auth(t):
+                after = stmts[i + 1:]
+                if st.orelse and rejects(st.orelse):
+                    return True
+                if not st.orelse and after and len(after) <= 2 and rejects(after) \
+                        and all(isinstance(x, (ast.Return, ast.Raise)) for x in after):
+                    return True
+        return False
+
+    for node in ast.walk(fn):
+        for field_name in ("body", "orelse"):
+            block = getattr(node, field_name, None)
+            if isinstance(block, list) and block and isinstance(block[0], ast.stmt) and scan(block):
+                return "handler rejects unauthenticated requests (is_authenticated check)"
+    return ""
+
+
 class _PyAnalyzer:
     def __init__(self, files: list[SourceFile]) -> None:
         self.files = files
@@ -225,10 +287,17 @@ class _PyAnalyzer:
                                 self.global_auth.append("DRF DEFAULT_PERMISSION_CLASSES")
                             if "AllowAny" in txt:
                                 self.drf_default_open = True
+        includes: dict[str, str] = {}
         for sf in self.files:
             if sf.path.endswith("urls.py"):
+                for m in re.finditer(r"(?:path|re_path|url)\(\s*r?['\"]([^'\"]*)['\"]\s*,\s*include\(\s*['\"]([\w.]+)['\"]", sf.text):
+                    includes[m.group(2).split(".")[-1]] = _django_pattern(m.group(1))
+        for sf in self.files:
+            if sf.path.endswith("urls.py"):
+                stem = sf.path.rsplit("/", 1)[-1][:-3]
                 for m in re.finditer(r"(?:path|re_path|url)\(\s*r?['\"]([^'\"]*)['\"]\s*,\s*([\w.]+)", sf.text):
-                    self.django_paths[m.group(2).split(".")[-1]] = "/" + m.group(1).lstrip("^").rstrip("$")
+                    if m.group(2) != "include":
+                        self.django_paths[m.group(2).split(".")[-1]] = _join_path(includes.get(stem, ""), "/" + _django_pattern(m.group(1)).lstrip("/"))
 
     # ---- endpoint extraction
     def routes(self) -> list[_Route]:
@@ -384,6 +453,10 @@ class _PyAnalyzer:
                         # the authenticated principal is injected; is it *used*?
                         if re.search(rf"\b{re.escape(name)}\b", re.sub(r"def .*?:\n", "", body, count=1)):
                             r.owner_evidence = f"authenticated principal '{name}' used in handler"
+        if not r.auth_evidence and not r.public_evidence:
+            ev_in_body = _py_session_enforced(fn)
+            if ev_in_body:
+                r.auth_evidence.append(ev_in_body)
         if not r.auth_evidence and not r.public_evidence:
             r.auth_evidence.extend(self.global_auth[:1] if self.global_auth else [])
         # role / ownership evidence inside the body

@@ -121,6 +121,30 @@ VULN_CLASSES: dict[str, dict[str, Any]] = {
 }
 
 
+_LOCAL_PATH_START = re.compile(r"/[^/\\%{}]")
+
+
+def _fixed_local_prefix(expr: ast.AST) -> bool:
+    """True when a redirect target starts with a literal local path (`'/app/' + x`, `f'/app/{x}'`, `'/app/%s' % x`):
+    whatever the variable part holds, the host stays this site. A bare `'/'` or `'//'` prefix does not count, because
+    `'/' + '/evil.com'` is a protocol-relative URL."""
+    first: str | None = None
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, (ast.Add, ast.Mod)):
+        node: ast.AST = expr
+        while isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            node = node.left
+        if isinstance(expr.op, ast.Mod):
+            node = expr.left
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            first = node.value
+    elif isinstance(expr, ast.JoinedStr) and expr.values and isinstance(expr.values[0], ast.Constant):
+        first = str(expr.values[0].value)
+    elif isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute) and expr.func.attr == "format" \
+            and isinstance(expr.func.value, ast.Constant) and isinstance(expr.func.value.value, str):
+        first = expr.func.value.value
+    return first is not None and _LOCAL_PATH_START.match(first) is not None
+
+
 @dataclass(frozen=True)
 class SinkSpec:
     vuln: str
@@ -691,6 +715,8 @@ class FunctionAnalyzer:
                 if t is None or spec.vuln in t.sanitized:
                     continue
                 if spec.vuln == "sql_injection" and spec.args == (0,) and self._is_safe_sql_text(expr):
+                    continue
+                if spec.vuln == "open_redirect" and _fixed_local_prefix(expr):
                     continue
                 sink_step = self.step(node, "sink", f"{spec.desc}: {raw}() receives tainted {label}")
                 hit = Hit(spec.vuln, spec.desc, self.ctx.sf.path, node.lineno, self.ctx.code(node.lineno),

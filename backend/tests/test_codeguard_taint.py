@@ -309,3 +309,13 @@ def test_pillow_imagemath_eval_and_xml_parsers_with_entities_are_sinks() -> None
     sax_default = ("from flask import request\nfrom xml.dom.pulldom import parseString\ndef f():\n"
                    "    return parseString(request.data.decode())\n")
     assert classes(run(sax_default)[0]) == []
+
+
+def test_redirect_to_a_fixed_local_path_is_not_an_open_redirect() -> None:
+    def flows(target: str) -> list[str]:
+        return classes(run(f"from django.shortcuts import redirect\ndef v(request, pid):\n    return redirect({target})\n")[0])
+
+    for safe in ("'/app/' + pid", "f'/app/{pid}/'", "'/app/%s/' % pid", "'/app/{}'.format(pid)"):
+        assert flows(safe) == [], safe
+    for unsafe in ("'/' + pid", "pid", "'//' + pid", "f'/{pid}'", "'http://x/' + pid"):
+        assert flows(unsafe) == ["open_redirect"], unsafe
