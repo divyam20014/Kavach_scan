@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from app.codeguard.model import EngineFinding, SourceFile, TraceStep
 from app.codeguard.taint_python import VULN_CLASSES
@@ -48,9 +48,13 @@ class LangSpec:
     copy_calls: re.Pattern[str] | None = None
     # Kotlin/Scala: `"... $name"` interpolates a variable without braces.
     interp: bool = False
+    # Archive entry names (`entry.getName()`): attacker-controlled, but only a path-traversal source (zip-slip).
+    archive: re.Pattern[str] | None = None
 
 
 _NUM = frozenset(VULN_CLASSES)
+# an archive entry name is only dangerous as a path (zip-slip); every other class is treated as already handled
+_ARCHIVE_SAFE = _NUM - {"path_traversal"}
 
 JS = LangSpec(
     sources=_c(r"\b(req|request|ctx\.request)\.(query|body|params|headers|cookies|files|file|url|originalUrl|hostname)\b"
@@ -99,7 +103,11 @@ JS = LangSpec(
 
 JAVA = LangSpec(
     sources=_c(r"\b(request|req)\.(getParameter|getParameterValues|getHeader|getCookies|getQueryString|getInputStream|"
-               r"getReader|getRequestURI|getRequestURL|getPathInfo|getParameterMap)\s*\(|\bgetPart\s*\("),
+               r"getReader|getRequestURI|getRequestURL|getPathInfo|getParameterMap)\s*\(|\bgetPart\s*\("
+               # JWT header values the token's sender chooses: `header.get("kid")`, `getHeaderClaim("jku")`
+               r"|\bheader\.get\(\s*\"(?:kid|jku|x5u)\"\s*\)|\.getHeaderClaim\(\s*\"(?:kid|jku|x5u)\"\s*\)|"
+               r"\.getHeaderParam\(\s*\"(?:kid|jku|x5u)\"\s*\)|\.getKeyId\s*\(\s*\)"),
+    archive=_c(r"\b\w*(?:[eE]ntry|ze)\.getName\s*\(\s*\)"),
     sinks=(
         LexSink("sql_injection", _c(r"(?<!super)(?<!this)\.(execute|executeQuery|executeUpdate|executeLargeUpdate|createQuery|"
                                     r"createNativeQuery|prepareStatement|queryForObject|queryForList|queryForMap|query|update|"
@@ -143,6 +151,7 @@ CSHARP = LangSpec(
                r"\bRequest\[\s*\"|"
                # ASP.NET WebForms server controls named by their usual prefix: txtUser.Text, ddlItems.SelectedItem.Value
                r"\b(?:txt|tb|ddl|lst|hdn|hf|cbo|rbl|chk)[A-Z]\w*\.(?:Text|Value|SelectedValue|SelectedItem\.(?:Value|Text))\b"),
+    archive=_c(r"\b\w*(?:[eE]ntry|ze)\.FullName\b"),
     sinks=(
         LexSink("sql_injection", _c(r"new\s+\w*(?:Sql|Npgsql|MySql|Oracle|SQLite|Sqlite|OleDb|Odbc|SqlCe)\w*(?:Command|DataAdapter)\s*\(|"
                                     r"\bMySqlHelper\.Execute\w*\s*\(|\.(ExecuteSqlRaw|ExecuteSqlCommand|FromSqlRaw|"
@@ -592,6 +601,21 @@ class _Var:
     code: str
 
 
+_ARCHIVE_DECL = re.compile(r"\b(?:Zip|Jar|TarArchive|ZipArchive|Archive|Tar|SevenZArchive)Entry\s+(\w+)")
+
+
+def _with_archive_vars(spec: LangSpec, text: str) -> LangSpec:
+    """Extend the archive-entry pattern with the variables this file declares as entries (`ZipEntry e` -> `e.getName()`)."""
+    if spec.archive is None:
+        return spec
+    names = sorted(set(_ARCHIVE_DECL.findall(text)))
+    if not names:
+        return spec
+    alt = "|".join(re.escape(n) for n in names)
+    member = r"getName\s*\(\s*\)" if "getName" in spec.archive.pattern else r"FullName\b"
+    return replace(spec, archive=re.compile(spec.archive.pattern + rf"|\b(?:{alt})\.{member}"))
+
+
 def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] = (),
                   inter: _Inter | None = None) -> list[EngineFinding]:
     """Intraprocedural pass over one file.
@@ -602,6 +626,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
     findings: list[EngineFinding] = []
     lines = sf.text.splitlines()
     env: dict[str, _Var] = {}
+    spec = _with_archive_vars(spec, sf.text)
+    guarded: dict[str, str] = {}  # `typeof req.body.id` checked as a string -> alias standing for that value
     pending_annotations = ""
     seen: set[tuple[str, int]] = set()
     comment_re = re.compile(r"^\s*(//|#|\*|/\*)")
@@ -618,6 +644,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             is_func = False
         if is_func:
             env = {}
+            guarded = {}
             if spec.param_sources is not None:
                 _seed_params(spec, sf, lineno, pending_annotations + " " + stmt, env)
             for pname in seed_params:
@@ -630,12 +657,17 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
         elif not is_func and raw:
             pending_annotations = "" if not raw.startswith(("@", "[")) else pending_annotations
 
+        if sf.language in ("javascript", "typescript"):
+            stmt = _apply_type_guards(stmt, lineno, raw, env, guarded)
         # does the statement carry taint?
         src_m = spec.sources.search(stmt)
+        arch_m = spec.archive.search(stmt) if spec.archive is not None and not src_m else None
         tainted_here = _tainted_vars(stmt, env, spec.interp)
         rhs_taint: _Var | None = None
         if src_m:
             rhs_taint = _Var(src_m.group(0), lineno, frozenset(), raw)
+        elif arch_m:
+            rhs_taint = _Var(f"archive entry name {arch_m.group(0)}", lineno, _ARCHIVE_SAFE, raw)
         elif tainted_here:
             rhs_taint = min(tainted_here.values(), key=lambda v: len(v.sanitized))
         # sinks (checked before assignment so `x = sink(x)` still reports)
@@ -697,6 +729,29 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                 for n in lhs_names:
                     env.pop(n, None)
     return findings
+
+
+_TYPE_GUARD = re.compile(r"\btypeof\s+([\w$]+(?:\.[\w$]+)*)\s*(?:!==|!=|===|==)\s*['\"]string['\"]")
+
+
+def _apply_type_guards(stmt: str, lineno: int, raw: str, env: dict[str, _Var], guarded: dict[str, str]) -> str:
+    """`if (typeof req.body.id !== 'string') return` (or the positive form) rules out an operator object such as
+    `{ $ne: 1 }`, so the value no longer injects into a NoSQL filter; it stays tainted for every other class. The guarded
+    expression is swapped for an alias variable that carries exactly that sanitisation."""
+    for m in _TYPE_GUARD.finditer(stmt):
+        expr = m.group(1)
+        if expr in env:
+            v = env[expr]
+            env[expr] = _Var(v.origin, v.line, v.sanitized | {"nosql_injection"}, v.code)
+        elif "." in expr and expr not in guarded:
+            guarded[expr] = f"__guarded{len(guarded)}"
+    if "typeof" in stmt:
+        return stmt
+    for expr, alias in guarded.items():
+        if expr in stmt:
+            stmt = re.sub(rf"(?<![\w$.]){re.escape(expr)}(?![\w$])", alias, stmt)
+            env[alias] = _Var(expr, lineno, frozenset({"nosql_injection"}), raw)
+    return stmt
 
 
 _BRANCH_HEAD = re.compile(r"(?:\}\s*)?(?:else\b|if\b|for\b|foreach\b|while\b|case\b|default\b)")
@@ -856,6 +911,8 @@ def _taint_in(text: str, spec: LangSpec, env: dict[str, _Var]) -> _Var | None:
     m = spec.sources.search(text)
     if m:
         found.append(_Var(m.group(0), 0, frozenset(), text.strip()))
+    elif spec.archive is not None and (am := spec.archive.search(text)):
+        found.append(_Var(f"archive entry name {am.group(0)}", 0, _ARCHIVE_SAFE, text.strip()))
     var_hay = _strip_literal_text(text) if spec.interp else text
     for v, t in env.items():
         if _var_regex(v, spec.interp).search(var_hay):

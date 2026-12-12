@@ -404,3 +404,50 @@ def test_conditional_reassignment_to_a_constant_does_not_make_the_value_safe() -
     assert [c for c, _, _ in _cs(page)] == ["open_redirect"]
     straight = page.replace("        if (url == null)\n            url = \"/home\";\n", "        url = \"/home\";\n")
     assert _cs(straight) == []
+
+
+def test_java_zip_entry_names_are_a_path_source_only() -> None:
+    code = """class Z0 {
+  public void unzip(ZipInputStream in, Statement st) {
+    ZipEntry e = in.getNextEntry();
+    File f = new File(dir, e.getName());
+    st.execute("DELETE FROM t WHERE n = '" + e.getName() + "'");
+  }
+}
+"""
+    assert [(c, ln) for c, _, ln in _java(code)] == [("path_traversal", 4)]
+
+
+def test_java_jwt_header_values_reach_sql_and_url_sinks() -> None:
+    code = """class J0 {
+  public byte[] resolve(JwsHeader header, Statement st) throws Exception {
+    final String kid = (String) header.get("kid");
+    st.executeQuery("SELECT key FROM keys WHERE id = '" + kid + "'");
+    var jku = decoded.getHeaderClaim("jku");
+    new URL(jku.asString());
+    return null;
+  }
+}
+"""
+    assert [(c, ln) for c, _, ln in _java(code)] == [("sql_injection", 4), ("ssrf", 6)]
+
+
+def _js(code: str) -> list[tuple[str, int]]:
+    from app.codeguard.model import SourceFile
+
+    return sorted((f.extra["vuln_class"], f.line) for f in analyze([SourceFile("src/r.ts", "typescript", code, len(code))]))
+
+
+def test_string_type_guard_clears_nosql_injection_but_not_other_classes() -> None:
+    guarded = """app.post('/r', (req, res) => {
+  if (typeof req.body.id !== 'string') {
+    res.status(400).send()
+    return
+  }
+  db.reviews.update({ _id: req.body.id }, { $set: { m: 1 } })
+  db.query("SELECT * FROM t WHERE i = '" + req.body.id + "'")
+})
+"""
+    assert _js(guarded) == [("sql_injection", 7)]
+    unguarded = guarded.replace("typeof req.body.id !== 'string'", "!req.body.id")
+    assert [c for c, _ in _js(unguarded)] == ["nosql_injection", "sql_injection"]

@@ -611,6 +611,12 @@ class FunctionAnalyzer:
         # sources via call
         if resolved in ("input", "builtins.input"):
             return Taint("cli", "input()", (self.step(node, "source", "interactive input()"),))
+        if resolved.endswith("get_unverified_header"):  # `kid` / `jku` come from the token's sender
+            return Taint("http", "JWT header", (self.step(node, "source", "unverified JWT header"),))
+        if isinstance(node.func, ast.Attribute) and node.func.attr in ("namelist", "getnames") and not node.args:
+            # archive member names are attacker-chosen, but only dangerous as a path (zip-slip)
+            return Taint("external", f"archive member names ({raw})", (self.step(node, "source", "archive member names"),),
+                         frozenset(VULN_CLASSES) - {"path_traversal"})
         if resolved in ("os.getenv", "os.environ.get"):
             return Taint("env", resolved, (self.step(node, "source", f"environment read {resolved}()"),))
         if re.fullmatch(r"requests\.(get|post|put|request)|httpx\.(get|post|put|request)|urllib\.request\.urlopen",

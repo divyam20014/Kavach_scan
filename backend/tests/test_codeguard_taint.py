@@ -373,3 +373,24 @@ def test_stored_values_are_a_source_only_when_request_data_is_written_to_that_fi
             user = User.objects.get(pk=1)
             return HttpResponse(user.bio)
     """)[0]) == []
+
+
+def test_archive_member_names_are_a_path_source_and_jwt_header_is_a_source() -> None:
+    from app.codeguard.model import SourceFile
+    from app.codeguard.taint_python import analyze
+
+    code = """import zipfile, os, jwt
+
+def unzip(path, db):
+    dest = "/srv/out"
+    zf = zipfile.ZipFile(path)
+    for name in zf.namelist():
+        out = open(os.path.join(dest, name), "wb")
+        db.execute("DELETE FROM t WHERE n = '" + name + "'")
+
+def key(token, db):
+    kid = jwt.get_unverified_header(token)["kid"]
+    db.execute("SELECT k FROM keys WHERE id = '" + kid + "'")
+"""
+    got = sorted((f.extra["vuln_class"], f.line) for f in analyze([SourceFile("a.py", "python", code, len(code))])[0])
+    assert got == [("path_traversal", 7), ("sql_injection", 12)], got
