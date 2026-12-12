@@ -344,3 +344,63 @@ def test_java_crypto_update_is_not_a_sql_sink() -> None:
 }
 """
     assert _java(code) == []
+
+
+def _cs(*sources: str) -> list[tuple[str, str, int]]:
+    import re
+
+    from app.codeguard.model import SourceFile
+
+    files = [SourceFile(f"src/{re.search(r'(?:class|interface) (\w+)', s).group(1)}.cs", "csharp", s, len(s)) for s in sources]  # type: ignore[union-attr]
+    return sorted((f.extra["vuln_class"], f.path, f.line) for f in analyze(files))
+
+
+CS_IFACE = """public interface IDb {
+    bool Login(string email);
+}
+"""
+CS_IMPL_A = """public class MyDb : IDb {
+    public bool Login(string email) {
+        string sql = "select * from users where email = '" + email + "'";
+        var da = new MySqlDataAdapter(sql, conn);
+        return true;
+    }
+}
+"""
+CS_IMPL_B = """public class LiteDb : IDb {
+    public bool Login(string email) {
+        var cmd = new SQLiteCommand("select * from users where email = '" + email + "'", conn);
+        return true;
+    }
+}
+"""
+CS_PAGE = """public partial class LoginPage : Page {
+    IDb du = Settings.Provider;
+    protected void Go(object sender, EventArgs e) {
+        string email = txtUserName.Text;
+        du.Login(email);
+    }
+}
+"""
+
+
+def test_csharp_webforms_controls_are_sources_and_interface_calls_reach_every_implementation() -> None:
+    found = _cs(CS_IFACE, CS_IMPL_A, CS_IMPL_B, CS_PAGE)
+    assert [(c, p) for c, p, _ in found] == [("sql_injection", "src/LiteDb.cs"), ("sql_injection", "src/MyDb.cs")], found
+    # a call through a type that nothing in the project implements is not resolved
+    assert _cs(CS_IMPL_A, CS_IMPL_B, CS_PAGE.replace("IDb du", "ILogger du")) == []
+
+
+def test_conditional_reassignment_to_a_constant_does_not_make_the_value_safe() -> None:
+    page = """public partial class P : Page {
+    protected void Go(object sender, EventArgs e) {
+        string url = Request.QueryString["ReturnUrl"];
+        if (url == null)
+            url = "/home";
+        Response.Redirect(url);
+    }
+}
+"""
+    assert [c for c, _, _ in _cs(page)] == ["open_redirect"]
+    straight = page.replace("        if (url == null)\n            url = \"/home\";\n", "        url = \"/home\";\n")
+    assert _cs(straight) == []

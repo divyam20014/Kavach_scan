@@ -140,9 +140,12 @@ JAVA = LangSpec(
 
 CSHARP = LangSpec(
     sources=_c(r"\bRequest\.(Query|Form|Headers|Cookies|QueryString|Params|Path|Body|RouteValues)\b|\bHttpContext\.Request\.\w+|"
-               r"\bRequest\[\s*\""),
+               r"\bRequest\[\s*\"|"
+               # ASP.NET WebForms server controls named by their usual prefix: txtUser.Text, ddlItems.SelectedItem.Value
+               r"\b(?:txt|tb|ddl|lst|hdn|hf|cbo|rbl|chk)[A-Z]\w*\.(?:Text|Value|SelectedValue|SelectedItem\.(?:Value|Text))\b"),
     sinks=(
-        LexSink("sql_injection", _c(r"new\s+(Sql|Npgsql|MySql|Oracle|Sqlite)Command\s*\(|\.(ExecuteSqlRaw|ExecuteSqlCommand|FromSqlRaw|"
+        LexSink("sql_injection", _c(r"new\s+\w*(?:Sql|Npgsql|MySql|Oracle|SQLite|Sqlite|OleDb|Odbc|SqlCe)\w*(?:Command|DataAdapter)\s*\(|"
+                                    r"\bMySqlHelper\.Execute\w*\s*\(|\.(ExecuteSqlRaw|ExecuteSqlCommand|FromSqlRaw|"
                                     r"SqlQuery|ExecuteSqlRawAsync|Query|Execute|ExecuteScalar|QueryFirst\w*)\s*\(|CommandText\s*="),
                 "SQL execution", True),
         LexSink("command_injection", _c(r"Process\.Start\s*\(|new\s+ProcessStartInfo\s*\("), "process start"),
@@ -559,7 +562,7 @@ def _first_arg(text: str, start: int) -> tuple[str, str]:
 
 def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: None) -> list[EngineFinding]:
     out: list[EngineFinding] = []
-    inter = _Inter(_build_summaries(files, checkpoint))
+    inter = _Inter(_build_summaries(files, checkpoint), {f.path: f.text for f in files})
     for sf in files:
         spec = SPECS.get(sf.language)
         if spec is None:
@@ -690,10 +693,22 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                     t = _Var(t.origin, t.line, t.sanitized | san, t.code)
                 for n in lhs_names:
                     env[n] = _Var(t.origin, t.line, t.sanitized, raw if not t.code else t.code)
-            else:
+            elif not _under_branch(lines, lineno):
                 for n in lhs_names:
                     env.pop(n, None)
     return findings
+
+
+_BRANCH_HEAD = re.compile(r"(?:\}\s*)?(?:else\b|if\b|for\b|foreach\b|while\b|case\b|default\b)")
+
+
+def _under_branch(lines: list[str], lineno: int) -> bool:
+    """True when the statement at `lineno` sits directly under an if/else/loop/case head (`if (x == null) x = "d";`):
+    it runs only on some paths, so it does not make the variable safe for the code after it."""
+    k = lineno - 2
+    while k >= 0 and not lines[k].strip():
+        k -= 1
+    return k >= 0 and _BRANCH_HEAD.match(lines[k].strip()) is not None
 
 
 _REQ_KEYS = frozenset({"query", "body", "params", "headers", "cookies", "files", "file", "url", "originalUrl", "hostname"})
@@ -1054,8 +1069,9 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
     out: dict[tuple[str, ...], _FuncSummary] = {}
     # Round 1 sees only sinks inside each body; every further round also resolves calls with the
     # previous round's summaries, so a chain of N calls needs N rounds. Stop when nothing changes.
+    texts = {sf.path: sf.text for sf in files}
     for _round in range(MAX_CALL_DEPTH):
-        inter = _Inter(out) if out else None
+        inter = _Inter(out, texts) if out else None
         nxt: dict[tuple[str, ...], _FuncSummary] = {}
         for ukey, (sf, spec, lines, lineno, end, params) in unique.items():
             language, name = ukey[0], ukey[1]
@@ -1085,8 +1101,10 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
 
 
 class _Inter:
-    def __init__(self, summaries: dict[tuple[str, ...], _FuncSummary]) -> None:
+    def __init__(self, summaries: dict[tuple[str, ...], _FuncSummary], texts: dict[str, str] | None = None) -> None:
         self.summaries = summaries
+        self._texts = texts or {}
+        self._supers_cache: dict[str, frozenset[str]] = {}
         self._visible_cache: dict[tuple[str, str], bool] = {}
         # (language, name, file stem) -> [(parameter count or None, summary)], for calls through a typed receiver
         self._by_type: dict[tuple[str, str, str], list[tuple[int | None, _FuncSummary]]] = {}
@@ -1126,6 +1144,32 @@ class _Inter:
         tm = re.search(rf"\b([A-Z]\w*)(?:<[^>]*>)?\s+{re.escape(recv)}\b\s*[;=,)]", sf.text)
         return tm.group(1) if tm else ""
 
+    def _supers(self, path: str) -> frozenset[str]:
+        """Names a file's classes extend or implement (`class A : IRepo, Base`, `implements X`)."""
+        if path not in self._supers_cache:
+            text = self._texts.get(path, "")
+            names: set[str] = set()
+            for m in re.finditer(r"\b(?:class|struct|record)\s+\w+(?:<[^<>]*>)?\s*(?::|\bextends\b|\bimplements\b)\s*([^{;]+)", text):
+                names.update(re.findall(r"[A-Za-z_]\w*", re.sub(r"<[^<>]*>", "", m.group(1))))
+            self._supers_cache[path] = frozenset(names)
+        return self._supers_cache[path]
+
+    def _implementations(self, sf: SourceFile, before: str, name: str, nargs: int) -> list[_FuncSummary]:
+        """A call through a receiver declared as an interface or base class defined in several files: every
+        implementing file's summary of that method (`IDbProvider du; du.Login(x)` -> MySqlDbProvider.Login, ...)."""
+        typ = self._receiver_type(sf, before)
+        if not typ:
+            return []
+        out: list[_FuncSummary] = []
+        for key, summ in self.summaries.items():
+            if key[:2] != (sf.language, name) or len(key) < 3:
+                continue
+            if len(key) == 4 and int(key[3]) != nargs:
+                continue
+            if typ in self._supers(summ.path):
+                out.append(summ)
+        return out
+
     def _resolve(self, sf: SourceFile, before: str, name: str, nargs: int) -> _FuncSummary | None:
         lang = sf.language
         summ = self.summaries.get((lang, name)) or self.summaries.get((lang, name, sf.path)) \
@@ -1146,23 +1190,24 @@ class _Inter:
         for m in re.finditer(r"(?<![@\w$])([A-Za-z_]\w*)\s*\(", stmt):
             _, allargs = _first_arg(stmt, m.end() - 1)
             args = _split_top(allargs)
-            summ = self._resolve(sf, stmt[:m.start()], m.group(1), len(args))
-            if summ is None:
-                continue
-            for i, arg in enumerate(args):
-                named = re.match(r"\s*([A-Za-z_]\w*)\s*[:=](?![=:])", arg)
-                if named and named.group(1) in summ.params:
-                    pname, expr = named.group(1), arg[named.end():]
-                elif i < len(summ.params):
-                    pname, expr = summ.params[i], arg
-                else:
-                    continue
-                t = _taint_in(expr, spec, env)
-                if t is None:
-                    continue
-                for r in summ.reach.get(pname, ()):
-                    if r.vuln not in t.sanitized:
-                        out.append(_finding_inter(sf, summ, pname, r, t, lineno, raw))
+            one = self._resolve(sf, stmt[:m.start()], m.group(1), len(args))
+            targets = [one] if one is not None else (
+                self._implementations(sf, stmt[:m.start()], m.group(1), len(args)) if sf.language in ("java", "csharp", "kotlin") else [])
+            for summ in targets:
+                for i, arg in enumerate(args):
+                    named = re.match(r"\s*([A-Za-z_]\w*)\s*[:=](?![=:])", arg)
+                    if named and named.group(1) in summ.params:
+                        pname, expr = named.group(1), arg[named.end():]
+                    elif i < len(summ.params):
+                        pname, expr = summ.params[i], arg
+                    else:
+                        continue
+                    t = _taint_in(expr, spec, env)
+                    if t is None:
+                        continue
+                    for r in summ.reach.get(pname, ()):
+                        if r.vuln not in t.sanitized:
+                            out.append(_finding_inter(sf, summ, pname, r, t, lineno, raw))
         return out
 
 
