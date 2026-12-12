@@ -394,3 +394,28 @@ def key(token, db):
 """
     got = sorted((f.extra["vuln_class"], f.line) for f in analyze([SourceFile("a.py", "python", code, len(code))])[0])
     assert got == [("path_traversal", 7), ("sql_injection", 12)], got
+
+
+def test_mass_assignment_from_request_mapping() -> None:
+    findings, _ = run("""
+        from rest_framework.views import APIView
+        class V(APIView):
+            def post(self, request):
+                User.objects.create(**request.data)
+                User(**request.POST.dict())
+                User.objects.create(name=request.data["name"])
+                User.objects.create(**{"name": request.data["name"]})
+                User.objects.filter(id=1).update(**request.data)
+    """)
+    assert [f.line for f in findings if f.extra["vuln_class"] == "mass_assignment"] == [5, 6, 9]
+
+
+def test_python2_file_is_analysed() -> None:
+    findings, warnings = run("""
+        import os
+        from flask import request
+        def view():
+            print "running"
+            os.system("ls " + request.args["d"])
+    """)
+    assert "command_injection" in classes(findings) and not warnings

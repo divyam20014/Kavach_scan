@@ -321,6 +321,73 @@ def test_laravel_string_and_invokable_handlers() -> None:
     assert by["/api/jobs"] != "MessageController@store"
 
 
+DJ_ROOT = """
+from django.urls import path, include
+urlpatterns = [
+    path("api/auth/", include("accounts.urls")),
+    path("api/banking/", include("banking.urls")),
+]
+"""
+DJ_ACCOUNTS_URLS = """
+from django.urls import path
+from rest_framework import routers
+from .views import RegisterView, MeView, UserViewSet
+router = routers.DefaultRouter()
+router.register(r'users', UserViewSet)
+urlpatterns = [
+    path("register/", RegisterView.as_view(), name="register"),
+    path("me/", csrf_exempt(MeView.as_view())),
+]
+urlpatterns += router.urls
+"""
+DJ_ACCOUNTS_VIEWS = """
+from rest_framework import generics, viewsets
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.views import APIView
+class RegisterView(generics.CreateAPIView):
+    permission_classes = [AllowAny]
+    serializer_class = RegisterSerializer
+class MeView(APIView):
+    permission_classes = [IsAuthenticated]
+    def get(self, request):
+        return Response({})
+class UserViewSet(viewsets.ModelViewSet):
+    permission_classes = [IsAuthenticated]
+    queryset = User.objects.all()
+    def perform_create(self, serializer):
+        serializer.save()
+"""
+DJ_BANKING_URLS = """
+from django.urls import path
+from .views import AccountView
+urlpatterns = [path("accounts/<int:account_id>/", AccountView.as_view())]
+"""
+DJ_BANKING_VIEWS = """
+from rest_framework.views import APIView
+class AccountView(APIView):
+    def get(self, request, account_id):
+        return Response({})
+"""
+
+
+def test_django_drf_routes_follow_includes_routers_and_generics() -> None:
+    eps, _ = run(config__urls_dot_py=DJ_ROOT, accounts__urls_dot_py=DJ_ACCOUNTS_URLS, accounts__views_dot_py=DJ_ACCOUNTS_VIEWS,
+                 banking__urls_dot_py=DJ_BANKING_URLS, banking__views_dot_py=DJ_BANKING_VIEWS)
+    got = {(e.method, e.path): e for e in eps}
+    assert got[("POST", "/api/auth/register")].auth == "public"
+    assert got[("GET", "/api/auth/me")].auth == "required"
+    assert ("GET", "/api/auth/users") in got and ("DELETE", "/api/auth/users/{pk}") in got
+    assert got[("POST", "/api/auth/users")].handler == "UserViewSet.perform_create"
+    assert ("GET", "/api/banking/accounts/{account_id}") in got
+
+
+def test_python2_source_is_parsed() -> None:
+    from app.codeguard.pyparse import parse_python
+
+    tree = parse_python("import os\ndef f(x):\n    print 'a', x\n    try:\n        pass\n    except OSError, e:\n        raise ValueError, 'bad'\n    return 0755\n")
+    assert tree.body[1].lineno == 2  # type: ignore[attr-defined]
+
+
 NEST_VULN = """
     import { Controller, Get, Param } from '@nestjs/common';
     @Controller('documents')

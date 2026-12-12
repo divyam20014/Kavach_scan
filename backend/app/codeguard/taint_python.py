@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.codeguard.model import EngineFinding, SourceFile, TraceStep
+from app.codeguard.pyparse import parse_python
 
 # --------------------------------------------------------------------------------- catalogue
 
@@ -274,7 +275,7 @@ PROPAGATING_METHODS = frozenset({
     "capitalize", "swapcase", "removeprefix", "removesuffix", "zfill", "ljust", "rjust", "center",
     "get", "getlist", "items", "values", "keys", "pop", "setdefault", "copy", "read", "readline",
     "readlines", "json", "text", "get_json", "getvalue", "append", "extend", "update", "expandtabs",
-    "decode_utf8", "resolve", "joinpath", "with_name", "with_suffix", "as_posix", "__str__",
+    "dict", "to_dict", "decode_utf8", "resolve", "joinpath", "with_name", "with_suffix", "as_posix", "__str__",
 })
 TAINTED_REQUEST_ATTRS = frozenset({
     "args", "form", "json", "values", "cookies", "headers", "data", "files", "GET", "POST", "body",
@@ -746,6 +747,7 @@ class FunctionAnalyzer:
         short = raw.split(".")[-1]
         recv_text = raw.rsplit(".", 1)[0] if "." in raw else ""
         recv_src = ast.unparse(node.func.value) if isinstance(node.func, ast.Attribute) else ""
+        self._check_mass_assignment(node, raw, short)
         for spec in SINKS:
             matched = False
             if spec.full is not None and (spec.full.fullmatch(resolved) or (
@@ -787,6 +789,28 @@ class FunctionAnalyzer:
                     self._record_param_hit(t.param, hit)
                 else:
                     self.hits.append(hit)
+
+    _MASS_WRITERS = frozenset({"create", "update", "get_or_create", "update_or_create", "bulk_create", "update_fields"})
+
+    def _check_mass_assignment(self, node: ast.Call, raw: str, short: str) -> None:
+        """`Model.objects.create(**request.data)`, `User(**request.POST.dict())`, `qs.update(**body)`: the client chooses every
+        field, including role, is_staff or owner. Only a `**` of a whole request-derived mapping counts (an explicit dict
+        or comprehension of chosen keys, and field-by-field keyword arguments, do not)."""
+        if not (short in self._MASS_WRITERS or short[:1].isupper()):
+            return
+        for kw in node.keywords:
+            if kw.arg is not None or isinstance(kw.value, (ast.Dict, ast.DictComp)):
+                continue
+            t = self.taint_of(kw.value)
+            if t is None or "mass_assignment" in t.sanitized or t.kind == "stored":
+                continue
+            sink_step = self.step(node, "sink", f"model write: {raw}() receives the whole request mapping as keyword arguments")
+            hit = Hit("mass_assignment", "model write", self.ctx.sf.path, node.lineno, self.ctx.code(node.lineno),
+                      t.extend(sink_step), self.fi.qual)
+            if t.kind == "param" and t.param:
+                self._record_param_hit(t.param, hit)
+            else:
+                self.hits.append(hit)
 
     def _is_safe_sql_text(self, expr: ast.AST) -> bool:
         return isinstance(expr, ast.Constant)
@@ -1055,7 +1079,7 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
     for sf in files:
         checkpoint()
         try:
-            tree = ast.parse(sf.text, filename=sf.path)
+            tree = parse_python(sf.text, filename=sf.path)
         except (SyntaxError, ValueError) as exc:
             warnings.append(f"{sf.path}: not parseable as Python ({exc.__class__.__name__}); skipped")
             continue

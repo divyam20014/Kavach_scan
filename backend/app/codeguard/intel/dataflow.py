@@ -23,6 +23,7 @@ from typing import Any
 from app.codeguard import taint_lexical as tl
 from app.codeguard.intel.policy import Category, Policy
 from app.codeguard.model import Endpoint, EngineFinding, SourceFile, TraceStep
+from app.codeguard.pyparse import parse_python
 
 RULES: dict[str, dict[str, Any]] = {
     "CG-DATA-001": {"title": "Sensitive data written to logs", "cwe": [532], "owasp": ["A09:2021-Security Logging and Monitoring Failures"],
@@ -601,7 +602,7 @@ def _py_models(tree: ast.Module, policy: Policy, models: dict[str, dict[str, str
 
 def _analyze_python(sf: SourceFile, policy: Policy, handlers: dict[str, Endpoint], models: dict[str, dict[str, str]], out: DataResult) -> None:
     try:
-        tree = ast.parse(sf.text)
+        tree = parse_python(sf.text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         out.warnings.append(f"{sf.path}: could not be parsed; sensitive-data flow skipped")
         return
@@ -816,7 +817,7 @@ def analyze(files: list[SourceFile], endpoints: list[Endpoint], policy: Policy,
     py = [f for f in files if f.language == "python"]
     for sf in py:  # models first so route handlers can see every declared model
         try:
-            _py_models(ast.parse(sf.text), policy, out.models)
+            _py_models(parse_python(sf.text), policy, out.models)
         except (SyntaxError, ValueError, RecursionError, MemoryError):
             continue
     for sf in files:

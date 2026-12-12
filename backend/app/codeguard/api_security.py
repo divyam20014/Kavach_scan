@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.codeguard.model import Endpoint, EngineFinding, SourceFile, TraceStep
+from app.codeguard.pyparse import parse_python
 
 AUTH_NAME = re.compile(
     r"(?i)(login_required|jwt_required|auth(enticat\w*|orized?|_required)?\b|current_user|get_user\b|get_current|verify_token|"
@@ -181,7 +182,7 @@ class _PyAnalyzer:
         self.funcs: dict[str, list[tuple[SourceFile, ast.FunctionDef | ast.AsyncFunctionDef]]] = {}
         for sf in files:
             try:
-                tree = ast.parse(sf.text)
+                tree = parse_python(sf.text)
             except (SyntaxError, ValueError, RecursionError):
                 continue
             self.trees[sf.path] = tree
@@ -196,6 +197,7 @@ class _PyAnalyzer:
         self.drf_default_auth = False
         self.drf_default_open = False
         self.django_paths: dict[str, str] = {}
+        self.django_detail: dict[str, str] = {}  # DRF viewset class -> its detail route (`/users/{pk}`)
         self._scan_config()
 
     def _is_auth_fn(self, name: str, depth: int = 0) -> bool:
@@ -287,17 +289,96 @@ class _PyAnalyzer:
                                 self.global_auth.append("DRF DEFAULT_PERMISSION_CLASSES")
                             if "AllowAny" in txt:
                                 self.drf_default_open = True
-        includes: dict[str, str] = {}
-        for sf in self.files:
-            if sf.path.endswith("urls.py"):
-                for m in re.finditer(r"(?:path|re_path|url)\(\s*r?['\"]([^'\"]*)['\"]\s*,\s*include\(\s*['\"]([\w.]+)['\"]", sf.text):
-                    includes[m.group(2).split(".")[-1]] = _django_pattern(m.group(1))
-        for sf in self.files:
-            if sf.path.endswith("urls.py"):
-                stem = sf.path.rsplit("/", 1)[-1][:-3]
-                for m in re.finditer(r"(?:path|re_path|url)\(\s*r?['\"]([^'\"]*)['\"]\s*,\s*([\w.]+)", sf.text):
-                    if m.group(2) != "include":
-                        self.django_paths[m.group(2).split(".")[-1]] = _join_path(includes.get(stem, ""), "/" + _django_pattern(m.group(1)).lstrip("/"))
+        self._django_urls()
+
+    def _django_urls(self) -> None:
+        """Route templates for Django views from the URLconf: `path()`/`re_path()`/`url()` with `include()` followed from the
+        root URLconf down (matched to `app/urls.py` by module path), `X.as_view()` classes, wrapped views (`csrf_exempt(v)`),
+        and DRF router registrations (`router.register(r'users', UserViewSet)` gives `users` and `users/{pk}`)."""
+        confs = {sf.path: self.trees[sf.path] for sf in self.files if sf.path in self.trees and "urlpatterns" in sf.text}
+        if not confs:
+            return
+        wrappers = {"csrf_exempt", "login_required", "permission_required", "never_cache", "cache_page", "require_http_methods",
+                    "require_GET", "require_POST", "method_decorator", "staff_member_required", "user_passes_test"}
+
+        def module_file(dotted: str) -> str | None:
+            suffix = "/".join(dotted.split(".")) + ".py"
+            hits = [p for p in confs if p == suffix or p.endswith("/" + suffix)]
+            return hits[0] if len(hits) == 1 else None
+
+        def unwrap(node: ast.AST) -> ast.AST:
+            for _ in range(4):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Call) and node.args:  # cache_page(60)(view)
+                    node = node.args[0]
+                elif isinstance(node, ast.Call) and _dotted(node.func).split(".")[-1] in wrappers and node.args:
+                    node = node.args[0]
+                else:
+                    break
+            return node
+
+        # per file: (pattern, kind, target); kind is "view", "class", "module" (include) or "router"
+        entries: dict[str, list[tuple[str, str, str]]] = {}
+        routers: dict[str, dict[str, list[tuple[str, str]]]] = {}
+        for fpath, tree in confs.items():
+            ent: list[tuple[str, str, str]] = []
+            regs: dict[str, list[tuple[str, str]]] = {}
+            for n in ast.walk(tree):
+                if not isinstance(n, ast.Call):
+                    continue
+                fname = _dotted(n.func).split(".")[-1]
+                if fname == "register" and isinstance(n.func, ast.Attribute) and len(n.args) >= 2 \
+                        and isinstance(n.func.value, ast.Name) and isinstance(n.args[0], ast.Constant):
+                    regs.setdefault(n.func.value.id, []).append((str(n.args[0].value).strip("^$/"), _dotted(n.args[1]).split(".")[-1]))
+                    continue
+                if fname not in ("path", "re_path", "url") or len(n.args) < 2 or not isinstance(n.args[0], ast.Constant) \
+                        or not isinstance(n.args[0].value, str):
+                    continue
+                pat = _django_pattern(n.args[0].value)
+                tgt = unwrap(n.args[1])
+                if isinstance(tgt, ast.Call) and _dotted(tgt.func).split(".")[-1] == "include" and tgt.args:
+                    inc = tgt.args[0]
+                    if isinstance(inc, ast.Tuple) and inc.elts:
+                        inc = inc.elts[0]
+                    if isinstance(inc, ast.Constant) and isinstance(inc.value, str):
+                        ent.append((pat, "module", inc.value))
+                    elif isinstance(inc, ast.Attribute) and inc.attr == "urls" and isinstance(inc.value, ast.Name):
+                        ent.append((pat, "router", inc.value.id))
+                elif isinstance(tgt, ast.Call) and isinstance(tgt.func, ast.Attribute) and tgt.func.attr == "as_view":
+                    ent.append((pat, "class", _dotted(tgt.func.value).split(".")[-1]))
+                elif isinstance(tgt, (ast.Name, ast.Attribute)):
+                    ent.append((pat, "view", _dotted(tgt).split(".")[-1]))
+            for n in ast.walk(tree):  # `urlpatterns += router.urls` / `[...] + router.urls`
+                if isinstance(n, ast.Attribute) and n.attr == "urls" and isinstance(n.value, ast.Name) and n.value.id in regs \
+                        and not any(k == "router" and t == n.value.id for _, k, t in ent):
+                    ent.append(("", "router", n.value.id))
+            entries[fpath] = ent
+            routers[fpath] = regs
+        included = {module_file(t) for ent in entries.values() for _, k, t in ent if k == "module"}
+        roots = [f for f in entries if f not in included] or list(entries)
+
+        def record(name: str, path: str, detail: str = "") -> None:
+            self.django_paths.setdefault(name, path)
+            if detail:
+                self.django_detail.setdefault(name, detail)
+
+        def walk(fpath: str, prefix: str, depth: int) -> None:
+            if depth > 6:
+                return
+            for pat, kind, target in entries.get(fpath, []):
+                path = _join_path(prefix, "/" + pat.lstrip("/")) if pat else _join_path(prefix)
+                if kind in ("view", "class"):
+                    record(target, path or "/")
+                elif kind == "module":
+                    sub = module_file(target)
+                    if sub is not None and sub != fpath:
+                        walk(sub, path, depth + 1)
+                elif kind == "router":
+                    for rpat, cls in routers.get(fpath, {}).get(target, []):
+                        base = _join_path(path, "/" + rpat)
+                        record(cls, base, _join_path(base, "/{pk}"))
+
+        for root in roots:
+            walk(root, "", 0)
 
     # ---- endpoint extraction
     def routes(self) -> list[_Route]:
@@ -364,12 +445,12 @@ class _PyAnalyzer:
     def _class_routes(self, sf: SourceFile, cls: ast.ClassDef, lines: list[str]) -> list[_Route]:
         bases = " ".join(_dotted(b) for b in cls.bases)
         if not re.search(r"(?i)(APIView|ViewSet|View\b|ListAPIView|CreateAPIView|RetrieveAPIView|UpdateAPIView|DestroyAPIView|"
-                         r"GenericAPIView|ModelViewSet|MethodView|Resource)", bases):
+                         r"GenericAPIView|ModelViewSet|MethodView|Resource)", bases) and cls.name not in self.django_paths:
             return []
         cls_auth: list[str] = []
         cls_text = ast.unparse(cls)
-        if re.search(r"LoginRequiredMixin|PermissionRequiredMixin|UserPassesTestMixin", bases):
-            cls_auth.append("mixin " + re.search(r"(\w*Mixin)", bases).group(1))  # type: ignore[union-attr]
+        if re.search(r"LoginRequiredMixin|PermissionRequiredMixin|UserPassesTestMixin|ProtectedResourceView|ScopedProtectedResourceView", bases):
+            cls_auth.append("base class " + (re.search(r"(\w*(?:Mixin|ProtectedResourceView))", bases) or re.search(r"(\w+)", bases)).group(1))  # type: ignore[union-attr]
         for st in cls.body:
             if isinstance(st, ast.Assign) and any(isinstance(t, ast.Name) and t.id in ("permission_classes", "decorators") for t in st.targets):
                 txt = ast.unparse(st.value)
@@ -378,25 +459,64 @@ class _PyAnalyzer:
                 elif AUTH_NAME.search(txt) or "IsAdminUser" in txt:
                     cls_auth.append(f"permission_classes = {txt[:60]}")
         out: list[_Route] = []
-        for st in cls.body:
-            if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)) and st.name in (
-                    "get", "post", "put", "patch", "delete", "list", "create", "retrieve", "update", "partial_update", "destroy"):
-                meth = {"list": "GET", "retrieve": "GET", "create": "POST", "update": "PUT", "partial_update": "PATCH",
-                        "destroy": "DELETE"}.get(st.name, st.name.upper())
-                r = _Route(meth, self.django_paths.get(cls.name, f"/{cls.name}"), "django-rest" if "APIView" in bases or "ViewSet" in bases
-                           else "django", sf.path, st.lineno, f"{cls.name}.{st.name}")
-                r.params = [a.arg for a in st.args.args if a.arg not in ("self", "request", "format")]
-                if "__public__" in cls_auth:
-                    r.public_evidence = "permission_classes = AllowAny"
-                else:
-                    r.auth_evidence.extend(cls_auth)
-                if "get_queryset" in cls_text and re.search(r"filter\([^)]*(user|owner)", cls_text):
-                    r.owner_evidence = "get_queryset() filters by request user"
-                if self.drf_default_auth and not r.public_evidence:
-                    r.auth_evidence.append("DRF DEFAULT_PERMISSION_CLASSES")
-                self._python_evidence(r, st, None, "", sf)
-                out.append(r)
+        defined: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {
+            st.name: st for st in cls.body if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        verbs = {"list": "GET", "retrieve": "GET", "create": "POST", "update": "PUT", "partial_update": "PATCH", "destroy": "DELETE"}
+        detail_actions = ("retrieve", "update", "partial_update", "destroy")
+        # handlers DRF supplies for a generic view or a viewset: `list`, `create`, ... exist only in the framework, so the
+        # route is joined to the hook the class overrides (`perform_create`, `get_queryset`), else left without a handler
+        implied = self._drf_implied(bases)
+        names = [n for n in ("get", "post", "put", "patch", "delete", *verbs) if n in defined]
+        names += [n for n in implied if n not in defined]
+        collection = self.django_paths.get(cls.name, f"/{cls.name}")
+        for name in dict.fromkeys(names):
+            fnode = defined.get(name)
+            if name in implied and fnode is None:
+                hook = next((h for h in (f"perform_{name}" if name in ("create", "update", "destroy") else "",
+                                         "perform_update" if name == "partial_update" else "", "get_queryset")
+                             if h and h in defined), None)
+                fnode = defined.get(hook or "")
+            meth = verbs.get(name, name.upper())
+            path = collection
+            if name in detail_actions and cls.name in self.django_detail:
+                path = self.django_detail[cls.name]
+            elif name in detail_actions and "ViewSet" in bases and cls.name in self.django_paths:
+                path = _join_path(collection, "/{pk}")
+            handler = f"{cls.name}.{fnode.name if fnode is not None else name}"
+            r = _Route(meth, path, "django-rest" if "APIView" in bases or "ViewSet" in bases else "django", sf.path,
+                       fnode.lineno if fnode is not None else cls.lineno, handler)
+            r.params = [a.arg for a in (fnode.args.args if fnode is not None else []) if a.arg not in ("self", "request", "format")]
+            r.params += [p for p in re.findall(r"\{(\w+)\}", path) if p not in r.params]
+            if "__public__" in cls_auth:
+                r.public_evidence = "permission_classes = AllowAny"
+            else:
+                r.auth_evidence.extend(cls_auth)
+            if "get_queryset" in cls_text and re.search(r"filter\([^)]*(user|owner)", cls_text):
+                r.owner_evidence = "get_queryset() filters by request user"
+            if self.drf_default_auth and not r.public_evidence:
+                r.auth_evidence.append("DRF DEFAULT_PERMISSION_CLASSES")
+            if fnode is not None:
+                self._python_evidence(r, fnode, None, "", sf)
+            out.append(r)
         return out
+
+    @staticmethod
+    def _drf_implied(bases: str) -> list[str]:
+        """Actions a DRF generic view or viewset provides without any `def` in the project."""
+        acts: list[str] = []
+        table = (("ModelViewSet", ("list", "create", "retrieve", "update", "partial_update", "destroy")),
+                 ("ReadOnlyModelViewSet", ("list", "retrieve")),
+                 ("ListCreateAPIView", ("list", "create")), ("ListAPIView", ("list",)), ("CreateAPIView", ("create",)),
+                 ("RetrieveUpdateDestroyAPIView", ("retrieve", "update", "partial_update", "destroy")),
+                 ("RetrieveUpdateAPIView", ("retrieve", "update", "partial_update")),
+                 ("RetrieveDestroyAPIView", ("retrieve", "destroy")), ("RetrieveAPIView", ("retrieve",)),
+                 ("UpdateAPIView", ("update", "partial_update")), ("DestroyAPIView", ("destroy",)),
+                 ("ListModelMixin", ("list",)), ("CreateModelMixin", ("create",)), ("RetrieveModelMixin", ("retrieve",)),
+                 ("UpdateModelMixin", ("update", "partial_update")), ("DestroyModelMixin", ("destroy",)))
+        for base, actions in table:
+            if re.search(rf"\b(?:\w+\.)*{base}\b", bases):
+                acts.extend(a for a in actions if a not in acts)
+        return acts
 
     def _python_evidence(self, r: _Route, fn: ast.FunctionDef | ast.AsyncFunctionDef, call: ast.Call | None,
                          owner: str, sf: SourceFile) -> None:
@@ -960,12 +1080,16 @@ class _LexAnalyzer:
         out: list[_Route] = []
         lines = sf.text.splitlines()
         base = sf.path.rsplit("/", 1)[-1].split(".")[0].lower()
+        client_only = re.search(r"from\s+['\"](?:axios|react)['\"]|require\(\s*['\"]axios['\"]|\bfetch\(|axios\.create\(", sf.text) is not None \
+            and re.search(r"\bexpress\b|\bRouter\(\)|fastify|\bkoa\b|@hapi|\bres\.(?:send|json|status)\b|\breply\.", sf.text) is None
         for i, line in enumerate(lines):
             m = None if line.lstrip().startswith(("//", "/*", "*")) else _EXPRESS_RT.search(line)
             if not m or m.group("obj") in ("axios", "http", "https", "got", "request", "superagent", "map", "cache", "headers", "params", "query"):
                 continue
             if not re.search(r"\b(app|router|route|api|server|\w*[Rr]outer)\b", m.group("obj")):
                 continue
+            if client_only and re.fullmatch(r"(?i)api|http|client|\w*client|\w*api|server", m.group("obj")):
+                continue  # `api.post('/banking/accounts/', payload)` in a browser bundle is an HTTP call, not a route
             prefix = self.express_prefix.get(sf.path, "") if m.group("obj") != "app" else ""
             r = _Route(m.group("m").upper(), _join_path(prefix, m.group("path")) if prefix else m.group("path"), "express", sf.path, i + 1,
                        f"{m.group('obj')}.{m.group('m')}('{m.group('path')}')")

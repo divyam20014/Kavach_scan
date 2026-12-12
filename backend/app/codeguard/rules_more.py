@@ -358,4 +358,13 @@ MORE_RULES: tuple[Rule, ...] = (
           _fx("A.kt", 'sharedpreferences.edit().putString("theme", value).apply()\n', False)),
          pattern=r"\.putString\(\s*\"(?:password|passwd|pwd|pin|secret|access_?token|auth_?token|token|api_?key|session(?:_?id)?)\"",
          unless=r"EncryptedSharedPreferences|encrypt\("),
+    Rule("CG-API-011", "DRF ModelSerializer exposes every model field",
+         "`fields = '__all__'` (or an `exclude` list) makes every column of the model writable and readable through the API, "
+         "including role, is_staff, owner and balance fields, and any column added to the model later.",
+         "authorization", "medium", "potential", ("python",), "regex", (915, 213), _A01,
+         "List the fields explicitly and mark privileged ones read_only (`read_only_fields = ('role', 'owner')`), or use a separate serializer for writes.",
+         (_fx("serializers.py", "class Meta:\n    model = User\n    fields = '__all__'\n", True),
+          _fx("serializers.py", "class Meta:\n    model = User\n    fields = ('username', 'email')\n", False)),
+         pattern=r"""^\s*fields\s*=\s*['"]__all__['"]""", unless=r"read_only_fields"),
+
 )

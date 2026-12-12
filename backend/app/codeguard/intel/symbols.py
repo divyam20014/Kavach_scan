@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 
 from app.codeguard import taint_lexical as tl
 from app.codeguard.model import SourceFile
+from app.codeguard.pyparse import parse_python
 
 MAX_FUNC_LINES = 600
 KEYWORDS = frozenset({
@@ -210,7 +211,7 @@ class _PyVisitor(ast.NodeVisitor):
 
 def _extract_python(sf: SourceFile, sym: Symbols) -> None:
     try:
-        tree = ast.parse(sf.text)
+        tree = parse_python(sf.text)
     except (SyntaxError, ValueError, RecursionError, MemoryError) as exc:
         sym.parse_errors.append(f"{sf.path}: {exc.__class__.__name__}")
         return

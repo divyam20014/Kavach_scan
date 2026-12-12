@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass, field
 
 from app.codeguard.model import EngineFinding, SourceFile
+from app.codeguard.pyparse import parse_python
 
 CATALOG_VERSION = "2026.12.2"
 
@@ -594,7 +595,7 @@ _Parsed = tuple[ast.AST, dict[str, str], list[str]]
 def _parse_py(sf: SourceFile) -> _Parsed | None:
     """Parse one Python file once (tree, import map, lines); every pycall rule shares it."""
     try:
-        tree = ast.parse(sf.text)
+        tree = parse_python(sf.text)
     except (SyntaxError, ValueError, RecursionError):
         return None
     imports: dict[str, str] = {}

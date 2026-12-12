@@ -263,7 +263,7 @@ def route_roots(sym: Symbols, endpoints: list[Endpoint]) -> tuple[list[Root], li
     for ep in endpoints[:MAX_ROUTES]:
         cls, name, hint = _parse_handler(ep.handler)
         fid = ""
-        if name.lower() == ep.method.lower():  # `router.get('/')`: a registration label, not a handler name
+        if name.lower() == ep.method.lower() and not cls[:1].isupper():  # `router.get('/')`: a registration label, not a handler name
             name = ""
         if name:
             family = _family(next((sym.funcs[f].language for f in sym.by_file.get(ep.file, ())), ""))
