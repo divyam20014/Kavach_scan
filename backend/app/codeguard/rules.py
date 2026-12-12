@@ -386,13 +386,17 @@ RULES: tuple[Rule, ...] = (
                  r"allowedOrigins\(\s*\"\*\"\s*\).*allowCredentials\(\s*true"),
     Rule("CG-API-002", "CORS allows any origin",
          "Any website can read unauthenticated responses; verify nothing sensitive is exposed.",
-         "api_security", "low", "potential", ("python", "javascript", "typescript", "java", "csharp", "php"),
+         "api_security", "low", "potential", ("python", "javascript", "typescript", "java", "csharp", "php", "rust"),
          "regex", (942,), ("A05:2021-Security Misconfiguration",), "Restrict to the origins that need access.",
          (_fx("a.js", "app.use(cors());\n", True), _fx("a.js", "app.use(cors({ origin: 'https://a.example' }));\n", False),
           _fx("a.py", "CORSMiddleware, allow_origins=['*']\n", True),
-          _fx("a.php", "header('Access-Control-Allow-Origin: *');\n", True)),
-         pattern=r"\bcors\(\s*\)|allow_origins\s*=\s*\[\s*['\"]\*['\"]\s*\]|Access-Control-Allow-Origin['\"]?\s*[:,]\s*['\"]?\*|"
-                 r"@CrossOrigin(\(\s*origins\s*=\s*\"\*\"\s*\))?\s*$|AllowAnyOrigin\(\)",
+          _fx("a.php", "header('Access-Control-Allow-Origin: *');\n", True),
+          _fx("a.rs", "let cors = warp::cors().allow_any_origin();\n", True),
+          _fx("a.rs", "let cors = warp::cors().allow_origin(\"https://a.example\");\n", False)),
+         pattern=r"(?<!:)\bcors\(\s*\)|allow_origins\s*=\s*\[\s*['\"]\*['\"]\s*\]|Access-Control-Allow-Origin['\"]?\s*[:,]\s*['\"]?\*|"
+                 r"@CrossOrigin(\(\s*origins\s*=\s*\"\*\"\s*\))?\s*$|AllowAnyOrigin\(\)|"
+                 r"\ballow_any_origin\(\)|AccessControlAllowOrigin::Any|CorsLayer::permissive\(\)|\ballow_origin\(\s*(?:tower_http::cors::)?Any\s*\)|"
+                 r"\ballow_origin\(\s*\"\*\"",
          unless=r"allow_credentials\s*=\s*True|credentials\s*:\s*true|AllowCredentials"),
     Rule("CG-API-003", "Mass assignment: whole request body bound to a model",
          "Binding the raw request body to a persistent object lets clients set privileged fields.",

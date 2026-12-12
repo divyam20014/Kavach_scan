@@ -89,3 +89,43 @@ def test_rust_runs_through_the_full_engine_without_failed_engines(tmp_path: Path
     res = engine.run_scan(tmp_path, list(engine.ALL_ENGINES), checkpoint=lambda: None)
     assert res.failed_engines == []
     assert any(f.rule_id == "CG-LX-SQLI" and f.path == "main.rs" for f in res.findings)
+
+
+def _classes(tmp_path: Path, name: str, code: str) -> dict[str, int]:
+    _write(tmp_path, name, code)
+    return {f.extra["vuln_class"]: f.line for f in analyze(build_inventory(tmp_path).files)}
+
+
+def test_rust_warp_closure_parameters_and_html_format_are_found(tmp_path: Path) -> None:
+    code = ("use warp::Filter;\nasync fn main() {\n    let route = warp::path::param().map(|name: String| {\n"
+            "        format!(\"<h1>Hello, {}!</h1>\", name)\n    });\n}\n")
+    assert _classes(tmp_path, "main.rs", code) == {"xss": 4}
+
+
+def test_rust_iron_request_url_and_bare_sqlx_query_are_found(tmp_path: Path) -> None:
+    code = ("use sqlx::query;\nfn handler(req: &mut Request) -> IronResult<Response> {\n    let key = req.url.query().unwrap().to_owned();\n"
+            "    let sql = format!(\"SELECT * FROM t WHERE k = '{}'\", key);\n    let r = query(&sql).fetch_one(&db);\n    Ok(Response::new())\n}\n")
+    assert _classes(tmp_path, "main.rs", code) == {"sql_injection": 5}
+
+
+def test_rust_socket_read_is_a_source_and_validated_values_are_not(tmp_path: Path) -> None:
+    code = ("use std::process::Command;\nfn main() {\n    let mut buffer = [0; 1024];\n    let _ = stream.read(&mut buffer);\n"
+            "    let request = String::from_utf8_lossy(&buffer);\n    Command::new(\"bash\").arg(format!(\"ping {}\", request)).output();\n}\n")
+    assert _classes(tmp_path, "main.rs", code) == {"command_injection": 6}
+    safe = ("#[get(\"/f/<name>\")]\nfn f(name: String) -> String {\n    let ok = validate_name(&name);\n    let p = File::open(format!(\"/srv/{}\", ok));\n    String::new()\n}\n")
+    assert _classes(tmp_path, "main.rs", safe) == {}
+
+
+def test_rust_rocket_route_parameter_and_path_guard(tmp_path: Path) -> None:
+    code = "#[get(\"/f/<name>\")]\nfn f(name: String) -> String {\n    let p = File::open(format!(\"/srv/{}\", name));\n    String::new()\n}\n"
+    assert _classes(tmp_path, "main.rs", code) == {"path_traversal": 3}
+    guarded = ("async fn up(file_name: Path<String>) {\n    if !path_is_valid(&file_name) {\n        return;\n    }\n"
+               "    let f = File::create(format!(\"/up/{}\", file_name));\n}\n")
+    assert _classes(tmp_path, "main.rs", guarded) == {}
+
+
+def test_rust_xpath_query_built_from_a_request_value(tmp_path: Path) -> None:
+    code = ("async fn lookup(query: web::Query<U>) -> HttpResponse {\n    let q = format!(\"//user[name='{}']\", query.username);\n"
+            "    let x = factory.build(&q);\n    HttpResponse::Ok().finish()\n}\n")
+    _write(tmp_path, "main.rs", "use sxd_xpath::Factory;\n" + code)
+    assert {f.extra["vuln_class"] for f in analyze(build_inventory(tmp_path).files)} == {"xpath_injection"}

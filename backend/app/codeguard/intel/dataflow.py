@@ -656,7 +656,7 @@ _HTTP_LEX = re.compile(r"\b(?:fetch|axios(?:\.\w+)?|got|superagent|request|http\
                        r"RestTemplate\.\w+|restTemplate\.\w+|curl_(?:init|setopt)|file_get_contents|Net::HTTP\.\w+|Faraday\.\w+|reqwest::\w+|"
                        r"URLSession\.\w+|OkHttp\w*|Unirest\.\w+)\s*[.(<]")
 _MASK_LEX = re.compile(r"\b(?:mask\w*|redact\w*|hash\w*|bcrypt\w*|argon2\w*|scrypt\w*|pbkdf2\w*|sha\d+|md5|encrypt\w*|hmac\w*|digest|"
-                       r"obfuscat\w*|tokeni[sz]e\w*|crypt\w*|last4|lastFour|checkpw|compare\w*|verify\w*|sign)\s*\(|\.(?:slice|substring|substr)\(\s*-?\d+|"
+                       r"obfuscat\w*|tokeni[sz]e\w*|crypt\w*|decrypt\w*|unseal\w*|last4|lastFour|checkpw|compare\w*|verify\w*|sign)\s*\(|\.(?:slice|substring|substr)\(\s*-?\d+|"
                        r"\[-\d+:\]|\.\.\.\s*\d|\.length\b|\.len\(\)", re.I)
 _IDENT_LEX = re.compile(r"[A-Za-z_$@][\w$]*")
 _PROP_KEY = re.compile(r"""["']?([A-Za-z_][\w]*)["']?\s*:""")

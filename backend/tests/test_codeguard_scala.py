@@ -95,3 +95,13 @@ def test_scala_runs_through_the_full_engine_without_failed_engines(tmp_path: Pat
     res = engine.run_scan(tmp_path, list(engine.ALL_ENGINES), checkpoint=lambda: None)
     assert res.failed_engines == []
     assert any(f.rule_id == "CG-LX-SQLI" and f.path == "A.scala" for f in res.findings)
+
+
+def test_scala_ebean_raw_sql_and_play_xpath_sinks(tmp_path: Path) -> None:
+    code = ("class C @Inject()(cc: ControllerComponents) extends AbstractController(cc) {\n"
+            "  def byName(first: String) = Action {\n    val q = \"SELECT * FROM c WHERE n = '\" + first + \"'\"\n"
+            "    val raw = RawSqlBuilder.parse(q).create\n    Ok(\"x\")\n  }\n"
+            "  def login(user: String) = Action {\n    val x = s\"//u[n='${user}']\"\n    val r = XPath.selectText(x, dom)\n    Ok(r)\n  }\n}\n")
+    (tmp_path / "C.scala").write_text(code, encoding="utf-8")
+    classes = {f.extra["vuln_class"] for f in analyze(build_inventory(tmp_path).files)}
+    assert {"sql_injection", "xpath_injection"} <= classes

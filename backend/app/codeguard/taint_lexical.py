@@ -375,28 +375,43 @@ KOTLIN = LangSpec(
 
 RUST = LangSpec(
     sources=_c(r"\b(req|request)\.(query_string|uri|headers|match_info|cookie|cookies|param|path)\s*\(|\b(std::)?env::args\s*\(|"
-               r"\bheaders\(\)\.get\s*\("),
+               r"\bheaders\(\)\.get\s*\(|"
+               # iron: `req.url.path()`, `req.url.query()`, `req.url.to_string()`, `req.get_ref::<UrlEncodedQuery>()`
+               r"\b(?:req|request)\.url\.(?:path|query|to_string|as_ref|into_string|fragment)\s*\(|"
+               r"\b(?:req|request)\.(?:get_ref|get_mut)\s*::\s*<[^>]*(?:UrlEncoded|Params|Router)[^>]*>\s*\("),
     sinks=(
         LexSink("sql_injection", _c(r"(?:\.|::)(execute|query|query_as|query_scalar|query_one|query_row|query_map|execute_batch|"
                                     r"prepare|sql_query|raw_sql)\s*\("), "SQL execution", True),
+        LexSink("sql_injection", _c(r"(?<![\w.:])(?:sql_query|query|query_as|query_scalar)\s*(?:::<[^>]*>)?\s*\("), "SQL execution", True,
+                needs_file=_c(r"\bsqlx\b|\bdiesel\b")),
+        LexSink("xpath_injection", _c(r"\bfactory\.build\s*\(|\bxpath::(?:evaluate|compile|select)\s*\("), "XPath query",
+                True, needs_file=_c(r"\bsxd_xpath\b|\bxpath\b|\bskyscraper\b")),
         LexSink("command_injection", _c(r"\bCommand::new\s*\("), "process spawn"),
         LexSink("command_injection", _c(r"\.(arg|args)\s*\("), "process argument", needs_file=_c(r"\bCommand::new\b")),
         LexSink("path_traversal", _c(r"\bFile::(open|create)\s*\(|\bfs::(read|read_to_string|write|remove_file|remove_dir_all|copy|rename|"
                                      r"create_dir_all|metadata)\s*\(|\bNamedFile::open\w*\s*\("), "file access"),
         LexSink("ssrf", _c(r"\breqwest::(get|blocking::get)\s*\(|\b(client|http_client)\.(get|post|put|delete|request)\s*\(|"
-                           r"\bureq::(get|post|put|delete)\s*\("), "outbound HTTP request"),
-        LexSink("xss", _c(r"\bHtml\s*\(|text/html"), "HTML response"),
+                           r"\bureq::(get|post|put|delete)\s*\(|\bClient::new\s*\(\s*\)\s*\.(?:get|post|put|delete|patch|head|request)\s*\(|"
+                           r"\b(?:isahc|surf|attohttpc|minreq)::(?:get|post|put|delete|head)\s*\("), "outbound HTTP request"),
+        LexSink("xss", _c(r"\bHtml\s*\(|text/html|\bformat!\s*\(\s*r?#*\"[^\"]*<(?:h\d|p|div|span|a|b|i|script|body|html|li|td)\b[^\"]*\{|"
+                          r"\bResponse::with\s*\(\s*\(\s*(?:iron::)?status::Ok\s*,|\bHttpResponse::Ok\(\)[^;]*\.content_type\(\s*\"text/html"),
+                "HTML response"),
         LexSink("open_redirect", _c(r"\bRedirect::(to|temporary|permanent|see_other)\s*\(|header::LOCATION|\"Location\""),
                 "redirect"),
     ),
     sanitizers=(
         (_c(r"\.parse::<\s*(i|u)(8|16|32|64|128|size)\s*>\s*\(|\.parse::<\s*f(32|64)\s*>\s*\(|\.parse::<\s*bool\s*>\s*\(|"
             r"Uuid::parse_str\s*\("), _NUM),
-        (_c(r"html_escape::\w+\s*\(|ammonia::clean\s*\(|askama::filters::escape|\bescape_html\s*\("), frozenset({"xss"})),
+        # a function named like a validator or sanitiser hands back a checked value (`let lang = validate_language(&raw)`)
+        (_c(r"(?<![\w.])(?:validate|sanitize|sanitise|normalize_path|safe_)\w*\s*\("),
+         frozenset({"xss", "path_traversal", "open_redirect", "ssrf", "command_injection", "sql_injection", "ssti"})),
+        (_c(r"html_escape::\w+\s*\(|ammonia::clean\s*\(|(?<![\w.:])clean\s*\(|askama::filters::escape|\bescape_html\s*\("), frozenset({"xss"})),
         (_c(r"\.file_name\s*\(\s*\)|sanitize_filename::\w+\s*\("), frozenset({"path_traversal"})),
         (_c(r"urlencoding::encode\s*\(|utf8_percent_encode\s*\("), frozenset({"ssrf", "open_redirect", "command_injection"})),
     ),
     func_start=_c(r"^\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+\w+"),
+    # a socket read fills a buffer with whatever the peer sent: `stream.read(&mut buffer)`
+    out_sources=_c(rf"\b(?:stream|socket|sock|conn|connection|client|tcp\w*|reader)\.(?:read|read_to_string|read_to_end|read_line|read_exact)\s*\(\s*&mut\s+({IDENT})"),
     assign=_c(rf"^\s*(?:let\s+(?:mut\s+)?)?({IDENT})(?:\s*:\s*[\w<>&:,\s'\[\]]+?)?\s*=(?!=)\s*(.+?);?\s*$"),
     param_sources=_c(rf"\b({IDENT})\s*:\s*((?:web::|extract::)?(?:Query|Path|Json|Form|Multipart|RawQuery|Bytes)\b[^,)]*)|"
                      rf"\b(?:Query|Path|Json|Form)\(\s*(?:mut\s+)?({IDENT})\s*\)\s*:\s*([\w:]+<[^,)]*)"),
@@ -481,6 +496,9 @@ SCALA = LangSpec(
                                     r"executeBatch)\s*\(|\bFragment\.const\w*\s*\(|\bsql\.raw\s*\(|\.plainSql\b"),
                 "SQL execution", True),
         LexSink("sql_injection", _c(r"\bsqlu?\"[^\"]*#\$"), "unescaped Slick interpolation"),
+        LexSink("sql_injection", _c(r"\bRawSqlBuilder\.parse\s*\(|\b(?:sqlQuery|createSqlQuery|createNativeQuery|createQuery)\s*\("),
+                "raw SQL", True),
+        LexSink("xpath_injection", _c(r"\bXPath\.(?:select\w*)\s*\(|\bxpath\.(?:evaluate|compile)\s*\("), "XPath query", True),
         LexSink("command_injection", _c(r"\bProcess\s*\(|\bProcessBuilder\s*\(|Runtime\.getRuntime\(\)\.exec\s*\("),
                 "shell command"),
         LexSink("command_injection", _c(r"^\s*(?=.*\.(?:!!|!|lazyLines|lineStream)(?![=\w]))"), "shell command",
@@ -931,7 +949,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
     guarded: dict[str, str] = {}  # `typeof req.body.id` checked as a string -> alias standing for that value
     pending_annotations = ""
     seen: set[tuple[str, int]] = set()
-    comment_re = re.compile(r"^\s*(//|#|\*|/\*)")
+    comment_re = re.compile(r"^\s*(//|#(?!\[)|\*|\/\*)")
     for lineno, stmt in _statements(lines):
         raw = stmt.strip()
         if not raw or comment_re.match(raw) or len(raw) > 4000:
@@ -958,11 +976,15 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             pending_annotations = ""
         if js and ("=>" in stmt or "function" in stmt):  # also `return ({ params }: Request, res) => {` in a factory
             _seed_destructured_request(stmt, lineno, raw, env)
-        if raw.startswith(("@", "[")) and not raw.startswith("[]"):
+        if raw.startswith(("@", "[", "#[")) and not raw.startswith("[]"):
             pending_annotations += " " + raw
         elif not is_func and raw:
-            pending_annotations = "" if not raw.startswith(("@", "[")) else pending_annotations
+            pending_annotations = "" if not raw.startswith(("@", "[", "#[")) else pending_annotations
+        if sf.language == "rust" and "|" in stmt and "warp::" in sf.text:
+            _seed_closure_params(stmt, lineno, raw, env)
 
+        if sf.language == "rust":
+            _apply_rust_guards(stmt, env)
         if sf.language in ("javascript", "typescript"):
             stmt = _apply_type_guards(stmt, lineno, raw, env, guarded)
         elif sf.language == "php":
@@ -1058,6 +1080,18 @@ _PHP_GUARD = re.compile(r"\b(?:is_numeric|ctype_digit|ctype_alnum|is_int|is_floa
                         r"\bfilter_var\s*\(\s*\$(\w+)\s*,\s*FILTER_VALIDATE_(?:INT|FLOAT|BOOLEAN|IP|EMAIL)\b")
 
 
+_RUST_GUARD = re.compile(r"\bif\s+!\s*[\w:]*(?:valid|safe|allowed|sanitiz|check|verify|permitted)\w*\s*\(\s*&?\*?(\w+)\s*[,)]", re.I)
+
+
+def _apply_rust_guards(stmt: str, env: dict[str, _Var]) -> None:
+    """`if !path_is_valid(&name) { return Err(..) }`: a value that must pass a validator before it is used no longer
+    carries path, redirect or request-target injection. Not flow-aware: the validator's body is not read."""
+    for m in _RUST_GUARD.finditer(stmt):
+        v = env.get(m.group(1))
+        if v is not None:
+            env[m.group(1)] = _Var(v.origin, v.line, v.sanitized | {"path_traversal", "open_redirect", "ssrf"}, v.code)
+
+
 def _apply_php_guards(stmt: str, env: dict[str, _Var]) -> None:
     """`if (is_numeric($octet[0]) && ...)`: a value that must be numeric (or an IP, e-mail, integer) cannot carry an injection
     payload, so the variable stops being tainted from here on. Not flow-aware: the `else` branch is treated the same."""
@@ -1144,6 +1178,17 @@ def _is_callback(stmt: str) -> bool:
     return depth > 0 and opened_call
 
 
+_CLOSURE_PARAM = re.compile(r"\|\s*(?:mut\s+)?(\w+)\s*:\s*(String|&str|&String|HashMap<[^|]*>|Option<String>|[\w:]*Query\w*)\s*\|")
+
+
+def _seed_closure_params(stmt: str, lineno: int, raw: str, env: dict[str, _Var]) -> None:
+    """warp: `warp::path::param().then(|name: String| ...)` hands the extracted request value to the closure."""
+    if "warp::" not in stmt and not re.match(r"\s*\.(?:then|map|and_then|and)\s*\(", stmt):
+        return
+    for m in _CLOSURE_PARAM.finditer(stmt):
+        env[m.group(1)] = _Var(f"route parameter '{m.group(1)}'", lineno, frozenset(), raw[:200])
+
+
 def _seed_destructured_request(stmt: str, lineno: int, raw: str, env: dict[str, _Var]) -> None:
     """Express-style handlers that destructure the request (`({ params }: Request, res) => ... params.file`): the request
     fields named in the pattern are sources. Requires a Request type or a following res/response/reply/next parameter."""
@@ -1198,6 +1243,15 @@ def _seed_params(spec: LangSpec, sf: SourceFile, lineno: int, text: str, env: di
                 parts = p.strip().split()
                 if len(parts) >= 2 and not INT_TYPES.search(parts[-2]) and not p.strip().startswith("["):
                     env.setdefault(parts[-1], _Var(f"action parameter '{parts[-1]}'", lineno, frozenset(), text.strip()[:200]))
+    if sf.language == "rust":  # Rocket: `#[get("/<name>?<q>")] fn f(name: String, q: Option<String>)`
+        route = re.search(r"#\[\s*(?:get|post|put|delete|patch|head|options|route)\s*\(([^\]]*)\)\s*\]", text)
+        sig = re.search(r"\bfn\s+\w+\s*\(([^)]*)\)", text)
+        if route and sig:
+            wanted = set(re.findall(r"<\s*(\w+)(?:\.\.)?\s*>", route.group(1)))
+            for part in _split_top(sig.group(1)):
+                pm = re.match(r"\s*(?:mut\s+)?(\w+)\s*:\s*(.+)$", part, re.S)
+                if pm and pm.group(1) in wanted and not INT_TYPES.search(pm.group(2)):
+                    env[pm.group(1)] = _Var(f"route parameter '{pm.group(1)}'", lineno, frozenset(), text.strip()[:200])
 
 
 _STRING_LITERAL = re.compile(r'"(?:[^"\\]|\\.)*"')
@@ -1390,6 +1444,9 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
     if sk.vuln == "deserialization" and sf.language in ("javascript", "typescript") \
             and re.match(r"\s*(?:await\s+)?(?:fs(?:\.promises)?\.)?readFile(?:Sync)?\s*\(", hay):
         return True  # `yaml.load(fs.readFileSync(path))` loads file content; a tainted path is the path-traversal sink's concern
+    if sk.vuln == "xss" and sf.language == "rust" and re.match(r"\s*let\b", stmt) and "format!" in stmt \
+            and not re.search(r"\bHtml\s*\(|Response::with|HttpResponse|text/html", stmt):
+        return True  # `let page = format!("<h1>{}", x);` only builds text: the response that sends it is the sink
     if sk.vuln == "nosql_injection" and sf.language in ("javascript", "typescript"):
         # `this.usersService.findOne(id)` calls the application's own service; what that service does with the value is
         # the interprocedural pass's business, not a database call
