@@ -27,6 +27,7 @@ EXT_LANG = {
     ".cs": "csharp", ".php": "php", ".go": "go", ".rb": "ruby", ".kt": "kotlin", ".rs": "rust",
     ".c": "c", ".h": "c", ".cpp": "c++", ".cc": "c++", ".cxx": "c++", ".hpp": "c++", ".hh": "c++",
     ".swift": "swift", ".scala": "scala", ".sc": "scala",
+    ".cshtml": "razor", ".razor": "razor",  # Razor views: pattern rules only, no taint engine
 }
 UNSUPPORTED_SOURCE_EXT = {
     ".dart": "dart", ".lua": "lua", ".pl": "perl", ".groovy": "groovy", ".ex": "elixir", ".exs": "elixir",

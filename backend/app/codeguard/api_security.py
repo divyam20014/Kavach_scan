@@ -504,7 +504,51 @@ _NEST_VERB = re.compile(r"@(?P<m>Get|Post|Put|Patch|Delete|All)\(\s*(?:['\"`](?P
 _SPRING_VERB = re.compile(r"@(?P<m>Get|Post|Put|Patch|Delete|Request)Mapping(?:\(\s*(?:value\s*=\s*|path\s*=\s*)?[{\[]?\s*\"(?P<p>[^\"]*)\")?")
 _KTOR_BLOCK = re.compile(r"\b(?P<k>routing|route|authenticate|get|post|put|patch|delete|head|options|\w+)\s*"
                          r"(?:\((?P<a>(?:\"[^\"]*\"|[^{}\"])*?)\))?\s*\{")
-_ASP_VERB = re.compile(r"\[Http(?P<m>Get|Post|Put|Patch|Delete)(?:\(\s*\"(?P<p>[^\"]*)\"\s*\))?\]")
+_ASP_VERB = re.compile(r"\[Http(?P<m>Get|Post|Put|Patch|Delete)(?:\(\s*(?:\"(?P<p>[^\"]*)\")?[^)\]]*\))?\]")
+_ASP_CLASS = re.compile(r"^\s*(?:(?:public|internal|abstract|sealed|partial|protected)\s+)*class\s+(\w+)\s*(?::\s*([^{]+?))?\s*(?:\{|$)")
+_ASP_ACTION = re.compile(
+    r"^\s*public\s+(?:virtual\s+|async\s+)*(?:Task<)?(?:IActionResult|ActionResult|ViewResult|JsonResult|ContentResult|"
+    r"RedirectResult|RedirectToActionResult|FileResult|PartialViewResult)\b[^(]*\w+\s*\(")
+
+
+def _asp_classes(lines: list[str]) -> list[tuple[int, str, str]]:
+    """Controller classes in a C# file: (line index, name, base-type text)."""
+    out = []
+    for i, ln in enumerate(lines):
+        m = _ASP_CLASS.match(ln)
+        if m is None:
+            continue
+        base = (m.group(2) or "").strip()
+        head = "\n".join(_attr_block(lines, i))
+        if re.search(r"\bController(?:Base)?\b|Controller\b", base) or "[ApiController]" in head:
+            out.append((i, m.group(1), base))
+    return out
+
+
+def _attr_block(lines: list[str], idx: int) -> list[str]:
+    """Attribute/comment lines directly above line `idx`."""
+    out: list[str] = []
+    k = idx - 1
+    while k >= 0 and len(out) < 10 and (not lines[k].strip() or lines[k].strip().startswith(("[", "//", "///"))):
+        out.append(lines[k])
+        k -= 1
+    return out[::-1]
+
+
+def _asp_path(class_route: str | None, template: str | None, controller: str, action: str) -> str:
+    """Route of an action: attribute routing when the class or action has a template, else the conventional
+    `{controller}/{action}` (`Home/Index` is `/`, an `Index` action is the controller's own path)."""
+    def tokens(t: str) -> str:
+        return t.replace("[controller]", controller.lower()).replace("[action]", action.lower()).replace("[area]", "").strip()
+
+    if template is not None and template.startswith(("/", "~/")):
+        return _join_path(tokens(template.lstrip("~")))
+    if class_route is not None or template is not None:
+        return _join_path(tokens(class_route or ""), tokens(template or ""))
+    c, a = controller.lower(), action.lower()
+    if c == "home" and a == "index":
+        return "/"
+    return _join_path(c, "" if a == "index" else a)
 _MIN_API = re.compile(r"\.Map(?P<m>Get|Post|Put|Patch|Delete)\(\s*\"(?P<p>[^\"]*)\"")
 _LARAVEL = re.compile(r"Route::(?P<m>get|post|put|patch|delete|any|resource|apiResource)\(\s*['\"](?P<p>[^'\"]*)['\"]")
 _GO_ROUTE = re.compile(
@@ -1093,21 +1137,46 @@ class _LexAnalyzer:
     def _aspnet(self, sf: SourceFile) -> list[_Route]:
         out: list[_Route] = []
         lines = sf.text.splitlines()
-        if re.search(r"ControllerBase|\[ApiController\]|: Controller\b", sf.text):
-            cls_idx = next((i for i, ln in enumerate(lines) if re.search(r"\bclass\s+\w+", ln)), 0)
-            head = "\n".join(lines[max(0, cls_idx - 8): cls_idx + 1])
+        for cls_idx, cname, base in _asp_classes(lines):
+            body_end = min(len(lines), cls_idx + 1 + len(_brace_region(lines, cls_idx, 4000).splitlines()))
+            head = "\n".join(_attr_block(lines, cls_idx))
             rm = re.search(r"\[Route\(\s*\"([^\"]*)\"", head)
-            cname = re.search(r"class\s+(\w+?)(Controller)?\b", lines[cls_idx])
-            prefix = (rm.group(1) if rm else "").replace("[controller]", (cname.group(1) if cname else "").lower())
+            api = "[ApiController]" in head or "ControllerBase" in base
+            ctl = cname[:-len("Controller")] if cname.endswith("Controller") else cname
             cls_auth = bool(re.search(r"\[Authorize", head))
             cls_anon = bool(re.search(r"\[AllowAnonymous\]", head))
             cls_role = bool(re.search(r"\[Authorize\([^)]*(Roles|Policy)", head))
-            for i, line in enumerate(lines):
-                m = _ASP_VERB.search(line)
+            seen_actions: set[int] = set()
+            for i in range(cls_idx + 1, body_end):
+                m = _ASP_VERB.search(lines[i])
+                action_line = i
+                implicit = False
                 if not m:
+                    # an MVC `Controller` action without a verb attribute answers every verb on the conventional route
+                    am = _ASP_ACTION.match(lines[i]) if not api else None
+                    if am is None or "[NonAction]" in "\n".join(_attr_block(lines, i)):
+                        continue
+                    if any(_ASP_VERB.search(a) for a in _attr_block(lines, i)):
+                        continue
+                    implicit = True
+                ann_lines = _attr_block(lines, action_line)
+                ann = "\n".join([*ann_lines, *lines[i:i + 3]] if m else ann_lines)
+                template = (m.group("p") if m else None)
+                if m is None or template is None:
+                    rt = re.search(r"\[Route\(\s*\"([^\"]*)\"", ann)
+                    template = rt.group(1) if rt else None
+                sig_idx = i
+                while sig_idx < len(lines) and not re.search(r"\w+\s*\(", re.sub(r"\[[^\]]*\]", "", lines[sig_idx])):
+                    sig_idx += 1
+                if sig_idx in seen_actions and implicit:
                     continue
-                ann = "\n".join(lines[max(cls_idx + 1, i - 4): i + 3])
-                r = _Route(m.group("m").upper(), _join_path(prefix, m.group("p") or ""), "aspnetcore", sf.path, i + 1, "action")
+                seen_actions.add(sig_idx)
+                sig_line = re.sub(r"\[[^\]]*\]", "", lines[sig_idx]) if sig_idx < len(lines) else ""
+                nm = re.findall(r"(\w+)\s*(?:<[^>]*>)?\s*\(", sig_line)
+                action = nm[0] if nm else ""
+                path = _asp_path(rm.group(1) if rm else None, template, ctl, action)
+                method = (m.group("m").upper() if m else "ANY")
+                r = _Route(method, path, "aspnetcore", sf.path, i + 1, "action")
                 if re.search(r"\[Authorize", ann) or cls_auth:
                     r.auth_evidence.append("[Authorize]")
                 if re.search(r"\[AllowAnonymous\]", ann) or cls_anon:
@@ -1117,11 +1186,6 @@ class _LexAnalyzer:
                     r.role_evidence = "[Authorize(Roles/Policy)]"
                 if self.asp_fallback and not r.auth_evidence and not r.public_evidence:
                     r.auth_evidence.append("global authorization fallback/filter")
-                sig_idx = i
-                while sig_idx < len(lines) and "(" not in lines[sig_idx].replace("[Http", ""):
-                    sig_idx += 1
-                while sig_idx < len(lines) and not re.search(r"\w+\s*\(", re.sub(r"\[[^\]]*\]", "", lines[sig_idx])):
-                    sig_idx += 1
                 r.params = _signature_params(lines, sig_idx)
                 body = _brace_region(lines, sig_idx)
                 self._body_evidence(r, body)

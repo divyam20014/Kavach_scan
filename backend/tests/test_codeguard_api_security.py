@@ -513,3 +513,69 @@ def test_django_route_templates_and_in_view_authentication() -> None:
     for path in ("/app/list/", "/app/flag/"):
         e = by.get(path) or by.get(path.rstrip("/"))
         assert e is not None and e.auth == "none-detected", (path, e and e.auth_evidence)
+
+
+ASPNET_MVC = """
+    namespace Demo.Controllers
+    {
+        public class CommentsController : Controller
+        {
+            public IActionResult Index() { return View(); }
+
+            [HttpGet]
+            public IActionResult Show(string query) { return View(); }
+
+            [HttpPost]
+            public IActionResult Show(CommentViewModel c) { return RedirectToAction("Show"); }
+
+            [NonAction]
+            public IActionResult Helper() { return View(); }
+        }
+        public class HomeController : Controller
+        {
+            public IActionResult Index() { return View(); }
+        }
+    }
+"""
+
+
+def test_aspnet_conventional_mvc_routes_and_implicit_actions() -> None:
+    eps, _ = run(CommentsController_dot_cs=ASPNET_MVC)
+    got = sorted((e.method, e.path) for e in eps)
+    assert got == [("ANY", "/"), ("ANY", "/comments"), ("GET", "/comments/show"), ("POST", "/comments/show")], got
+
+
+def test_aspnet_attribute_route_variants_and_several_classes_per_file() -> None:
+    code = """
+        [ApiController]
+        [Route("/[controller]")]
+        public class UsersController : ControllerBase {
+            [HttpGet("", Name = "GetUserByName")]
+            public ActionResult<User> Get(string name) { return Ok(); }
+            [HttpGet("search", Name = "Search")]
+            public ActionResult<string> Search(string name) { return Ok(); }
+            [HttpPost(Name = "CreateUser")]
+            public ActionResult<User> Post(User user) { return Ok(); }
+            [HttpDelete("/admin/{id}")]
+            [Authorize]
+            public IActionResult Remove(int id) { return Ok(); }
+        }
+        [ApiController]
+        [Route("/.env")]
+        public class EnvController : ControllerBase {
+            [HttpGet(Name = "GetEnv")]
+            public ActionResult<string> Get() { return "x"; }
+        }
+    """
+    eps, _ = run(UsersController_dot_cs=code)
+    got = sorted((e.method, e.path, e.auth) for e in eps)
+    assert got == [("DELETE", "/admin/{id}", "required"), ("GET", "/.env", "none-detected"), ("GET", "/users", "none-detected"),
+                   ("GET", "/users/search", "none-detected"), ("POST", "/users", "none-detected")], got
+
+
+def test_razor_html_raw_is_reported_in_views_but_not_the_escaped_literal() -> None:
+    view = "<b>@Html.Raw(item.Username)</b>\n<pre>@@Html.Raw(item.Text)</pre>\n<i>@item.Text</i>\n"
+    from app.codeguard.rules import scan_snippet
+
+    findings = scan_snippet("Views/Home/Index.cshtml", view)
+    assert [(f.rule_id, f.line) for f in findings] == [("CG-SAST-012", 1)]
