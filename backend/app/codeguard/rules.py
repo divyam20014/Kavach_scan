@@ -336,6 +336,16 @@ RULES: tuple[Rule, ...] = (
           _fx("A.cshtml", "<div>@Model.Comment</div>\n", False),
           _fx("A.cshtml", "<pre>@@Html.Raw(item.Text)</pre>\n", False)),
          pattern=r"(?<!@@)Html\.Raw\(\s*[A-Za-z(]|new\s+HtmlString\(\s*[A-Za-z]|\[ValidateInput\(\s*false\s*\)\]|ValidateRequest\s*=\s*\"?false"),
+    Rule("CG-SAST-013", "Blade unescaped output",
+         "`{!! ... !!}` prints a value without HTML-escaping it; when the value is user-supplied (or stored from a user) it is XSS.",
+         "xss", "medium", "potential", ("php",), "regex", (79,), ("A03:2021-Injection",),
+         "Use `{{ $value }}` so Blade escapes it; sanitise rich HTML with a vetted sanitiser such as HTMLPurifier.",
+         (_fx("a.blade.php", "<h2>{!! $msg->title !!}</h2>\n", True),
+          _fx("a.blade.php", "<h2>{{ $msg->title }}</h2>\n", False),
+          _fx("a.blade.php", "{!! csrf_field() !!}\n", False),
+          _fx("a.blade.php", "{!! $errors->first('x') !!}\n", True)),
+         pattern=r"\{!!\s*(?!(?:csrf_field|method_field|csrf_token|__\(|trans\(|json_encode|Js::|\$slot|\$attributes|\$__env|"
+                 r"\$errors->all|\$paginator|\$\w+->links|\$\w+->render)\b)[$\w]"),
     # ---------------------------------------------------------------- file security
     Rule("CG-FILE-001", "Upload saved under the client-supplied filename",
          "Using the original filename lets attackers choose the path, extension and overwrite files.",

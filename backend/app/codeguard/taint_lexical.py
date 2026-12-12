@@ -210,7 +210,9 @@ PHP = LangSpec(
         LexSink("ssrf", _c(r"\bcurl_init\s*\(|CURLOPT_URL|\bfsockopen\s*\(|(Http|Guzzle\\Client|\$client)->(get|post|request|send)\s*\(|"
                            r"\bfile_get_contents\s*\(\s*['\"]?\$"), "outbound HTTP request"),
         LexSink("xss", _c(r"\b(echo|print|printf)\b|<\?=|->write\s*\("), "HTML output"),
-        LexSink("open_redirect", _c(r"header\s*\(\s*['\"]Location:|\bredirect\s*\(|Redirect::to\s*\("), "redirect"),
+        LexSink("open_redirect", _c(r"(?i:header\s*\(\s*['\"]location\s*:)|\bredirect\s*\(|Redirect::to\s*\("), "redirect"),
+        # `$html .= '<pre>Hello ' . $_GET['name'] . '</pre>'`: markup built from request data into a variable that is printed later
+        LexSink("xss", _c(r"^\s*\$\w+(?:\[[^\]]*\])?\s*\.?=\s*(?=['\"]|\$[\w\[\]'\"]+\s*\.)(?=[^;]*['\"][^'\"]*<[A-Za-z/])"), "HTML built into an output variable"),
         LexSink("deserialization", _c(r"\bunserialize\s*\("), "deserialization"),
         LexSink("ldap_injection", _c(r"\bldap_(search|list|read)\s*\("), "LDAP search"),
         LexSink("xpath_injection", _c(r"->xpath\s*\(|\bxpath_eval\s*\("), "XPath query"),
@@ -763,6 +765,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
 
         if sf.language in ("javascript", "typescript"):
             stmt = _apply_type_guards(stmt, lineno, raw, env, guarded)
+        elif sf.language == "php":
+            _apply_php_guards(stmt, env)
         # does the statement carry taint?
         src_m = spec.sources.search(stmt)
         arch_m = spec.archive.search(stmt) if spec.archive is not None and not src_m else None
@@ -842,6 +846,22 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
 
 
 _TYPE_GUARD = re.compile(r"\btypeof\s+([\w$]+(?:\.[\w$]+)*)\s*(?:!==|!=|===|==)\s*['\"]string['\"]")
+
+
+_PHP_GUARD = re.compile(r"\b(?:is_numeric|ctype_digit|ctype_alnum|is_int|is_float)\s*\(\s*\$(\w+)|"
+                        r"\bfilter_var\s*\(\s*\$(\w+)\s*,\s*FILTER_VALIDATE_(?:INT|FLOAT|BOOLEAN|IP|EMAIL)\b")
+
+
+def _apply_php_guards(stmt: str, env: dict[str, _Var]) -> None:
+    """`if (is_numeric($octet[0]) && ...)`: a value that must be numeric (or an IP, e-mail, integer) cannot carry an injection
+    payload, so the variable stops being tainted from here on. Not flow-aware: the `else` branch is treated the same."""
+    if not re.match(r"\s*(?:\}\s*else\s*)?(?:if|elseif|while)\b", stmt):
+        return
+    for m in _PHP_GUARD.finditer(stmt):
+        name = "$" + (m.group(1) or m.group(2))
+        v = env.get(name)
+        if v is not None:
+            env[name] = _Var(v.origin, v.line, v.sanitized | _NUM, v.code)
 
 
 def _apply_type_guards(stmt: str, lineno: int, raw: str, env: dict[str, _Var], guarded: dict[str, str]) -> str:
@@ -1088,6 +1108,8 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
         rm = re.search(r"\b(\w+)\s*\.\s*update\s*\(", stmt)
         if rm and re.search(rf"\b(?:Signature|MessageDigest|Mac|Cipher|CRC32|Adler32|Checksum)\s+{re.escape(rm.group(1))}\b", sf.text):
             return True
+    if sk.vuln in ("path_traversal", "ssrf") and sf.language == "php" and re.fullmatch(r"\s*['\"]php://(?:input|stdin)['\"]\s*", hay):
+        return True  # reading the request body is not a file path chosen by the client
     if sk.vuln == "xxe" and sf.language == "java" and _xxe_hardened(sf.text):
         return True
     if sk.vuln == "open_redirect" and sf.language == "ruby" and re.search(r"only_path:\s*true", stmt):

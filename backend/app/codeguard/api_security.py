@@ -1207,51 +1207,107 @@ class _LexAnalyzer:
             out.append(r)
         return out
 
+    def _laravel_controller(self, name: str) -> SourceFile | None:
+        short = name.split("\\")[-1]
+        return next((f for f in self.files if f.path.endswith(f"{short}.php")), None)
+
+    def _laravel_bind(self, r: _Route, stmt: str, cname: str, method: str) -> str:
+        """Join a route to its controller method: auth evidence from the constructor, the handler name, the parameters and
+        the method body (returned for the evidence checks)."""
+        r.handler = f"{cname.split(chr(92))[-1]}@{method}"
+        cf = self._laravel_controller(cname)
+        if cf is None:
+            return stmt
+        cl = cf.text.splitlines()
+        mi = next((k for k, ln in enumerate(cl) if re.search(rf"function\s+{re.escape(method)}\s*\(", ln)), None)
+        if mi is None:
+            return stmt
+        if re.search(r"\$this->middleware\(\s*['\"]auth", cf.text):
+            r.auth_evidence.append("controller constructor middleware('auth')")
+        r.params = r.params or _signature_params(cl, mi)
+        return _brace_region(cl, mi)
+
     def _laravel(self, sf: SourceFile) -> list[_Route]:
         if "Route::" not in sf.text:
             return []
         out: list[_Route] = []
         lines = sf.text.splitlines()
-        group_stack: list[tuple[int, bool, bool, bool]] = []  # (open-brace depth, auth, public, role)
+        group_stack: list[tuple[int, bool, bool, bool, str]] = []  # (open-brace depth, auth, public, role, prefix)
         depth = 0
+        std = {"index": ("GET", ""), "create": ("GET", "/create"), "store": ("POST", ""), "show": ("GET", "/{id}"),
+               "edit": ("GET", "/{id}/edit"), "update": ("PUT", "/{id}"), "destroy": ("DELETE", "/{id}")}
         for i, line in enumerate(lines):
-            gm = re.search(r"(Route::middleware\(([^)]*)\)|Route::group\(\s*\[([^\]]*)\])", line)
+            gm = re.search(r"(Route::middleware\(([^)]*)\)|Route::prefix\(([^)]*)\)|Route::group\(\s*\[([^\]]*)\])", line)
             if gm and ("group(" in line or "->group" in line):
-                mw = gm.group(2) or gm.group(3) or ""
-                group_stack.append((depth, bool(re.search(r"auth|sanctum|jwt|passport", mw)), False, bool(re.search(r"role|can:|admin|permission", mw))))
+                mw = " ".join(g for g in (gm.group(2), gm.group(4)) if g)
+                pm = re.search(r"prefix\(\s*['\"]([^'\"]*)['\"]|['\"]prefix['\"]\s*=>\s*['\"]([^'\"]*)['\"]", line)
+                prefix = (pm.group(1) or pm.group(2) or "") if pm else ""
+                group_stack.append((depth, bool(re.search(r"auth|sanctum|jwt|passport", mw)), False,
+                                    bool(re.search(r"role|can:|admin|permission", mw)), prefix))
             depth += line.count("{") - line.count("}")
             while group_stack and depth <= group_stack[-1][0] and "});" in line:
                 group_stack.pop()
             m = _LARAVEL.search(line)
             if not m:
                 continue
-            rm = m.group("m").upper().replace("APIRESOURCE", "ANY").replace("RESOURCE", "ANY")
-            r = _Route("ANY" if rm in ("ANY",) else rm, m.group("p"), "laravel", sf.path, i + 1, m.group("p"))
-            stmt = " ".join(lines[i: i + 4])
-            if re.search(r"->middleware\(\s*\[?[^)]*(auth|sanctum|jwt|passport)", stmt):
-                r.auth_evidence.append("->middleware(auth)")
-            if re.search(r"->middleware\(\s*\[?[^)]*(can:|role|admin|permission)", stmt):
-                r.role_evidence = "->middleware(can:/role)"
-            if any(g[1] for g in group_stack):
-                r.auth_evidence.append("route group middleware auth")
-            if any(g[3] for g in group_stack):
-                r.role_evidence = r.role_evidence or "route group role/can middleware"
-            if "withoutMiddleware" in stmt:
-                r.public_evidence = "withoutMiddleware"
+            stmt = " ".join(lines[i: i + 4]).split(";")[0]
+            gprefix = "/".join(g[4].strip("/") for g in group_stack if g[4])
+            verb = m.group("m").lower()
+            base = _join_path(gprefix, m.group("p"))
+
+            def finish(r: _Route, stmt: str = stmt) -> None:
+                if re.search(r"->middleware\(\s*\[?[^)]*(auth|sanctum|jwt|passport)", stmt):
+                    r.auth_evidence.append("->middleware(auth)")
+                if re.search(r"->middleware\(\s*\[?[^)]*(can:|role|admin|permission)", stmt):
+                    r.role_evidence = "->middleware(can:/role)"
+                if any(g[1] for g in group_stack):
+                    r.auth_evidence.append("route group middleware auth")
+                if any(g[3] for g in group_stack):
+                    r.role_evidence = r.role_evidence or "route group role/can middleware"
+                if "withoutMiddleware" in stmt:
+                    r.public_evidence = "withoutMiddleware"
+
+            if verb in ("resource", "apiresource"):
+                rc = re.search(r",\s*([\w\\]+)::class", stmt)
+                if rc is None:
+                    r = _Route("ANY", base, "laravel", sf.path, i + 1, m.group("p"))
+                    finish(r)
+                    self._body_evidence(r, stmt)
+                    out.append(r)
+                    continue
+                acts = [a for a in std if not (verb == "apiresource" and a in ("create", "edit"))]
+                only = re.search(r"->only\(\s*\[([^\]]*)\]", stmt)
+                exc = re.search(r"->except\(\s*\[([^\]]*)\]", stmt)
+                if only:
+                    acts = [a for a in acts if a in re.findall(r"['\"](\w+)['\"]", only.group(1))]
+                if exc:
+                    acts = [a for a in acts if a not in re.findall(r"['\"](\w+)['\"]", exc.group(1))]
+                cf = self._laravel_controller(rc.group(1))
+                single = re.sub(r"s$", "", m.group("p").strip("/").split("/")[-1])
+                for a in acts:
+                    if cf is not None and not re.search(rf"function\s+{a}\s*\(", cf.text):
+                        continue  # only the methods the controller defines are routed
+                    meth, tail = std[a]
+                    r = _Route(meth, base + tail.replace("{id}", "{" + single + "}"), "laravel", sf.path, i + 1, m.group("p"))
+                    r.params = re.findall(r"\{(\w+)\??\}", r.path)
+                    finish(r)
+                    self._body_evidence(r, self._laravel_bind(r, stmt, rc.group(1), a))
+                    out.append(r)
+                continue
+            rm = verb.upper()
+            r = _Route("ANY" if rm in ("ANY",) else rm, base, "laravel", sf.path, i + 1, m.group("p"))
+            finish(r)
             r.params = re.findall(r"\{(\w+)\??\}", m.group("p"))
-            ctrl = re.search(r"\[\s*(\w+)::class\s*,\s*['\"](\w+)['\"]", stmt)
             body = stmt
-            if ctrl:
-                cf = next((f for f in self.files if f.path.endswith(f"{ctrl.group(1)}.php")), None)
-                if cf:
-                    cl = cf.text.splitlines()
-                    mi = next((k for k, ln in enumerate(cl) if re.search(rf"function\s+{ctrl.group(2)}\s*\(", ln)), None)
-                    if mi is not None:
-                        body = _brace_region(cl, mi)
-                        if re.search(r"\$this->middleware\(\s*['\"]auth", cf.text):
-                            r.auth_evidence.append("controller constructor middleware('auth')")
-                        r.handler = f"{ctrl.group(1)}@{ctrl.group(2)}"
-                        r.params = r.params or _signature_params(cl, mi)
+            # `[Ctrl::class, 'method']`, `'Ctrl@method'` (Laravel 7 and older), or an invokable `Ctrl::class`
+            tgt = re.search(r"\[\s*([\w\\]+)::class\s*,\s*['\"](\w+)['\"]", stmt) or \
+                re.search(r"['\"]([\w\\]+)@(\w+)['\"]", stmt)
+            if tgt:
+                body = self._laravel_bind(r, stmt, tgt.group(1), tgt.group(2))
+            else:
+                inv = re.search(r",\s*([\w\\]+)::class\s*\)", stmt)
+                if inv:
+                    body = self._laravel_bind(r, stmt, inv.group(1), "__invoke")
             self._body_evidence(r, body)
             out.append(r)
         return out

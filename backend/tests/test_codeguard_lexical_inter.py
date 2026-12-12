@@ -644,3 +644,36 @@ end
     assert _parse_funcdef("  def index", "ruby") == ("index", [])
     assert _parse_funcdef("  def self.find name, opts = {}", "ruby") == ("find", ["name", "opts"])
     assert _parse_funcdef("  def valid?", "ruby") == ("valid?", [])
+
+
+def _php(code: str) -> list[tuple[str, int]]:
+    from app.codeguard.model import SourceFile
+
+    return sorted((f.extra["vuln_class"], f.line) for f in analyze([SourceFile("p.php", "php", code, len(code))]))
+
+
+def test_php_lowercase_location_header_and_html_built_into_a_variable() -> None:
+    code = """<?php
+if (array_key_exists("redirect", $_GET)) {
+	header ("location: " . $_GET['redirect']);
+}
+$html .= '<pre>Hello ' . $_GET['name'] . '</pre>';
+$result = mysqli_query($db, "SELECT 1") or die('<pre>' . mysqli_error($db) . '</pre>');
+$safe .= '<pre>Hello ' . htmlspecialchars($_GET['name']) . '</pre>';
+"""
+    assert _php(code) == [("open_redirect", 3), ("xss", 5)]
+
+
+def test_php_validation_guard_and_request_body_read() -> None:
+    code = """<?php
+$target = $_REQUEST['ip'];
+$octet = explode('.', $target);
+if (is_numeric($octet[0]) && is_numeric($octet[1])) {
+	$target = $octet[0] . '.' . $octet[1];
+	$cmd = shell_exec('ping ' . $target);
+}
+$body = file_get_contents('php://input');
+$raw = $_GET['x'];
+$cmd2 = shell_exec('ls ' . $raw);
+"""
+    assert _php(code) == [("command_injection", 10)]

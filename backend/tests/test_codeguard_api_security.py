@@ -305,6 +305,22 @@ def test_laravel_route_group_middleware() -> None:
     assert [f.extra["route"] for f in findings if f.rule_id == "CG-AUTHN-001"] == ["/orders"]
 
 
+LARAVEL_OLD_STYLE = """
+    <?php
+    Route::get('/companies', 'CompanyController@index');
+    Route::get('/api/jobs', Api\\ListJobs::class);
+    Route::post('/messages', 'MessageController@store');
+"""
+
+
+def test_laravel_string_and_invokable_handlers() -> None:
+    eps, _ = run(routes__web_dot_php=LARAVEL_OLD_STYLE)
+    by = {e.path: e.handler for e in eps}
+    assert by["/companies"] == "CompanyController@index"
+    assert by["/messages"] == "MessageController@store"
+    assert by["/api/jobs"] != "MessageController@store"
+
+
 NEST_VULN = """
     import { Controller, Get, Param } from '@nestjs/common';
     @Controller('documents')
