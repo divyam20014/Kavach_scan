@@ -334,3 +334,94 @@ def test_vendored_javascript_libraries_are_matched_against_the_catalog(tmp_path:
     assert res.sbom is not None and any(c.name == "jquery" and c.version == "1.12.4" for c in res.sbom.components)
     assert res.inventory.coverage()["vendored_libraries"] == [
         {"name": "jquery", "version": "1.12.4", "path": "static/js/jquery.min.js"}]
+
+
+DRF_FILES = {
+    "config/urls.py": "from django.urls import path, include\nurlpatterns = [path('api/', include('app.urls'))]\n",
+    "app/urls.py": textwrap.dedent("""
+        from django.urls import path
+        from rest_framework import routers
+        from .views import SignupView, ProfileView, MemberViewSet, SafeSignupView, StaffViewSet
+        router = routers.DefaultRouter()
+        router.register(r'members', MemberViewSet)
+        router.register(r'staff', StaffViewSet)
+        urlpatterns = [path('signup/', SignupView.as_view()), path('safe-signup/', SafeSignupView.as_view()),
+                       path('profile/', ProfileView.as_view())]
+        urlpatterns += router.urls
+    """),
+    "app/models.py": textwrap.dedent("""
+        from django.contrib.auth.models import AbstractUser
+        from django.db import models
+        class Member(AbstractUser):
+            role = models.CharField(max_length=10)
+            ssh_key = models.CharField(max_length=100)
+            nickname = models.CharField(max_length=20)
+    """),
+    "app/serializers.py": textwrap.dedent("""
+        from rest_framework import serializers
+        from .models import Member
+        class SignupSerializer(serializers.ModelSerializer):
+            class Meta:
+                model = Member
+                fields = ('username', 'password', 'role')
+                extra_kwargs = {'password': {'write_only': True}}
+        class SafeSignupSerializer(serializers.ModelSerializer):
+            class Meta:
+                model = Member
+                fields = ('username', 'password', 'role')
+                extra_kwargs = {'password': {'write_only': True}, 'role': {'read_only': True}}
+        class PoppedSerializer(serializers.ModelSerializer):
+            class Meta:
+                model = Member
+                fields = ('username', 'role')
+            def create(self, validated_data):
+                validated_data.pop('role', None)
+                return Member.objects.create(**validated_data)
+        class MemberSerializer(serializers.ModelSerializer):
+            class Meta:
+                model = Member
+                fields = '__all__'
+        class StaffSerializer(serializers.ModelSerializer):
+            class Meta:
+                model = Member
+                fields = ('username', 'nickname')
+    """),
+    "app/views.py": textwrap.dedent("""
+        from rest_framework import generics, viewsets
+        from rest_framework.permissions import AllowAny, IsAuthenticated
+        from .serializers import (SignupSerializer, SafeSignupSerializer, PoppedSerializer, MemberSerializer, StaffSerializer)
+        class SignupView(generics.CreateAPIView):
+            serializer_class = SignupSerializer
+            permission_classes = [AllowAny]
+        class SafeSignupView(generics.CreateAPIView):
+            serializer_class = SafeSignupSerializer
+            permission_classes = [AllowAny]
+        class ProfileView(generics.CreateAPIView):
+            serializer_class = PoppedSerializer
+            permission_classes = [AllowAny]
+        class MemberViewSet(viewsets.ModelViewSet):
+            queryset = Member.objects.all()
+            serializer_class = MemberSerializer
+            permission_classes = [IsAuthenticated]
+        class StaffViewSet(viewsets.ModelViewSet):
+            queryset = Member.objects.all()
+            serializer_class = StaffSerializer
+            permission_classes = [IsAuthenticated]
+    """),
+}
+
+
+def test_drf_serializer_fields_writable_and_readable(tmp_path: Path) -> None:
+    res = engine.run_scan(write(tmp_path, DRF_FILES), engines=["api_security"], intelligence=False, sbom=False)
+    got = sorted((f.rule_id, f.extra["serializer"], f.extra["field"], f.severity) for f in res.findings if f.rule_id.startswith("CG-DRF"))
+    assert got == sorted([
+        ("CG-DRF-001", "MemberSerializer", "groups", "medium"),
+        ("CG-DRF-001", "MemberSerializer", "is_staff", "medium"),
+        ("CG-DRF-001", "MemberSerializer", "is_superuser", "medium"),
+        ("CG-DRF-001", "MemberSerializer", "role", "medium"),
+        ("CG-DRF-001", "MemberSerializer", "user_permissions", "medium"),
+        ("CG-DRF-001", "MemberSerializer", "is_active", "medium"),
+        ("CG-DRF-001", "SignupSerializer", "role", "high"),
+        ("CG-DRF-002", "MemberSerializer", "password", "medium"),
+        ("CG-DRF-002", "MemberSerializer", "ssh_key", "medium"),
+    ])
