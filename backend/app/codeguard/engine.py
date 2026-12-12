@@ -222,6 +222,13 @@ def _run_logic(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     return res.findings
 
 
+def _vendored_packages(inv: Inventory) -> list[Any]:
+    """Libraries copied into the repository (`static/js/jquery-1.12.4.min.js`), as npm packages for the advisory match."""
+    from app.scanners.repo_scan.manifest_parsers import ManifestPackage
+
+    return [ManifestPackage("npm", v.name, v.version, v.path) for v in inv.vendored]
+
+
 def _run_dependencies(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     from app.scanners.repo_scan.dependency_scanner import scan as scan_deps
 
@@ -232,7 +239,7 @@ def _run_dependencies(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
         return []
     if getattr(cat, "stale", False):
         st.warnings.append(f"Advisory catalog is stale (last updated {getattr(cat, 'updated_at', 'unknown')}); results may miss recent advisories.")
-    fs, pkgs, warns = scan_deps(Path(ctx.inv.root), cat, checkpoint=ctx.checkpoint)
+    fs, pkgs, warns = scan_deps(Path(ctx.inv.root), cat, checkpoint=ctx.checkpoint, extra_packages=_vendored_packages(ctx.inv))
     st.warnings.extend(warns[:20])
     st.files_analyzed = len({p.source_file for p in pkgs})
     out = []
@@ -242,7 +249,7 @@ def _run_dependencies(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
             message=f"{d.cve_id} affects {d.pkg_name} {d.affected_range} ({d.match_kind} match); catalog {d.catalog_id} {d.catalog_version}, imported {d.catalog_date}.",
             severity=d.severity.value, confidence=d.confidence.value, path=d.source_file, line=0, cwe=[1395],
             owasp=["A06:2021-Vulnerable and Outdated Components"], category="dependencies",
-            code=f"{d.pkg_name}=={d.pkg_version}",
+            code=f"{d.pkg_name}=={d.pkg_version}" + (" (bundled copy)" if d.source_file.endswith((".js", ".ts")) else ""),
             remediation=f"Upgrade {d.pkg_name} beyond the affected range ({d.affected_range}).",
             impact="A known vulnerable version is declared; reachability of the vulnerable code is not assessed.",
             explanation="Exact name/version match against the imported advisory catalog. Presence of a vulnerable version, not exploitation.",
@@ -341,7 +348,7 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
     if sbom:
         on_stage("sbom")
         try:
-            res.sbom = sbom_mod.collect(root, checkpoint)
+            res.sbom = sbom_mod.collect(root, checkpoint, extra=_vendored_packages(inv))
         except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, RecursionError, MemoryError, IndexError) as exc:
             res.sbom_error = f"{exc.__class__.__name__}: {str(exc)[:300]}"
             log.warning("codeguard sbom failed: %s", res.sbom_error)

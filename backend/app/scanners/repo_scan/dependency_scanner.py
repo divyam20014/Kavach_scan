@@ -20,7 +20,7 @@ attempt to replicate (see the module docstring in the code this replaces,
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -124,6 +124,7 @@ def scan(
     *,
     max_files: int = MAX_FILES_SCANNED,
     checkpoint: Callable[[], None] | None = None,
+    extra_packages: Sequence[ManifestPackage] = (),
 ) -> tuple[list[DependencyFinding], list[ManifestPackage], list[str]]:
     """Returns (cve_findings, packages, warnings). `packages` is the full inventory
     (software bill of materials) regardless of whether any CVE matched; the caller decides
@@ -146,6 +147,7 @@ def scan(
         packages.extend(found)
         warnings.extend(parse_warnings)
 
+    packages.extend(extra_packages)  # libraries copied into a static folder, identified by banner
     findings: list[DependencyFinding] = []
     if catalog.available:
         for pkg in packages:

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -105,12 +105,12 @@ def purl(ecosystem: str, name: str, version: str) -> str:
     return f"pkg:generic/{_q(name)}@{v}"
 
 
-def collect(root: Path, checkpoint: Callable[[], None] = lambda: None) -> Sbom:
+def collect(root: Path, checkpoint: Callable[[], None] = lambda: None, extra: Sequence[Any] = ()) -> Sbom:
     """Inventory of every exactly-pinned package declared by a supported manifest under `root`, de-duplicated by
     (ecosystem, name, version); every manifest that declares a package is kept as one of its sources."""
     from app.scanners.repo_scan.dependency_scanner import scan
 
-    _f, pkgs, warns = scan(root, _NoCatalog(), checkpoint=checkpoint)  # type: ignore[arg-type]
+    _f, pkgs, warns = scan(root, _NoCatalog(), checkpoint=checkpoint, extra_packages=extra)  # type: ignore[arg-type]
     merged: dict[tuple[str, str, str], Component] = {}
     for p in pkgs:
         key = (p.ecosystem, p.name, p.version)

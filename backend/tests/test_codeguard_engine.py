@@ -303,3 +303,34 @@ def test_git_history_finds_deleted_credential_and_removed_auth() -> None:
 def test_git_history_engine_skipped_without_history(tmp_path: Path) -> None:
     res = engine.run_scan(write(tmp_path, {"a.py": "x=1\n"}), engines=["git_history"])
     assert res.statuses[0].status == "skipped" and res.statuses[0].warnings
+
+
+def test_vendored_javascript_libraries_are_matched_against_the_catalog(tmp_path: Path) -> None:
+    from app.codeguard.vendored import detect
+    from app.scanners.webapp.components import CveMatch
+
+    jq = "/*! jQuery v1.12.4 | (c) jQuery Foundation | jquery.org/license */\n" + "!function(a,b){}(window);\n" * 1500
+    assert (detect("static/js/jquery.min.js", jq) or object()).__dict__ == {"name": "jquery", "version": "1.12.4", "path": "static/js/jquery.min.js"}
+    tiny = "var tinymce = {majorVersion : '3', minorVersion : '5.8', releaseDate : '2012'};\n"
+    assert detect("static/tinymce/tiny_mce.js", tiny).version == "3.5.8"  # type: ignore[union-attr]
+    assert detect("static/js/jquery-3.5.1.min.js", "x=1;").version == "3.5.1"  # type: ignore[union-attr]
+    assert detect("static/app.js", "var jquery = '9.9.9'; // our code\n") is None
+    assert detect("static/lodash-bundle.js", "// uses lodash VERSION = '4.17.11' maybe\n") is None
+
+    class Catalog:
+        available = True
+        stale = False
+        updated_at = "2026-12-01"
+
+        def match(self, product: str, version: str) -> list[CveMatch]:
+            if product == "jquery" and version == "1.12.4":
+                return [CveMatch("CVE-2020-11022", "jquery", version, "range", "<3.5.0", "test", "1", "2026-12-01")]
+            return []
+
+    root = write(tmp_path, {"static/js/jquery.min.js": jq, "routes/app.js": "const a = 1\n"})
+    res = engine.run_scan(root, engines=["dependencies"], catalog=Catalog(), sbom=True)
+    hits = [f for f in res.findings if f.rule_id == "CVE-2020-11022"]
+    assert len(hits) == 1 and hits[0].path == "static/js/jquery.min.js" and "bundled copy" in hits[0].code
+    assert res.sbom is not None and any(c.name == "jquery" and c.version == "1.12.4" for c in res.sbom.components)
+    assert res.inventory.coverage()["vendored_libraries"] == [
+        {"name": "jquery", "version": "1.12.4", "path": "static/js/jquery.min.js"}]

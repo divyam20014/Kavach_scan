@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.codeguard.model import SourceFile
+from app.codeguard.vendored import VendoredLib
+from app.codeguard.vendored import detect as detect_vendored
 
 MAX_FILE_BYTES = 2_000_000
 MAX_FILES = 30_000
@@ -89,6 +91,7 @@ class Inventory:
     language_lines: Counter[str] = field(default_factory=Counter)
     unsupported: Counter[str] = field(default_factory=Counter)
     skipped: list[str] = field(default_factory=list)
+    vendored: list[VendoredLib] = field(default_factory=list)  # libraries identified by banner or version constant
     bundled: int = 0  # third-party/minified JavaScript files left out of the analysis
     warnings: list[str] = field(default_factory=list)
     truncated: bool = False
@@ -111,6 +114,7 @@ class Inventory:
             "unsupported_source_files": dict(self.unsupported),
             "skipped": self.skipped[:50],
             "bundled_files_skipped": self.bundled,
+            "vendored_libraries": [{"name": v.name, "version": v.version, "path": v.path} for v in self.vendored[:100]],
             "truncated": self.truncated,
         }
 
@@ -228,7 +232,12 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
                 continue
             total_bytes += size
             text = blob.decode("utf-8", errors="replace")
-            if looks_bundled(rel, text, lang):
+            bundled = looks_bundled(rel, text, lang)
+            if lang in ("javascript", "typescript") and (bundled or _STATIC_ROOT.search(rel) or _BUNDLE_DIR.search(rel)):
+                lib = detect_vendored(rel, text)
+                if lib is not None:
+                    inv.vendored.append(lib)
+            if bundled:
                 inv.skipped.append(f"{rel}: bundled or minified third-party code")
                 inv.bundled += 1
                 total_bytes -= size
