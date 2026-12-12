@@ -382,12 +382,22 @@ class FileContext:
         return ""
 
 
+# attributes that are not model fields, or are too generic to say anything about the value read from them
+_STORED_IGNORE = frozenset({"id", "pk", "objects", "data", "value", "values", "get", "post", "args", "kwargs", "request", "user",
+                            "session", "cookies", "headers", "files", "form", "query", "json", "text", "content", "status", "code"})
+_STORED_BASES = re.compile(r"^(?:self|cls|request|req|g|session|flask\.g|flask\.session|args|kwargs|os\.environ|sys|settings|config)$")
+_STORED_WRITERS = frozenset({"create", "update", "update_or_create", "get_or_create", "bulk_create", "insert", "insert_one", "update_one",
+                             "set", "setdefault"})
+
+
 class ProjectIndex:
     """All functions across files, for name-based call resolution."""
 
     def __init__(self) -> None:
         self.by_name: dict[str, list[FuncInfo]] = {}
         self.funcs: list[FuncInfo] = []
+        # field name -> (taint, path, line) of a write of request data into `obj.field` / `Model(field=...)`
+        self.stored: dict[str, tuple[Taint, str, int]] = {}
 
     def add(self, fi: FuncInfo) -> None:
         self.funcs.append(fi)
@@ -514,7 +524,12 @@ class FunctionAnalyzer:
                 return src
             if d in ("sys.argv",):
                 return Taint("cli", "sys.argv", (self.step(node, "source", "command-line argument"),))
-            return self.taint_of(node.value)
+            inner = self.taint_of(node.value)
+            if inner is None and node.attr in self.index.stored and isinstance(node.ctx, ast.Load):
+                w, wpath, wline = self.index.stored[node.attr]
+                return Taint("stored", f"stored field '.{node.attr}' (set from {w.origin} at {wpath}:{wline})",
+                             (self.step(node, "source", f"field '.{node.attr}' is read back; request data is stored into it at {wpath}:{wline}"),))
+            return inner
         if isinstance(node, ast.Subscript):
             d = _dotted(node)
             if d == "os.environ":
@@ -678,10 +693,26 @@ class FunctionAnalyzer:
             bucket.append(hit)
 
     # ---- sinks
+    def _note_stored_write(self, attr: str, base: str, t: Taint | None, node: ast.AST) -> None:
+        """Remember that request data is written into a field called `attr` (`user.profile.image = request...`,
+        `Model(path=request...)`), so a later read of that field in another request is a stored source."""
+        if t is None or t.kind != "http" or attr in _STORED_IGNORE or _STORED_BASES.match(base) or attr.startswith("_"):
+            return
+        self.index.stored.setdefault(attr, (t, self.ctx.sf.path, getattr(node, "lineno", 0)))
+
+    def _note_stored_call(self, node: ast.Call, raw: str) -> None:
+        last = raw.split(".")[-1]
+        if not (last[:1].isupper() or last in _STORED_WRITERS):
+            return
+        for kw in node.keywords:
+            if kw.arg:
+                self._note_stored_write(kw.arg, "", self.taint_of(kw.value), node)
+
     def check_sink(self, node: ast.Call) -> None:
         raw = _dotted(node.func)
         if not raw:
             return
+        self._note_stored_call(node, raw)
         resolved = self.ctx.resolve(raw)
         short = raw.split(".")[-1]
         recv_text = raw.rsplit(".", 1)[0] if "." in raw else ""
@@ -714,6 +745,8 @@ class FunctionAnalyzer:
                 t = self.taint_of(expr)
                 if t is None or spec.vuln in t.sanitized:
                     continue
+                if t.kind == "stored" and spec.vuln in ("xss", "ssti"):
+                    continue  # templates escape stored values and generic field names are read everywhere: too noisy
                 if spec.vuln == "sql_injection" and spec.args == (0,) and self._is_safe_sql_text(expr):
                     continue
                 if spec.vuln == "open_redirect" and _fixed_local_prefix(expr):
@@ -783,6 +816,7 @@ class FunctionAnalyzer:
             for el in target.elts:
                 self._bind(el.value if isinstance(el, ast.Starred) else el, t)
         elif isinstance(target, ast.Attribute):
+            self._note_stored_write(target.attr, ast.unparse(target.value), t, target)
             d = _dotted(target)
             if d:
                 if t is None:
@@ -1007,6 +1041,7 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
     for it in range(MAX_ITER):
         checkpoint()
         before = [f.signature() for f in index.funcs]
+        stored_before = set(index.stored)
         final_hits = []
         for fi in index.funcs:
             ctx = ctx_by_path[fi.file.path]
@@ -1022,7 +1057,7 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
                     fi.returns_params.add(t.param)
                 elif fi.returns_source is None:
                     fi.returns_source = t
-        if [f.signature() for f in index.funcs] == before and it > 0:
+        if [f.signature() for f in index.funcs] == before and set(index.stored) == stored_before and it > 0:
             break
     findings = [_to_finding(h) for h in _dedupe(final_hits)]
     return findings, warnings, len(contexts)
@@ -1058,10 +1093,14 @@ def _to_finding(h: Hit) -> EngineFinding:
         sev = "medium"
     if t.kind == "external" and sev == "high":
         sev = "medium"
+    if t.kind == "stored" and sev in ("high", "critical"):
+        sev = "medium"
+    stored_note = (" The value was stored from request data earlier and is read back here (second-order flow); "
+                   "it is exploitable only if the write path does not validate it." if t.kind == "stored" else "")
     note = f" Heuristic validator(s) seen: {', '.join(t.weak)} (name-based; not proven to sanitise)." if t.weak else ""
     expl = (f"Untrusted data from {t.origin} ({t.kind}) reaches {h.sink_desc} at {h.path}:{h.line} "
             f"without a sanitiser for {h.vuln.replace('_', ' ')}"
-            + (f", crossing {len(files)} file(s)." if interproc else ".") + note)
+            + (f", crossing {len(files)} file(s)." if interproc else ".") + note + stored_note)
     return EngineFinding(
         rule_id=str(spec["rule"]), engine="injection", title=str(spec["title"]),
         message=f"{spec['title']}: {t.origin} flows to {h.sink_desc}.{note}", severity=sev,

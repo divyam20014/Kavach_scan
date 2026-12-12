@@ -319,3 +319,57 @@ def test_redirect_to_a_fixed_local_path_is_not_an_open_redirect() -> None:
         assert flows(safe) == [], safe
     for unsafe in ("'/' + pid", "pid", "'//' + pid", "f'/{pid}'", "'http://x/' + pid"):
         assert flows(unsafe) == ["open_redirect"], unsafe
+
+
+def test_stored_values_are_a_source_only_when_request_data_is_written_to_that_field() -> None:
+    writer = """
+        from django.shortcuts import redirect
+        def save_profile(request, user):
+            user.profile.avatar_url = request.POST.get("avatar_url")
+            user.profile.save()
+        def show(request):
+            user = User.objects.get(pk=1)
+            target = user.profile.avatar_url
+            return redirect(target)
+    """
+    findings, _ = run(writer)
+    assert classes(findings) == ["open_redirect"]
+    assert findings[0].extra["source_kind"] == "stored" and findings[0].confidence == "potential"
+    assert "stored" in findings[0].explanation
+
+    # the field is never written from request data: nothing to report
+    assert classes(run("""
+        from django.shortcuts import redirect
+        def show(request):
+            user = User.objects.get(pk=1)
+            return redirect(user.profile.avatar_url)
+    """)[0]) == []
+    # model constructors and create() count as writes
+    ctor = """
+        import os
+        from django.http import HttpResponse
+        def upload(request):
+            Doc.objects.create(path=request.GET.get("p"))
+        def read(request):
+            doc = Doc.objects.get(pk=1)
+            return open(doc.path).read()
+    """
+    assert classes(run(ctor)[0]) == ["path_traversal"]
+    # `self.x = request value` is object state, not a stored field; stored values are never XSS/SSTI leads
+    assert classes(run("""
+        from flask import request
+        class V:
+            def put(self):
+                self.label = request.args.get("label")
+            def get(self):
+                row = Row.objects.get(pk=1)
+                return open(row.label)
+    """)[0]) == []
+    assert classes(run("""
+        from django.http import HttpResponse
+        def save(request, user):
+            user.bio = request.POST.get("bio")
+        def show(request):
+            user = User.objects.get(pk=1)
+            return HttpResponse(user.bio)
+    """)[0]) == []
