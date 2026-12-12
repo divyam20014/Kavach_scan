@@ -96,9 +96,19 @@ JS_POS = [
     ("a.js", "ssrf", "function research (req, res) {\n  const url = req.query.url + req.query.symbol\n  return needle.get(url, (e, r, body) => res.end(body))\n}\n"),
     ("a.js", "nosql_injection", "function find (req, res) {\n  const threshold = req.query.threshold\n"
                                 "  return col.find({ $where: `this.stocks > '${threshold}'` })\n}\n"),
+    ("a.ts", "command_injection", "import { spawn } from 'child_process'\nfunction run (req: Request, res: Response) {\n"
+                                  "  const [exec, ...args] = req.query.command.split(' ')\n  spawn(exec, args)\n}\n"),
+    ("a.ts", "ssti", "function render (req: Request, res: Response) {\n  const text = req.body.toString()\n  return dotT.compile(text)()\n}\n"),
+    ("a.ts", "open_redirect", "class A {\n  @Get('goto')\n  @Redirect()\n  async go (@Query('url') url: string) {\n    return { url }\n  }\n}\n"),
+    ("a.ts", "xpath_injection", "import xpath from 'xpath'\nfunction q (req: Request, res: Response) {\n  return xpath.select(req.query.xpath, doc)\n}\n"),
+    ("a.ts", "sql_injection", "function s (req: Request, res: Response) {\n  const q = `\n    select * from p\n    where n like '%${req.query.name}%'\n  `\n"
+                              "  return em.getConnection().execute<Product[]>(q)\n}\n"),
     ("a.ts", "xxe", "function upload ({ file }: Request, res: Response) {\n  const doc = libxml.parseXml(file.buffer.toString(), { noent: true })\n}\n"),
 ]
 JS_NEG = [
+    ("a.ts", "class A {\n  @Get(':id')\n  async one (@Param('id') id: string) {\n    return this.usersService.findOne(id)\n  }\n}\n"),
+    ("a.ts", "import { spawn } from 'child_process'\nfunction run (req: Request, res: Response) {\n  spawn('ls', [req.query.dir])\n}\n"),
+
     ("a.ts", "export function me () {\n  return (req: Request, res: Response) => {\n    const user = authenticatedUsers.get(req.cookies.token)\n"
              "    res.json(user)\n  }\n}\n"),
     ("a.ts", "export function card () {\n  return async (req: Request, res: Response) => {\n"

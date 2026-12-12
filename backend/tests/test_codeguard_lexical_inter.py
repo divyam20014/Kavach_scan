@@ -804,3 +804,21 @@ function Routes() {
 def test_js_local_closure_sees_parameters_and_multiline_destructuring_is_a_source(tmp_path: Path) -> None:
     findings = _scan(tmp_path, {"a.js": JS_CLOSURE})
     assert ("nosql_injection", "a.js", 6) in _inter(findings)
+
+
+def test_nest_injected_service_resolves_among_same_named_methods(tmp_path: Path) -> None:
+    findings = _scan(tmp_path, {
+        "products.controller.ts": "class PC {\n  constructor(private readonly productsService: ProductsService) {}\n  @Get('s')\n"
+                                  "  async s(@Query('name') name: string) {\n    return this.productsService.searchByName(name)\n  }\n}\n",
+        "products.service.ts": "class ProductsService {\n  async searchByName(name: string): Promise<P[]> {\n"
+                               "    return this.em.getConnection().execute(`select * from p where n = '${name}'`)\n  }\n}\n",
+        "users.service.ts": "class UsersService {\n  async searchByName(query: string): Promise<U[]> {\n    return this.repo.find({ name: query })\n  }\n}\n",
+    })
+    assert ("sql_injection", "products.service.ts", 3) in _inter(findings)
+
+
+def test_callee_sinks_see_the_imports_of_their_file(tmp_path: Path) -> None:
+    findings = _scan(tmp_path, {"a.ts": "import { spawn } from 'child_process'\nclass A {\n  @Get('x')\n"
+                                        "  async h(@Query('c') c: string) {\n    return this.s.launch(c)\n  }\n}\n"
+                                        "class S {\n  async launch(c: string): Promise<string> {\n    return spawn(c, [])\n  }\n}\n"})
+    assert any(v == "command_injection" for v, _, _ in _inter(findings))

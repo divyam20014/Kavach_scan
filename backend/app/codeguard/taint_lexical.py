@@ -66,11 +66,14 @@ JS = LangSpec(
                r"|\bctx\.(query|params)\b|\bprocess\.argv\b|\bevent\.(body|queryStringParameters|pathParameters)\b"),
     sinks=(
         # sqlite-style `db.get/all/run(sql)` only on receivers named like a database: `Map.get(key)` is not SQL
-        LexSink("sql_injection", _c(r"(?<!Promise)\.(query|execute|raw|\$queryRawUnsafe|\$executeRawUnsafe|queryRaw)\s*\(|"
+        LexSink("sql_injection", _c(r"(?<!Promise)\.(query|execute|raw|\$queryRawUnsafe|\$executeRawUnsafe|queryRaw)\s*(?:<[^<>()]*(?:<[^<>()]*>[^<>()]*)*>)?\(|"
                                     r"\b(?:db|database|sqlite\d*|conn|connection|pool|knex|stmt|statement)\.(?:run|all|get)\s*\("),
                 "SQL execution", True),
         LexSink("command_injection", _c(r"\b(child_process\.)?(exec|execSync)\s*\(|\bspawn(Sync)?\s*\([^)]*shell\s*:\s*true"),
                 "shell command", needs_file=_c(r"child_process|shelljs")),
+        # the executable itself (`spawn(exec, args)`) comes from the request: any program can be started
+        LexSink("command_injection", _c(r"\b(?:child_process\.)?(?:spawn|spawnSync|execFile|execFileSync)\s*\("),
+                "process launch", True, needs_file=_c(r"child_process")),
         LexSink("code_injection", _c(r"\beval\s*\(|new\s+Function\s*\(|\bvm\.(runIn\w+|Script)\s*\("), "dynamic code"),
         LexSink("path_traversal", _c(r"\bfs(\.promises)?\.(readFile|readFileSync|writeFile|writeFileSync|createReadStream|"
                                      r"createWriteStream|unlink|unlinkSync|readdir|readdirSync|appendFile|rm|rmSync|stat)\s*\(|"
@@ -81,9 +84,14 @@ JS = LangSpec(
         LexSink("xss", _c(r"\bres\.(send|write|end)\s*\(|\.innerHTML\s*=|\bdocument\.write\s*\(|dangerouslySetInnerHTML"),
                 "HTML response"),
         LexSink("open_redirect", _c(r"\bres\.redirect\s*\(|\bwindow\.location(\.href)?\s*="), "redirect"),
-        LexSink("ssti", _c(r"\b(ejs|pug|jade|handlebars|Handlebars|nunjucks|mustache|Mustache)\.(render|compile|renderString)\s*\("),
+        # NestJS: a handler decorated with @Redirect() sends the client to the `url` it returns
+        LexSink("open_redirect", _c(r"\breturn\s+(?=\{\s*url\b)"), "redirect", needs_file=_c(r"@Redirect\s*\(")),
+        LexSink("ssti", _c(r"\b(ejs|pug|jade|handlebars|Handlebars|nunjucks|mustache|Mustache)\.(render|compile|renderString)\s*\(|"
+                           r"\b(?:doT|dot|dotT)\.(?:template|compile)\s*\("),
                 "template compilation"),
         LexSink("deserialization", _c(r"\bunserialize\s*\(|yaml\.load\s*\("), "deserialization"),
+        LexSink("xpath_injection", _c(r"\bxpath\.(?:select\d*|evaluate|parse)\s*\(|\bxpath\.useNamespaces\s*\([^)]*\)\s*\("),
+                "XPath query", needs_file=_c(r"\bxpath\b")),
         LexSink("nosql_injection", _c(r"\.(find|findOne|findOneAndUpdate|updateOne|updateMany|deleteOne|deleteMany|aggregate|"
                                       r"countDocuments)\s*\(|\$where|"
                                       r"\b(?:db\.\w+|\w*[Cc]ollection)\.(?:update|remove|findAndModify)\s*\("), "MongoDB query", True),
@@ -105,7 +113,7 @@ JS = LangSpec(
     ),
     func_start=_c(r"^\s*(export\s+)?(async\s+)?function\b|=>\s*\{\s*$|=\s*(async\s+)?function\b[^{]*\{\s*$|^\s*(public|private|protected|async|static)?\s*"
                   r"(async\s+)?\w+\s*\((?:[^()]|\([^()]*\))*\)\s*(:\s*[\w<>\[\]|,. ]+\s*)?\{\s*$|\.(get|post|put|delete|patch|use)\s*\(\s*['\"`]"),
-    assign=_c(rf"^\s*(?:(?:const|let|var)\s+)?(?:\{{\s*)?({IDENT}(?:\s*,\s*{IDENT})*)(?:\s*\}})?\s*(?::\s*[\w<>\[\]|]+\s*)?=(?!=)\s*(.+)$"),
+    assign=_c(rf"^\s*(?:(?:const|let|var)\s+)?(?:[\{{\[]\s*)?((?:\.\.\.)?{IDENT}(?:\s*,\s*(?:\.\.\.)?{IDENT})*)(?:\s*[\}}\]])?\s*(?::\s*[\w<>\[\]|]+\s*)?=(?!=)\s*(.+)$"),
     param_sources=_c(rf"@(Query|Param|Body|Headers|Req)\s*\(\s*(?:['\"][^'\"]*['\"])?\s*\)\s*(?:readonly\s+)?({IDENT})\s*(?::\s*([\w\[\]<>]+))?"),
 )
 
@@ -591,6 +599,14 @@ def _statements(lines: list[str]) -> list[tuple[int, str]]:
                     break
             else:
                 text = lines[i]
+        if text.count("`") % 2 == 1:  # a template literal that spans lines is one statement
+            for k in range(i + 1, min(n, i + 40)):
+                text += " " + lines[k].strip()
+                if lines[k].count("`") % 2 == 1:
+                    j = k
+                    break
+            else:
+                text = lines[i]
         while j + 1 < n and j - i < 8 and (
                 (depth > 0 and not text.rstrip().endswith(("{", ";", "}"))) or (depth <= 0 and _continues(text, lines[j + 1]))):
             j += 1
@@ -752,7 +768,8 @@ _LOCAL_CLOSURE = re.compile(r"^\s+(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?::[^=
 
 
 def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] = (),
-                  inter: _Inter | None = None, writes: dict[str, tuple[str, int]] | None = None) -> list[EngineFinding]:
+                  inter: _Inter | None = None, writes: dict[str, tuple[str, int]] | None = None,
+                  file_text: str | None = None) -> list[EngineFinding]:
     """Intraprocedural pass over one file.
 
     `seed_params` marks the first function's parameters tainted (used to build call summaries);
@@ -815,7 +832,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
         # sinks (checked before assignment so `x = sink(x)` still reports)
         if rhs_taint is not None or src_m:
             for sk in spec.sinks:
-                if sk.needs_file is not None and not sk.needs_file.search(sf.text):
+                if sk.needs_file is not None and not sk.needs_file.search(file_text if file_text is not None else sf.text):
                     continue
                 for m in sk.rx.finditer(stmt):
                     if stmt[m.end() - 1:m.end()] == "(":
@@ -862,7 +879,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
         # assignment propagation
         am = spec.assign.match(_go_init(stmt) if sf.language == "go" else stmt)
         if am is not None and not is_func:
-            lhs_names = [n.strip() for n in am.group(1).split(",") if n.strip() not in ("_", "err")]
+            lhs_names = [n.strip().removeprefix("...") for n in am.group(1).split(",") if n.strip() not in ("_", "err")]
             rhs = am.group(2)
             t = _taint_in(rhs, spec, env)
             if t is not None:
@@ -1219,6 +1236,11 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
             and re.match(r"\s*(?:await\s+)?(?:fs(?:\.promises)?\.)?readFile(?:Sync)?\s*\(", hay):
         return True  # `yaml.load(fs.readFileSync(path))` loads file content; a tainted path is the path-traversal sink's concern
     if sk.vuln == "nosql_injection" and sf.language in ("javascript", "typescript"):
+        # `this.usersService.findOne(id)` calls the application's own service; what that service does with the value is
+        # the interprocedural pass's business, not a database call
+        if re.search(r"\b\w*Service\s*\.\s*(?:find|findOne|findOneAndUpdate|updateOne|updateMany|deleteOne|deleteMany|aggregate|"
+                     r"countDocuments)\s*\(", stmt):
+            return True
         # `Model.findOne({ where: ... })` is Sequelize/TypeORM (operators are symbols, not strings); `arr.find(x => ...)`
         # is an array search
         if re.match(r"\s*\{\s*where\s*:", hay) or re.match(r"\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>|\s*function\b", hay):
@@ -1309,6 +1331,37 @@ def _param_name(piece: str, language: str) -> str | None:
     return toks[-1] if toks else None
 
 
+_METHOD_DEF = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s*)*(?:(?:public|private|protected|static|async|override|readonly|abstract)\s+)*"
+                         r"(?:(?:get|set)\s+)?\*?\s*([A-Za-z_$][\w$]*)\s*(?:<[^>()]*>)?\s*\(")
+_NOT_METHOD = frozenset({"if", "for", "while", "switch", "catch", "return", "function", "else", "do", "with", "new", "typeof", "await",
+                         "super", "delete", "void", "throw", "yield", "import", "require"})
+
+
+def parse_js_method(stmt: str) -> tuple[str, list[str]] | None:
+    """A class or object-literal method (`async getAllUsers(@Query('x') x?: string): Promise<T> {`): name and parameters."""
+    if not stmt.rstrip().endswith("{"):
+        return None
+    m = _METHOD_DEF.match(stmt)
+    if not m or m.group(1) in _NOT_METHOD:
+        return None
+    depth, start, end = 0, m.end() - 1, -1
+    for i in range(start, len(stmt)):
+        if stmt[i] == "(":
+            depth += 1
+        elif stmt[i] == ")":
+            depth -= 1
+            if depth == 0:
+                end = i
+                break
+    if end < 0:
+        return None
+    rest = stmt[end + 1:].strip()
+    if rest and not re.match(r"^(?::[^=;]*)?\{$", rest):
+        return None  # `foo(bar) && baz {`, a call followed by a block, is not a definition
+    names = [_param_name(p, "typescript") for p in _split_top(stmt[start + 1:end])]
+    return m.group(1), [n for n in names if n and n not in ("this", "_")]
+
+
 _JS_ASSIGNED_FN = re.compile(
     r"^\s*(?:(?:export\s+)?(?:const|let|var)\s+|this\.|(?:module\.)?exports\.|[A-Za-z_$][\w$]*\.prototype\.)([A-Za-z_$][\w$]*)"
     r"\s*(?::[^=]+)?=\s*(?:async\s+)?(?:function\s*[\w$]*\s*)?\(")
@@ -1329,6 +1382,8 @@ def _parse_funcdef(stmt: str, language: str) -> tuple[str, list[str]] | None:
     if m is None and language in ("javascript", "typescript"):
         # `this.getBy = (userId, threshold, cb) => {`, `exports.x = function (a) {`, `const f = async (a, b) => {`
         m = _JS_ASSIGNED_FN.match(head)
+        if m is None:
+            return parse_js_method(head)
     if m is None:
         return None
     start = m.end() - 1
@@ -1456,7 +1511,7 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
             body = "\n".join([""] * (lineno - 1) + lines[lineno - 1:end])
             synth = SourceFile(sf.path, language, body, len(body))
             reach: dict[str, dict[tuple[str, str, int], _SinkReach]] = {}
-            for f in _analyze_file(synth, spec, seed_params=tuple(params), inter=inter):
+            for f in _analyze_file(synth, spec, seed_params=tuple(params), inter=inter, file_text=sf.text):
                 pm = re.match(r"untrusted input: parameter '([^']+)'", f.trace[0].description)
                 if pm is None or pm.group(1) not in params:
                     continue
@@ -1559,7 +1614,31 @@ class _Inter:
             exact = [c for _, c in cands if _ == nargs] or [c for _, c in cands if _ is None]
             if len(exact) == 1:
                 return exact[0]
+        if lang in ("javascript", "typescript"):
+            return self._by_injected_service(sf, before, name, nargs)
         return None
+
+    def _by_injected_service(self, sf: SourceFile, before: str, name: str, nargs: int) -> _FuncSummary | None:
+        """`this.productsService.searchByName(x)` when several classes define `searchByName`: the receiver names the
+        class (by its field or its declared type), and the class lives in `products.service.ts`."""
+        rm = re.search(r"([A-Za-z_$][\w$]*)\s*\.\s*$", before)
+        if rm is None:
+            return None
+        recv = rm.group(1)
+        wanted = {recv.lower()}
+        tm = re.search(rf"\b{re.escape(recv)}\s*[?!]?\s*:\s*([A-Z][\w$]*)", sf.text)
+        if tm:
+            wanted.add(tm.group(1).lower())
+        found = []
+        for key, summ in self.summaries.items():
+            if key[:2] != (sf.language, name) or len(key) < 3:
+                continue
+            if len(key) == 4 and int(key[3]) != nargs:
+                continue
+            stem = re.sub(r"[.\-_]", "", summ.path.rsplit("/", 1)[-1].rsplit(".", 1)[0]).lower()
+            if stem in wanted:
+                found.append(summ)
+        return found[0] if len(found) == 1 else None
 
     def call_findings(self, sf: SourceFile, spec: LangSpec, lineno: int, stmt: str,
                       env: dict[str, _Var], raw: str) -> list[EngineFinding]:
