@@ -242,3 +242,105 @@ def test_command_line_and_environment_sources_are_low_severity_and_labelled(tmp_
     assert by_path["cli.js"].severity == "low" and by_path["cli.js"].extra["source_kind"] == "cli"
     assert "operator controls" in by_path["cli.js"].explanation
     assert by_path["web.js"].severity == "medium" and by_path["web.js"].extra["source_kind"] == "http"
+
+
+def _java(*sources: str) -> list[tuple[str, str, int]]:
+    import re
+
+    from app.codeguard.model import SourceFile
+
+    # Java requires a public class to live in a file of the same name, which the receiver-type lookup relies on
+    files = [SourceFile(f"src/{re.search(r'class (\w+)', s).group(1)}.java", "java", s, len(s)) for s in sources]  # type: ignore[union-attr]
+    return sorted((f.extra["vuln_class"], f.path, f.line) for f in analyze(files))
+
+
+def test_java_wrapped_assignments_and_annotation_arguments_still_reach_the_sink() -> None:
+    code = """class F0 {
+  @PostMapping("/x")
+  public R go(@RequestParam(value = "u") String user) {
+    return run(user);
+  }
+  protected R run(String name) {
+    String query =
+        "SELECT * FROM t WHERE n = '" + name + "'";
+    Statement s = c.createStatement();
+    s.executeQuery(query);
+    return null;
+  }
+}
+"""
+    assert [c for c, _, _ in _java(code)] == ["sql_injection"]
+
+
+def test_java_calls_through_super_a_typed_field_and_overloads_resolve_to_the_right_class() -> None:
+    base = """class Base {
+  protected R execute(String file, String name) {
+    File f = new File(dir, name);
+    return null;
+  }
+}
+"""
+    sub = """class Sub extends Base {
+  @PostMapping("/u")
+  public R up(@RequestParam("n") String name) {
+    return super.execute("f", name);
+  }
+}
+"""
+    found = _java(base, sub)
+    assert [c for c, _, _ in found] == ["path_traversal"], found  # and not an SQL injection through `.execute(`
+
+    service = """class Svc {
+  R run(String cmd) {
+    return run(cmd, 1);
+  }
+  R run(String cmd, int n) {
+    Runtime.getRuntime().exec(cmd);
+    return null;
+  }
+  R other(String a, String b, String c) {
+    return null;
+  }
+}
+"""
+    caller = """class Ctl {
+  private final Svc svc;
+  @GetMapping("/c")
+  public R go(@RequestParam String c) {
+    return svc.run(c);
+  }
+}
+"""
+    assert "command_injection" in [c for c, _, _ in _java(service, caller)]
+
+
+def test_java_xml_parsers_are_xxe_sinks_unless_hardened_unconditionally() -> None:
+    open_parser = """class P {
+  @PostMapping("/x")
+  public R h(@RequestBody String xml)
+      throws Exception {
+    var xif = XMLInputFactory.newInstance();
+    var r = xif.createXMLStreamReader(new StringReader(xml));
+    return null;
+  }
+}
+"""
+    assert [c for c, _, _ in _java(open_parser)] == ["xxe"]
+    hardened = open_parser.replace("var r =", 'xif.setProperty(XMLInputFactory.SUPPORT_DTD, false);\n    var r =')
+    assert _java(hardened) == []
+    conditional = open_parser.replace("var r =", 'if (secure) {\n      xif.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");\n'
+                                      '      xif.setProperty(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");\n    }\n    var r =')
+    assert [c for c, _, _ in _java(conditional)] == ["xxe"]
+
+
+def test_java_crypto_update_is_not_a_sql_sink() -> None:
+    code = """class V {
+  @PostMapping("/v")
+  public R verify(@RequestParam String message) throws Exception {
+    Signature instance = Signature.getInstance("SHA256withRSA");
+    instance.update(message.getBytes("UTF-8"));
+    return null;
+  }
+}
+"""
+    assert _java(code) == []

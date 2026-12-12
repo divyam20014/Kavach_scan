@@ -211,6 +211,16 @@ def resolve_calls(sym: Symbols) -> Resolved:
                 one = pick_def(sym, cpath, c.name, c.receiver)
                 if one is not None:
                     targets, strength = [one], "confirmed"
+            typ = sym.types.get(cpath, {}).get(c.receiver, "") if strength != "confirmed" else ""
+            if typ:
+                typed = [f for f in cands if sym.funcs[f].cls == typ]
+                if typed:  # the receiver is declared as a class of this project: only that class's methods can be called
+                    targets = typed
+                    strength = "confirmed" if len(typed) == 1 else "potential"
+                    note = "" if len(typed) == 1 else "overloaded method name"
+                elif not any(typ in names for names in sym.classes.values()):
+                    res.unresolved_calls += 1  # a library type (List, Statement, ...): not a call into this project
+                    continue
             if strength != "confirmed":
                 note = "call through a receiver object: the receiver type is not known"
         if len(targets) > MAX_AMBIGUOUS:

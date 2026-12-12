@@ -97,6 +97,7 @@ class Symbols:
     calls: list[Call] = field(default_factory=list)
     classes: dict[str, list[str]] = field(default_factory=dict)  # path -> class names
     imports: dict[str, dict[str, str]] = field(default_factory=dict)  # path -> alias -> dotted target
+    types: dict[str, dict[str, str]] = field(default_factory=dict)  # path -> variable/field name -> declared class
     dynamic: dict[str, list[str]] = field(default_factory=dict)  # path -> markers present
     parse_errors: list[str] = field(default_factory=list)
 
@@ -467,8 +468,26 @@ def _mask_js_strings(lines: list[str]) -> list[str]:
     return out
 
 
+_DECL_TYPE = re.compile(r"\b([A-Z]\w*)(?:<[^<>]*>)?\s+([a-z_]\w*)\s*[;=,)]|\b([a-z_]\w*)\s*:\s*([A-Z]\w*)(?:<[^<>]*>)?\s*[;=,)]")
+_TYPED_LANGS = frozenset({"java", "csharp", "kotlin", "typescript"})
+
+
+def _declared_types(text: str) -> dict[str, str]:
+    """`Type name;`, `Type name =`, `Type name,` / `name: Type` declarations of fields, parameters and locals. A name
+    declared with two different types is dropped (the receiver's type is then not known)."""
+    out: dict[str, str] = {}
+    clash: set[str] = set()
+    for m in _DECL_TYPE.finditer(text):
+        typ, name = (m.group(1), m.group(2)) if m.group(1) else (m.group(4), m.group(3))
+        if out.setdefault(name, typ) != typ:
+            clash.add(name)
+    return {k: v for k, v in out.items() if k not in clash}
+
+
 def _extract_lexical_calls(sf: SourceFile, sym: Symbols, ld: _LexDefs, known: frozenset[str]) -> None:
     lines, defs = ld.lines, ld.defs
+    if sf.language in _TYPED_LANGS:
+        sym.types[sf.path] = _declared_types(sf.text)
     masked = _mask_js_strings(lines) if sf.language in ("javascript", "typescript") else lines
     comment = re.compile(r"^\s*(//|#|\*|/\*)")
     def_lines = {d[1]: d[0] for d in defs}
@@ -574,6 +593,8 @@ def with_anonymous_routes(sym: Symbols, files: list[SourceFile], anonymous_route
             new.calls.extend(calls_of.get(sf.path, ()))
             if sf.path in sym.imports:
                 new.imports[sf.path] = sym.imports[sf.path]
+            if sf.path in sym.types:
+                new.types[sf.path] = sym.types[sf.path]
         else:
             checkpoint()
             _extract_lexical_calls(sf, new, ld, known)

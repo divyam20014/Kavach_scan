@@ -572,3 +572,18 @@ def test_lexical_fix_text_is_language_aware() -> None:
     assert "JSON.parse" in example and "ast.literal_eval" not in fix + example
     fix, example = _fix_text("code_injection", "go")
     assert example == "" and "ast." not in fix
+
+
+def test_receiver_declared_as_a_library_type_is_not_a_call_into_the_project() -> None:
+    from app.codeguard.intel import reach, symbols
+    from app.codeguard.model import SourceFile
+
+    svc = "class Svc {\n  void add(String x) {\n    work(x);\n  }\n}\n"
+    caller = ("class Ctl {\n  private final Svc svc;\n  private final java.util.List<String> names;\n"
+              "  void go(String a) {\n    svc.add(a);\n    names.add(a);\n  }\n}\n")
+    other = "class Other {\n  void add(String x) {\n    work(x);\n  }\n}\n"
+    files = [SourceFile(f"src/{n}.java", "java", t, len(t)) for n, t in (("Svc", svc), ("Ctl", caller), ("Other", other))]
+    sym = symbols.build_symbols(files)
+    edges = {(e.src.split("::")[1].split(":")[0], e.dst.split("::")[1].split(":")[0], e.strength) for e in reach.resolve_calls(sym).edges}
+    assert ("Ctl.go", "Svc.add", "confirmed") in edges
+    assert not any(src == "Ctl.go" and dst == "Other.add" for src, dst, _ in edges), edges

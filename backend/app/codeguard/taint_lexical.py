@@ -101,8 +101,9 @@ JAVA = LangSpec(
     sources=_c(r"\b(request|req)\.(getParameter|getParameterValues|getHeader|getCookies|getQueryString|getInputStream|"
                r"getReader|getRequestURI|getRequestURL|getPathInfo|getParameterMap)\s*\(|\bgetPart\s*\("),
     sinks=(
-        LexSink("sql_injection", _c(r"\.(execute|executeQuery|executeUpdate|executeLargeUpdate|createQuery|createNativeQuery|"
-                                    r"prepareStatement|queryForObject|queryForList|queryForMap|query|update|batchUpdate)\s*\("),
+        LexSink("sql_injection", _c(r"(?<!super)(?<!this)\.(execute|executeQuery|executeUpdate|executeLargeUpdate|createQuery|"
+                                    r"createNativeQuery|prepareStatement|queryForObject|queryForList|queryForMap|query|update|"
+                                    r"batchUpdate)\s*\("),
                 "SQL execution", True),
         LexSink("command_injection", _c(r"Runtime\.getRuntime\(\)\.exec\s*\(|new\s+ProcessBuilder\s*\("), "shell command"),
         LexSink("code_injection", _c(r"ScriptEngine\w*\.eval\s*\(|\.eval\s*\(|GroovyShell\w*\.evaluate\s*\("), "dynamic code"),
@@ -117,6 +118,9 @@ JAVA = LangSpec(
         LexSink("deserialization", _c(r"\.readObject\s*\(|new\s+Yaml\s*\(\s*\)\s*\.load\s*\(|\.fromXML\s*\("), "deserialization"),
         LexSink("ldap_injection", _c(r"\.search\s*\(\s*[^,]+,\s*[^,)]+"), "LDAP search", needs_file=_c(r"javax\.naming\.(directory|ldap)")),
         LexSink("xpath_injection", _c(r"xpath\.(evaluate|compile)\s*\(|\.selectNodes\s*\("), "XPath query"),
+        LexSink("xxe", _c(r"\.unmarshal\s*\(|\.createXML(?:Stream|Event)Reader\s*\(|\.newDocumentBuilder\s*\(\s*\)\s*\.parse\s*\(|"
+                          r"\b(?:builder|db|documentBuilder|saxParser|xmlReader)\.parse\s*\("), "XML parser",
+                needs_file=_c(r"DocumentBuilderFactory|XMLInputFactory|SAXParserFactory|JAXBContext|XMLReaderFactory")),
     ),
     sanitizers=(
         (_c(r"Integer\.(parseInt|valueOf)\s*\(|Long\.(parseLong|valueOf)\s*\(|Double\.parseDouble\s*\(|UUID\.fromString\s*\(|"
@@ -127,7 +131,7 @@ JAVA = LangSpec(
         (_c(r"URLEncoder\.encode\s*\("), frozenset({"ssrf", "open_redirect", "command_injection"})),
         (_c(r"ESAPI\.encoder\(\)\.encodeForLDAP|encodeForXPath|Encoder\.encodeForSQL"), frozenset({"ldap_injection", "xpath_injection", "sql_injection"})),
     ),
-    func_start=_c(r"^\s*(@\w+(\([^)]*\))?\s*)*(public|private|protected|static|final|synchronized|\s)+[\w<>\[\],.?\s]+\s+\w+\s*\([^)]*\)"
+    func_start=_c(r"^\s*(@\w+(\([^)]*\))?\s*)*(public|private|protected|static|final|synchronized|\s)+[\w<>\[\],.?\s]+\s+\w+\s*\((?:[^()]|\([^()]*\))*\)"
                   r"\s*(throws\s+[\w.,\s]+)?\s*\{\s*$"),
     assign=_c(rf"^\s*(?:final\s+)?(?:[\w<>\[\],.?]+\s+)?({IDENT})\s*=(?!=)\s*(.+?);?\s*$"),
     param_sources=_c(rf"@(RequestParam|PathVariable|RequestBody|RequestHeader|CookieValue|ModelAttribute|QueryParam|PathParam|FormParam)"
@@ -163,7 +167,7 @@ CSHARP = LangSpec(
         (_c(r"Path\.GetFileName\s*\("), frozenset({"path_traversal"})),
         (_c(r"\bUrl\.IsLocalUrl\s*\(|\bLocalRedirect\s*\("), frozenset({"open_redirect"})),
     ),
-    func_start=_c(r"^\s*(public|private|protected|internal|static|async|override|virtual|\s)+[\w<>\[\],.?\s]+\s+\w+\s*\([^)]*\)\s*\{?\s*$"),
+    func_start=_c(r"^\s*(public|private|protected|internal|static|async|override|virtual|\s)+[\w<>\[\],.?\s]+\s+\w+\s*\((?:[^()]|\([^()]*\))*\)\s*\{?\s*$"),
     assign=_c(rf"^\s*(?:var\s+|[\w<>\[\],.?]+\s+)?({IDENT})\s*=(?!=)\s*(.+?);?\s*$"),
     param_sources=_c(rf"\[(FromQuery|FromBody|FromRoute|FromForm|FromHeader)(?:\([^)]*\))?\]\s*([\w<>\[\],.?]+)\s+({IDENT})"),
 )
@@ -500,8 +504,22 @@ def _var_regex(var: str, interp: bool = False) -> re.Pattern[str]:
     return re.compile(r"(?<![\w$.])" + esc + r"(?![\w$])")
 
 
+_CONT_END = re.compile(r"(?:[^=!<>+]=|[^+]\+|[^.]\.|&&|\|\|)$")
+_CONT_START = re.compile(r"(?:\+(?![+=])|&&|\|\||\.(?=[A-Za-z_])|throws\s)")
+
+
+def _continues(text: str, nxt: str) -> bool:
+    """True when `text` cannot be a whole statement: it ends with a binary operator, `=` or `.`, or the next line begins
+    with `+`, `&&`, `||` or `.name` (a wrapped concatenation or method chain)."""
+    t = text.rstrip()
+    n = nxt.strip()
+    if not t or not n or t.endswith(("{", ";", "}")) or t.lstrip().startswith(("//", "#", "*", "/*")):
+        return False
+    return bool(_CONT_END.search(t) or _CONT_START.match(n))
+
+
 def _statements(lines: list[str]) -> list[tuple[int, str]]:
-    """Join continuation lines until parentheses balance (max 8 lines)."""
+    """Join continuation lines until parentheses balance and no operator is left dangling (max 8 lines)."""
     out: list[tuple[int, str]] = []
     i = 0
     n = len(lines)
@@ -509,7 +527,8 @@ def _statements(lines: list[str]) -> list[tuple[int, str]]:
         text = lines[i]
         depth = text.count("(") - text.count(")") + text.count("[") - text.count("]")
         j = i
-        while depth > 0 and j + 1 < n and j - i < 8 and not text.rstrip().endswith(("{", ";", "}")):
+        while j + 1 < n and j - i < 8 and (
+                (depth > 0 and not text.rstrip().endswith(("{", ";", "}"))) or (depth <= 0 and _continues(text, lines[j + 1]))):
             j += 1
             text += " " + lines[j].strip()
             depth = text.count("(") + text.count("[") - text.count(")") - text.count("]")
@@ -835,6 +854,26 @@ def _taint_in(text: str, spec: LangSpec, env: dict[str, _Var]) -> _Var | None:
     return t
 
 
+_XXE_HARDENING = re.compile(
+    r"disallow-doctype-decl|FEATURE_SECURE_PROCESSING|IS_SUPPORTING_EXTERNAL_ENTITIES\W+(?:Boolean\.)?FALSE|"
+    r"IS_SUPPORTING_EXTERNAL_ENTITIES\W+false|SUPPORT_DTD\W+(?:Boolean\.)?(?:FALSE|false)|ACCESS_EXTERNAL_(?:DTD|STYLESHEET|SCHEMA)|"
+    r"external-general-entities\W+false|setExpandEntityReferences\(\s*false")
+
+
+def _xxe_hardened(text: str) -> bool:
+    """A Java file that turns external entities off unconditionally. A hardening line sitting directly under an `if`
+    (a lesson that only secures the parser when a flag is set) is not counted."""
+    lines = text.splitlines()
+    for i, ln in enumerate(lines):
+        if not _XXE_HARDENING.search(ln):
+            continue
+        prev = next((x for x in reversed(lines[:i]) if x.strip() and not _XXE_HARDENING.search(x)
+                     and not x.strip().startswith("//")), "")
+        if not re.match(r"\s*(?:if|else|\}\s*else)\b", prev):
+            return True
+    return False
+
+
 def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
     """Context exemptions that prevent obvious false positives."""
     if sk.vuln == "sql_injection":
@@ -846,6 +885,13 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
             return True
         if sf.language == "ruby" and re.match(r"\s*\w+:\s", h):  # hash conditions are parameterised
             return True
+    if sk.vuln == "sql_injection" and sf.language in ("java", "kotlin", "csharp"):
+        # `signature.update(bytes)`, `digest.update(...)`, `mac.update(...)`: a crypto/checksum object, not a JDBC call
+        rm = re.search(r"\b(\w+)\s*\.\s*update\s*\(", stmt)
+        if rm and re.search(rf"\b(?:Signature|MessageDigest|Mac|Cipher|CRC32|Adler32|Checksum)\s+{re.escape(rm.group(1))}\b", sf.text):
+            return True
+    if sk.vuln == "xxe" and sf.language == "java" and _xxe_hardened(sf.text):
+        return True
     if sk.vuln == "open_redirect" and sf.language == "ruby" and re.search(r"only_path:\s*true", stmt):
         return True
     if sk.vuln == "deserialization" and sf.language in ("javascript", "typescript") \
@@ -998,6 +1044,13 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
         for path, ds in per_file.items():
             if len(ds) == 1:
                 unique[(*dkey, path)] = ds[0]
+                continue
+            by_arity: dict[int, list[tuple[SourceFile, LangSpec, list[str], int, int, list[str]]]] = {}
+            for d in ds:  # overloads: each parameter count that is defined once is addressable by it
+                by_arity.setdefault(len(d[5]), []).append(d)
+            for arity, group in by_arity.items():
+                if len(group) == 1:
+                    unique[(*dkey, path, str(arity))] = group[0]
     out: dict[tuple[str, ...], _FuncSummary] = {}
     # Round 1 sees only sinks inside each body; every further round also resolves calls with the
     # previous round's summaries, so a chain of N calls needs N rounds. Stop when nothing changes.
@@ -1035,6 +1088,12 @@ class _Inter:
     def __init__(self, summaries: dict[tuple[str, ...], _FuncSummary]) -> None:
         self.summaries = summaries
         self._visible_cache: dict[tuple[str, str], bool] = {}
+        # (language, name, file stem) -> [(parameter count or None, summary)], for calls through a typed receiver
+        self._by_type: dict[tuple[str, str, str], list[tuple[int | None, _FuncSummary]]] = {}
+        for key, summ in summaries.items():
+            if len(key) >= 3:
+                stem = key[2].rsplit("/", 1)[-1].rsplit(".", 1)[0]
+                self._by_type.setdefault((key[0], key[1], stem), []).append((int(key[3]) if len(key) == 4 else None, summ))
 
     def _visible(self, sf: SourceFile, summ: _FuncSummary) -> bool:
         """A callee in another file is only resolved when it is plausibly the one being called:
@@ -1051,15 +1110,46 @@ class _Inter:
             self._visible_cache[key] = same_dir or imported
         return self._visible_cache[key]
 
+    @staticmethod
+    def _receiver_type(sf: SourceFile, before: str) -> str:
+        """Class name of the receiver in `recv.name(` (Java/C#/Kotlin): `super` is the parent class, `this` the class
+        itself, anything else the declared type of that field or variable."""
+        rm = re.search(r"([A-Za-z_]\w*)\s*\.\s*$", before)
+        if rm is None:
+            return ""
+        recv = rm.group(1)
+        if recv == "super":
+            pm = re.search(r"\bclass\s+\w+(?:<[^>]*>)?\s+extends\s+([A-Z]\w*)", sf.text)
+            return pm.group(1) if pm else ""
+        if recv == "this":
+            return sf.path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+        tm = re.search(rf"\b([A-Z]\w*)(?:<[^>]*>)?\s+{re.escape(recv)}\b\s*[;=,)]", sf.text)
+        return tm.group(1) if tm else ""
+
+    def _resolve(self, sf: SourceFile, before: str, name: str, nargs: int) -> _FuncSummary | None:
+        lang = sf.language
+        summ = self.summaries.get((lang, name)) or self.summaries.get((lang, name, sf.path)) \
+            or self.summaries.get((lang, name, sf.path, str(nargs)))
+        if summ is not None:
+            return summ if self._visible(sf, summ) else None
+        if lang in ("java", "csharp", "kotlin"):
+            typ = self._receiver_type(sf, before)
+            cands = self._by_type.get((lang, name, typ), []) if typ else []
+            exact = [c for _, c in cands if _ == nargs] or [c for _, c in cands if _ is None]
+            if len(exact) == 1:
+                return exact[0]
+        return None
+
     def call_findings(self, sf: SourceFile, spec: LangSpec, lineno: int, stmt: str,
                       env: dict[str, _Var], raw: str) -> list[EngineFinding]:
         out: list[EngineFinding] = []
         for m in re.finditer(r"(?<![@\w$])([A-Za-z_]\w*)\s*\(", stmt):
-            summ = self.summaries.get((sf.language, m.group(1))) or self.summaries.get((sf.language, m.group(1), sf.path))
-            if summ is None or not self._visible(sf, summ):
-                continue
             _, allargs = _first_arg(stmt, m.end() - 1)
-            for i, arg in enumerate(_split_top(allargs)):
+            args = _split_top(allargs)
+            summ = self._resolve(sf, stmt[:m.start()], m.group(1), len(args))
+            if summ is None:
+                continue
+            for i, arg in enumerate(args):
                 named = re.match(r"\s*([A-Za-z_]\w*)\s*[:=](?![=:])", arg)
                 if named and named.group(1) in summ.params:
                     pname, expr = named.group(1), arg[named.end():]
