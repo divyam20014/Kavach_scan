@@ -31,6 +31,9 @@ EXT_LANG = {
     ".swift": "swift", ".scala": "scala", ".sc": "scala",
     ".cshtml": "razor", ".razor": "razor",  # Razor views: pattern rules only, no taint engine
 }
+# Server-side template engines: read by the stored-taint pass (unescaped output of a stored field), no other engine
+TEMPLATE_EXT = frozenset({".ejs", ".hbs", ".handlebars", ".pug", ".jade", ".swig", ".njk", ".nunjucks", ".mustache", ".twig"})
+_TEMPLATE_DIR = re.compile(r"(?:^|/)(?:views?|templates?)/")
 UNSUPPORTED_SOURCE_EXT = {
     ".dart": "dart", ".lua": "lua", ".pl": "perl", ".groovy": "groovy", ".ex": "elixir", ".exs": "elixir",
     ".hs": "haskell", ".clj": "clojure",
@@ -197,6 +200,8 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
             lang = EXT_LANG.get(ext, "")
             if ext in OBJC_EXT:
                 lang = "objective-c"
+            if not lang and (ext in TEMPLATE_EXT or (ext in (".html", ".htm") and _TEMPLATE_DIR.search(rel.lower()))):
+                lang = "template"
             if (lower == "routes" and full.parent.name == "conf") or lower.endswith(".routes"):
                 lang = "play-routes"  # Play route table: read for the API inventory, not a counted language
             is_config = (

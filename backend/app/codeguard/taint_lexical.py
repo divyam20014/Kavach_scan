@@ -55,6 +55,8 @@ class LangSpec:
     # the second pass of `analyze`, with `stored_info` mapping the lower-cased field name to its origin text.
     stored: re.Pattern[str] | None = field(default=None, compare=False)
     stored_info: dict[str, str] | None = field(default=None, compare=False)
+    # vulnerability classes a stored value is NOT treated as reaching: SQL-style sinks for Java/C#, everything but XSS for JS/TS
+    stored_safe: frozenset[str] = field(default=frozenset({"xss", "ssti"}), compare=False)
 
 
 _NUM = frozenset(VULN_CLASSES)
@@ -579,6 +581,7 @@ def _continues(text: str, nxt: str) -> bool:
     return bool(_CONT_END.search(t) or _CONT_START.match(n))
 
 
+_OBJECT_OPEN = re.compile(r"^\s*(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?::[^=]+)?=\s*\{\s*$")
 _DESTRUCTURE_OPEN = re.compile(r"^\s*(?:const|let|var)\s*[{\[]\s*$")
 
 
@@ -598,6 +601,19 @@ def _statements(lines: list[str]) -> list[tuple[int, str]]:
                     j = k
                     break
             else:
+                text = lines[i]
+        if _OBJECT_OPEN.match(text):  # a plain data object (`const doc = {\n memo,\n at: new Date()\n};`) is one statement
+            for k in range(i + 1, min(n, i + 30)):
+                piece = lines[k].strip()
+                if "=>" in piece or "function" in piece or "{" in piece:
+                    break
+                text += " " + piece
+                if piece.startswith("}"):
+                    j = k
+                    break
+            else:
+                text = lines[i]
+            if j == i:
                 text = lines[i]
         if text.count("`") % 2 == 1:  # a template literal that spans lines is one statement
             for k in range(i + 1, min(n, i + 40)):
@@ -640,6 +656,7 @@ def _first_arg(text: str, start: int) -> tuple[str, str]:
 def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: None) -> list[EngineFinding]:
     out: list[EngineFinding] = []
     writes: dict[str, dict[str, tuple[str, int]]] = {}
+    js_idx = _JsStored()
     inter = _Inter(_build_summaries(files, checkpoint), {f.path: f.text for f in files})
     helpers = _source_helpers(files)
     for sf in files:
@@ -650,10 +667,16 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
         if helpers.get(sf.language):
             spec = replace(spec, sources=re.compile(spec.sources.pattern + "|" + _helper_rx(helpers[sf.language]).pattern))
         out.extend(_analyze_file(sf, spec, inter=inter if inter.summaries else None,
-                                 writes=writes.setdefault(sf.language, {}) if sf.language in _STORED_LANGS else None))
+                                 writes=writes.setdefault(sf.language, {}) if sf.language in _STORED_LANGS else None,
+                                 js_stored=js_idx if sf.language in _JS_LANGS else None))
+    js_fields = js_idx.fields(writes.get("javascript", {}), writes.get("typescript", {}))
+    for lang in _JS_LANGS:
+        writes[lang] = js_fields
     for lang, wr in writes.items():
         if wr:
             out.extend(_stored_pass(files, SPECS[lang], lang, wr, checkpoint))
+    if js_fields:
+        out.extend(_template_stored(files, js_fields))
     # A sink already reported from a source in the same function is not repeated as a call-chain
     # finding, and one callee sink reached from several call sites is reported once.
     direct = {(f.extra["vuln_class"], f.path, f.line) for f in out if f.extra.get("interprocedural") != "true"}
@@ -669,7 +692,8 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
     return unique
 
 
-_STORED_LANGS = frozenset({"java", "csharp"})
+_JS_LANGS = ("javascript", "typescript")
+_STORED_LANGS = frozenset({"java", "csharp", *_JS_LANGS})
 # fields that are not model data or are too generic to say anything about the value read back from them
 _STORED_IGNORE = frozenset({
     "id", "name", "value", "values", "data", "key", "type", "status", "code", "message", "text", "content", "body", "attribute",
@@ -692,6 +716,9 @@ _CS_INITIALIZER = re.compile(r"\bnew\s+[\w<>.]+\s*(?:\([^)]*\))?\s*\{([^{}]*)\}"
 def _note_writes(stmt: str, lang: str, spec: LangSpec, env: dict[str, _Var], path: str, lineno: int,
                  writes: dict[str, tuple[str, int]]) -> None:
     """Record entity fields this statement fills from request data: `c.setText(x)`, `c.Text = x`, `new C { Text = x }`."""
+    if lang in _JS_LANGS:
+        return
+
     def tainted(expr: str) -> bool:
         t = _taint_in(expr, spec, env)
         return t is not None and not t.origin.startswith(("stored field", "archive entry")) and not (_NUM - {"xss", "ssti"}) <= t.sanitized
@@ -717,6 +744,124 @@ def _note_writes(stmt: str, lang: str, spec: LangSpec, env: dict[str, _Var], pat
                     note(pm.group(1))
 
 
+class _JsStored:
+    """Fields a JS/TS program persists from request data. A write is recorded directly when the stored value is tainted in
+    the function that persists it (`col.insert({ memo: req.body.memo })`), or through the parameters of a data-access
+    function (`this.insert = (memo, cb) => { col.insert({ memo }) }`) when some call to that function passes request data."""
+
+    def __init__(self) -> None:
+        self.direct: dict[str, tuple[str, int]] = {}
+        self.by_function: dict[str, list[tuple[str, str, int]]] = {}
+        self.tainted_calls: set[str] = set()
+
+    def fields(self, *direct: dict[str, tuple[str, int]]) -> dict[str, tuple[str, int]]:
+        out: dict[str, tuple[str, int]] = {}
+        for d in direct:
+            for k, v in d.items():
+                out.setdefault(k, v)
+        for fn, items in self.by_function.items():
+            if fn in self.tainted_calls:
+                for field_name, path, line in items:
+                    out.setdefault(field_name, (path, line))
+        return out
+
+
+_JS_PERSIST = re.compile(r"\.(?:insert|insertOne|insertMany|create|save|updateOne|updateMany|update|findOneAndUpdate|"
+                         r"findByIdAndUpdate|bulkCreate|upsert|replaceOne|findOrCreate)\s*\(")
+_JS_OBJ = re.compile(r"\{([^{}]*)\}")
+_JS_DECL_OBJ = re.compile(r"^\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*\{")
+_JS_MEMBER_WRITE = re.compile(r"^\s*([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)\s*=(?!=)\s*([^;]+);?\s*$")
+_JS_CALL = re.compile(r"(?<![@\w$])([A-Za-z_$][\w$]*)\s*\(")
+_JS_CALL_NOISE = frozenset({"if", "for", "while", "switch", "catch", "function", "return", "require", "async", "await", "typeof"})
+
+
+def _js_entries(body: str) -> list[tuple[str, str]]:
+    """`memo, timestamp: new Date(), body: text` -> [(memo, memo), (timestamp, new Date()), (body, text)]."""
+    out: list[tuple[str, str]] = []
+    for part in _split_top(body):
+        part = part.strip()
+        if not part or part.startswith("..."):
+            continue
+        m = re.match(r"""^(?:['"`]?([A-Za-z_$][\w$]*)['"`]?)\s*:\s*(.+)$""", part, re.S)
+        if m:
+            out.append((m.group(1), m.group(2).strip()))
+        elif re.fullmatch(r"[A-Za-z_$][\w$]*", part):
+            out.append((part, part))
+    return out
+
+
+def _js_note_writes(stmt: str, spec: LangSpec, env: dict[str, _Var], path: str, lineno: int, idx: _JsStored,
+                    func: str, params: list[str], objs: dict[str, list[tuple[str, str]]],
+                    direct: dict[str, tuple[str, int]]) -> None:
+    def note(entries: list[tuple[str, str]]) -> None:
+        for fld, expr in entries:
+            key = fld.lower()
+            if key in _STORED_IGNORE or key.startswith("_"):
+                continue
+            t = _taint_in(expr, spec, env)
+            if t is not None and not t.origin.startswith(("stored field", "archive entry")) and not (_NUM - {"xss", "ssti"}) <= t.sanitized:
+                direct.setdefault(key, (path, lineno))
+            elif func and re.fullmatch(r"[A-Za-z_$][\w$]*", expr) and expr in params:
+                idx.by_function.setdefault(func, []).append((key, path, lineno))
+
+    persists = _JS_PERSIST.search(stmt)
+    decl = _JS_DECL_OBJ.match(stmt)
+    if persists:
+        for om in _JS_OBJ.finditer(stmt):
+            note(_js_entries(om.group(1)))
+        for name, entries in objs.items():
+            if re.search(rf"(?<![\w$.]){re.escape(name)}\b", stmt):
+                note(entries)
+    elif decl:
+        dm = _JS_OBJ.search(stmt)
+        if dm:
+            objs[decl.group(1)] = _js_entries(dm.group(1))
+    else:
+        mw = _JS_MEMBER_WRITE.match(stmt)
+        if mw and not _STORED_RECEIVER.match(mw.group(1)):
+            objs.setdefault(mw.group(1), []).append((mw.group(2), mw.group(3)))
+    for m in _JS_CALL.finditer(stmt):
+        if m.group(1) in _JS_CALL_NOISE:
+            continue
+        _, allargs = _first_arg(stmt, m.end() - 1)
+        t = _taint_in(allargs, spec, env)
+        if t is not None and not t.origin.startswith(("stored field", "archive entry")):
+            idx.tainted_calls.add(m.group(1))
+
+
+_TPL_UNESCAPED = (
+    re.compile(r"<%-\s*(?P<e>[^%]*?)\s*%>"),                      # EJS
+    re.compile(r"\{\{\{\s*(?P<e>.*?)\s*\}\}\}"),                    # Handlebars / Mustache
+    re.compile(r"\{\{\s*(?P<e>[^}]*?\|\s*(?:safe|raw|unescape)\b[^}]*?)\s*\}\}"),  # Swig / Nunjucks / Twig filters
+    re.compile(r"\{\{\s*(?P<e>(?:marked|markdown|md|renderMarkdown)\s*\([^}]*?)\s*\}\}"),  # Markdown helpers emit HTML
+    re.compile(r"(?:^|\s)!=\s*(?P<e>.+)$"),                          # Pug
+    re.compile(r"!\{\s*(?P<e>[^}]*?)\s*\}"),                          # Pug interpolation
+)
+
+
+def _template_stored(files: list[SourceFile], fields: dict[str, tuple[str, int]]) -> list[EngineFinding]:
+    """Unescaped output of a stored field in a server-side template: `<%- doc.memo %>`, `{{{ doc.memo }}}`,
+    `{{ marked(doc.memo) }}`, `{{ doc.memo | safe }}`."""
+    names = "|".join(re.escape(n) for n in sorted(fields))
+    read = re.compile(rf"\.((?i:{names}))\b(?!\s*\()")
+    sk = LexSink("xss", re.compile("(?!)"), "unescaped template output")
+    out: list[EngineFinding] = []
+    for sf in files:
+        if sf.language != "template":
+            continue
+        for lineno, line in enumerate(sf.text.splitlines(), 1):
+            for rx in _TPL_UNESCAPED:
+                hit = next((rm for m in rx.finditer(line) if (rm := read.search(m.group("e")))), None)
+                if hit is None:
+                    continue
+                p, ln = fields[hit.group(1).lower()]
+                v = _Var(f"stored field '{hit.group(1)}' (filled from request data at {p}:{ln})", lineno,
+                         frozenset({"xss", "ssti"}), line.strip())
+                out.append(_finding(sf, sk, v, lineno, line.strip()))
+                break
+    return out
+
+
 def _stored_pass(files: list[SourceFile], spec: LangSpec, lang: str, writes: dict[str, tuple[str, int]],
                  checkpoint: Callable[[], None]) -> list[EngineFinding]:
     """Second pass: reads of the recorded fields are sources, reported as second-order (`stored`) findings."""
@@ -725,7 +870,8 @@ def _stored_pass(files: list[SourceFile], spec: LangSpec, lang: str, writes: dic
     rx = re.compile(rf"\.(?:get|is)((?i:{alt}))\s*\(\s*\)") if lang == "java" else \
         re.compile(rf"\.((?i:{alt}))\b(?!\s*(?:=(?!=)|\())")
     info = {n: f"stored field '{n}' (filled from request data at {p}:{ln})" for n, (p, ln) in writes.items()}
-    sspec = replace(spec, stored=rx, stored_info=info)
+    safe = frozenset(VULN_CLASSES) - {"xss"} if lang in _JS_LANGS else spec.stored_safe
+    sspec = replace(spec, stored=rx, stored_info=info, stored_safe=safe)
     out: list[EngineFinding] = []
     for sf in files:
         if sf.language != lang or not rx.search(sf.text):
@@ -737,7 +883,7 @@ def _stored_pass(files: list[SourceFile], spec: LangSpec, lang: str, writes: dic
 
 def _stored_var(spec: LangSpec, m: re.Match[str], lineno: int, code: str) -> _Var:
     info = spec.stored_info or {}
-    return _Var(info.get(m.group(1).lower(), f"stored field '{m.group(1)}'"), lineno, frozenset({"xss", "ssti"}), code)
+    return _Var(info.get(m.group(1).lower(), f"stored field '{m.group(1)}'"), lineno, spec.stored_safe, code)
 
 
 @dataclass
@@ -769,7 +915,7 @@ _LOCAL_CLOSURE = re.compile(r"^\s+(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?::[^=
 
 def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] = (),
                   inter: _Inter | None = None, writes: dict[str, tuple[str, int]] | None = None,
-                  file_text: str | None = None) -> list[EngineFinding]:
+                  file_text: str | None = None, js_stored: _JsStored | None = None) -> list[EngineFinding]:
     """Intraprocedural pass over one file.
 
     `seed_params` marks the first function's parameters tainted (used to build call summaries);
@@ -778,6 +924,9 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
     findings: list[EngineFinding] = []
     lines = sf.text.splitlines()
     env: dict[str, _Var] = {}
+    cur_func: str = ""
+    cur_params: list[str] = []
+    js_objs: dict[str, list[tuple[str, str]]] = {}
     spec = _with_archive_vars(spec, sf.text)
     guarded: dict[str, str] = {}  # `typeof req.body.id` checked as a string -> alias standing for that value
     pending_annotations = ""
@@ -798,6 +947,10 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             if not (js and env and _LOCAL_CLOSURE.match(stmt)):  # a local `const f = () => {` still sees the enclosing scope
                 env = {}
             guarded = {}
+            if js_stored is not None and not _LOCAL_CLOSURE.match(stmt):
+                fd = _parse_funcdef(stmt, sf.language)
+                cur_func, cur_params = (fd[0], fd[1]) if fd else ("", [])
+                js_objs = {}
             if spec.param_sources is not None:
                 _seed_params(spec, sf, lineno, pending_annotations + " " + stmt, env)
             for pname in seed_params:
@@ -824,11 +977,13 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
         elif arch_m:
             rhs_taint = _Var(f"archive entry name {arch_m.group(0)}", lineno, _ARCHIVE_SAFE, raw)
         elif spec.stored is not None and (st_m := spec.stored.search(stmt)):
-            rhs_taint = _Var(_stored_var(spec, st_m, lineno, raw).origin, lineno, frozenset({"xss", "ssti"}), raw)
+            rhs_taint = _Var(_stored_var(spec, st_m, lineno, raw).origin, lineno, spec.stored_safe, raw)
         elif tainted_here:
             rhs_taint = min(tainted_here.values(), key=lambda v: len(v.sanitized))
         if writes is not None and rhs_taint is not None and not is_func and not _TEST_FILE.search(sf.path):
             _note_writes(stmt, sf.language, spec, env, sf.path, lineno, writes)
+        if js_stored is not None and writes is not None and not is_func and not _TEST_FILE.search(sf.path):
+            _js_note_writes(stmt, spec, env, sf.path, lineno, js_stored, cur_func, cur_params, js_objs, writes)
         # sinks (checked before assignment so `x = sink(x)` still reports)
         if rhs_taint is not None or src_m:
             for sk in spec.sinks:

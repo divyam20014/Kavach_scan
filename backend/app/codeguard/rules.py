@@ -534,6 +534,8 @@ def _ext_language(filename: str) -> str:
 def _rule_applies(rule: Rule, sf: SourceFile) -> bool:
     if not rule.enabled:
         return False
+    if sf.language == "template" and "template" not in rule.languages:
+        return False  # server-side templates are read only by the stored-taint pass
     if rule.languages != ("*",) and sf.language not in rule.languages:
         if not (sf.language == "config" and "config" in rule.languages):
             return False

@@ -822,3 +822,57 @@ def test_callee_sinks_see_the_imports_of_their_file(tmp_path: Path) -> None:
                                         "  async h(@Query('c') c: string) {\n    return this.s.launch(c)\n  }\n}\n"
                                         "class S {\n  async launch(c: string): Promise<string> {\n    return spawn(c, [])\n  }\n}\n"})
     assert any(v == "command_injection" for v, _, _ in _inter(findings))
+
+
+MEMO_ROUTE = """function Memos(db) {
+  const dao = new MemosDAO(db);
+  this.add = (req, res, next) => {
+    dao.insert(req.body.memo, (err) => next(err));
+  };
+}
+"""
+MEMO_DAO = """function MemosDAO(db) {
+  const col = db.collection("memos");
+  this.insert = (memo, callback) => {
+    const doc = {
+      memo,
+      at: new Date()
+    };
+    col.insert(doc, (err, r) => callback(err, r));
+  };
+}
+"""
+
+
+def _stored(findings):  # type: ignore[no-untyped-def]
+    return [(f.path, f.line) for f in findings if f.extra.get("source_kind") == "stored"]
+
+
+def test_js_stored_field_written_through_a_dao_reaches_an_unescaped_template(tmp_path: Path) -> None:
+    (tmp_path / "views").mkdir()
+    (tmp_path / "views" / "memos.html").write_text("{% for d in list %}{{ marked(d.memo) }}{% endfor %}\n", encoding="utf-8")
+    findings = _scan(tmp_path, {"route.js": MEMO_ROUTE, "dao.js": MEMO_DAO})
+    assert ("views/memos.html", 1) in _stored(findings)
+
+
+def test_js_stored_field_is_escaped_in_the_default_template_output(tmp_path: Path) -> None:
+    (tmp_path / "views").mkdir()
+    (tmp_path / "views" / "memos.ejs").write_text("<% list.forEach(d => { %><%= d.memo %><% }) %>\n", encoding="utf-8")
+    for name, text in {"route.js": MEMO_ROUTE, "dao.js": MEMO_DAO}.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    assert _stored(analyze(build_inventory(tmp_path).files)) == []
+
+
+def test_js_stored_field_needs_a_caller_that_passes_request_data(tmp_path: Path) -> None:
+    (tmp_path / "views").mkdir()
+    (tmp_path / "views" / "memos.ejs").write_text("<%- d.memo %>\n", encoding="utf-8")
+    for name, text in {"route.js": "function r(req, res) { dao.insert('fixed note', cb); }\n", "dao.js": MEMO_DAO}.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    assert _stored(analyze(build_inventory(tmp_path).files)) == []
+
+
+def test_js_stored_field_read_back_into_a_response(tmp_path: Path) -> None:
+    findings = _scan(tmp_path, {"a.js": "app.post('/c', (req, res) => {\n  const c = { comment: req.body.comment };\n  Comment.create(c);\n});\n"
+                                        "app.get('/c/:id', async (req, res) => {\n  const row = await Comment.findOne({ owner: 1 });\n"
+                                        "  res.send('<p>' + row.comment + '</p>');\n});\n"})
+    assert _stored(findings) == [("a.js", 7)]

@@ -126,6 +126,8 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
     findings: list[EngineFinding] = []
     seen_fp: dict[str, list[str]] = {}
     for sf in files:
+        if sf.language == "template":
+            continue  # server-side views are read only by the stored-taint pass
         checkpoint()
         reported: set[tuple[int, str]] = set()
         for pat, line, value, sev, conf, masked in scan_text(sf):
