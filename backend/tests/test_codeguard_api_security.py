@@ -707,3 +707,74 @@ def test_rails_nested_collection_member_routes_root_and_undefined_actions() -> N
     assert got == [("GET", "/"), ("GET", "/forgot"), ("GET", "/users/:id"), ("GET", "/users/:user_id/account_settings"),
                    ("GET", "/users/:user_id/messages"), ("GET", "/users/:user_id/pay/:id/receipt"),
                    ("POST", "/users/:user_id/pay/update_info")], got
+
+
+NEST_GUARD_BELOW = """
+    import { Controller, Get, Put, UseGuards } from '@nestjs/common';
+    @Controller('users')
+    export class UsersController {
+      @Get(':id')
+      @ApiOperation({
+        summary: 'one',
+      })
+      @UseGuards(AuthGuard)
+      async one(id: string) { return 1; }
+
+      @Get()
+      @ApiOperation({ summary: 'all' })
+      async all() { return 1; }
+    }
+"""
+
+
+def test_nest_guard_declared_below_the_verb_decorator_counts() -> None:
+    eps, _ = run(users_dot_controller_dot_ts=NEST_GUARD_BELOW)
+    auth = {e.path: e.auth for e in eps}
+    assert auth["/users/:id"] != "none-detected"
+    assert auth["/users"] == "none-detected"
+
+
+def test_nest_global_app_guard_covers_every_route() -> None:
+    eps, findings = run(
+        app_dot_module_dot_ts="import { APP_GUARD } from '@nestjs/core';\n@Module({ providers: [{ provide: APP_GUARD, useClass: AuthGuard }] })\nexport class AppModule {}\n",
+        users_dot_controller_dot_ts=NEST_GUARD_BELOW)
+    assert all(e.auth != "none-detected" for e in eps)
+    assert "CG-AUTHN-001" not in rules(findings)
+
+
+def test_nest_dto_with_privileged_property_is_flagged_unless_excluded() -> None:
+    from app.codeguard import nestdto
+
+    dto = """
+        import { Exclude } from 'class-transformer';
+        export class BaseDto {
+          role?: string;
+        }
+        export class UpdateUserDto extends BaseDto {
+          @IsOptional()
+          email?: string;
+          @IsOptional()
+          isAdmin?: boolean;
+          @Exclude()
+          balance?: number;
+        }
+        export class ChatMessage {
+          role: string;
+        }
+    """
+    ctl = """
+        import { Controller, Put, Post } from '@nestjs/common';
+        @Controller('users')
+        export class UsersController {
+          @Put(':id')
+          @ApiOperation({ summary: 'x' })
+          async update(@Param('id') id: string, @Body() dto: UpdateUserDto) { return 1; }
+          @Post('chat')
+          async chat(@Body() m: ChatMessage) { return 1; }
+        }
+    """
+    eps, _ = run(users_dot_controller_dot_ts=ctl)
+    files = [SourceFile("user.dto.ts", "typescript", textwrap.dedent(dto), 1),
+             SourceFile("users.controller.ts", "typescript", textwrap.dedent(ctl), 1)]
+    found = {f.extra["field"] for f in nestdto.analyze(files, eps)}
+    assert found == {"isAdmin", "role"}, found

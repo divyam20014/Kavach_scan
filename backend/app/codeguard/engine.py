@@ -23,6 +23,7 @@ from app.codeguard import (
     gitlog,
     iac,
     logic,
+    nestdto,
     secrets,
     taint_lexical,
     taint_python,
@@ -166,7 +167,8 @@ def _run_authorization(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
 def _run_api(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     endpoints, _ = ctx.api_result()
     st.files_analyzed = len(ctx.inv.files)
-    return [*_rules_for(ctx, "api_security"), *drf.analyze(ctx.inv.files, endpoints)]
+    return [*_rules_for(ctx, "api_security"), *drf.analyze(ctx.inv.files, endpoints),
+            *nestdto.analyze(ctx.inv.files, endpoints)]
 
 
 def _run_simple(engine: str) -> Callable[[_Ctx, EngineStatus], list[EngineFinding]]:

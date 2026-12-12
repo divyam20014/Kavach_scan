@@ -96,6 +96,29 @@ def _join_path(*parts: str) -> str:
     return "/" + "/".join(segs)
 
 
+def _nest_decorators(lines: list[str], verb_idx: int, cls_idx: int) -> str:
+    """Every decorator of the method whose HTTP verb decorator is on `verb_idx`, above and below it (Nest accepts any
+    order: `@Get('x')` then `@UseGuards(AuthGuard)` then `@ApiOperation({...})`), up to the method signature."""
+    indent = len(lines[verb_idx]) - len(lines[verb_idx].lstrip())
+    pad = " " * indent
+    cont = ("@", ")", "}", "]", "//", "*", "/*")
+    start = verb_idx
+    for k in range(verb_idx - 1, cls_idx, -1):
+        ln = lines[k]
+        if ln.rstrip() == pad + "}" or (ln.strip() and len(ln) - len(ln.lstrip()) <= indent and not ln.lstrip().startswith(cont)):
+            break  # the end or the signature of the previous member
+        start = k
+    end = verb_idx
+    for k in range(verb_idx + 1, min(len(lines), verb_idx + 80)):
+        ln = lines[k]
+        if not ln.strip():
+            continue
+        if len(ln) - len(ln.lstrip()) <= indent and not ln.lstrip().startswith(cont):
+            break  # the method signature
+        end = k
+    return "\n".join(lines[start: end + 1])
+
+
 def _brace_region(lines: list[str], start: int, limit: int = 150) -> str:
     """Text from `start` (0-based) through the matching closing brace (or `limit` lines)."""
     depth = 0
@@ -1171,7 +1194,7 @@ class _LexAnalyzer:
             m = _NEST_VERB.search(line)
             if not m:
                 continue
-            ann = "\n".join(lines[max(cls_idx + 1, i - 6): i + 1])
+            ann = _nest_decorators(lines, i, cls_idx)
             r = _Route(m.group("m").upper().replace("ALL", "ANY"), _join_path(prefix, m.group("p") or ""), "nestjs", sf.path, i + 1,
                        f"{prefix or 'controller'}.{m.group('m')}")
             if re.search(r"@UseGuards\(", ann):
