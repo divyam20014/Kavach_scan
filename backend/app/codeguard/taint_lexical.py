@@ -90,6 +90,9 @@ JS = LangSpec(
         # libxml with entity expansion enabled somewhere in the file (`noent: true`, XML_PARSE_NOENT)
         LexSink("xxe", _c(r"\b(?:libxmljs2?\.)?parseXml(?:String)?\s*\(|\bXmlDocument\.fromString\s*\("), "XML parsing with external entities",
                 needs_file=_c(r"noent\s*:\s*true|XML_PARSE_NOENT")),
+        LexSink("mass_assignment", _c(r"\b(?!(?:Math|JSON|Object|Array|Promise|Number|String|Date|URL|Error|Map|Set|Buffer|Symbol)\b)[A-Z]\w*\.(?:create|insertMany|insertOne|updateOne|updateMany|update|findByIdAndUpdate|findOneAndUpdate|replaceOne|bulkCreate|upsert|build|save)\s*\(|"
+                                       r"\bnew\s+(?!(?:Date|URL|Error|RegExp|Map|Set|Promise|Buffer|Function|Array|Object|String|Number|Proxy|Headers|Response|Request)\b)[A-Z]\w*\s*\(|"
+                                       r"\bObject\.assign\s*\(|\b(?:user|doc|record|entity|model|item|account|profile)\w*\.(?:set|update)\s*\("), "model write"),
     ),
     sanitizers=(
         (_c(r"\b(parseInt|parseFloat|Number|Boolean)\s*\(|\bMath\.(floor|round|trunc)\s*\(|\bBigInt\s*\("), _NUM),
@@ -141,6 +144,8 @@ JAVA = LangSpec(
         LexSink("xxe", _c(r"\.unmarshal\s*\(|\.createXML(?:Stream|Event)Reader\s*\(|\.newDocumentBuilder\s*\(\s*\)\s*\.parse\s*\(|"
                           r"\b(?:builder|db|documentBuilder|saxParser|xmlReader)\.parse\s*\("), "XML parser",
                 needs_file=_c(r"DocumentBuilderFactory|XMLInputFactory|SAXParserFactory|JAXBContext|XMLReaderFactory")),
+        LexSink("mass_assignment", _c(r"(?i:\w*(?:repo|repository|dao|service|manager|store|session|entityManager|em))\.(?:save|saveAndFlush|saveAll|persist|merge|update|insert)\s*\("),
+                "entity persist"),
     ),
     sanitizers=(
         (_c(r"Integer\.(parseInt|valueOf)\s*\(|Long\.(parseLong|valueOf)\s*\(|Double\.parseDouble\s*\(|UUID\.fromString\s*\(|"
@@ -181,6 +186,8 @@ CSHARP = LangSpec(
                 "deserialization"),
         LexSink("xpath_injection", _c(r"\.(SelectNodes|SelectSingleNode)\s*\(|XPathSelectElements?\s*\("), "XPath query"),
         LexSink("ldap_injection", _c(r"\.Filter\s*=|new\s+DirectorySearcher\s*\("), "LDAP search"),
+        LexSink("mass_assignment", _c(r"(?i:(?:context|db|repo|repository|service|dal|dbset|users|set)\w*)(?:\.\w+)*\.(?:Add|AddAsync|Update|UpdateAsync|Attach|Create|CreateAsync|Insert|InsertOne|Save|SaveAsync)\s*\(|"
+                                       r"\bTryUpdateModel(?:Async)?\s*\("), "entity persist"),
     ),
     sanitizers=(
         (_c(r"\b(int|long|double|decimal|Guid|bool|DateTime)\.(Parse|TryParse)\s*\(|Convert\.To(Int32|Int64|Double|Boolean|Decimal)\s*\(|"
@@ -217,6 +224,8 @@ PHP = LangSpec(
         LexSink("ldap_injection", _c(r"\bldap_(search|list|read)\s*\("), "LDAP search"),
         LexSink("xpath_injection", _c(r"->xpath\s*\(|\bxpath_eval\s*\("), "XPath query"),
         LexSink("ssti", _c(r"->createTemplate\s*\(|\bTwig_Environment\b.*->render\s*\(|\bBlade::compileString\s*\("), "template compilation"),
+        LexSink("mass_assignment", _c(r"::(?:create|forceCreate|insert|firstOrCreate|updateOrCreate|firstOrNew|make)\s*\(|"
+                                       r"->(?:fill|forceFill|update|create|forceCreate|updateOrCreate)\s*\("), "model write"),
     ),
     sanitizers=(
         (_c(r"\b(intval|floatval|boolval|abs|ctype_digit|is_numeric|\(int\)|\(float\)|\(bool\))\s*\(?|\(int\)\s*\$|\(float\)\s*\$"), _NUM),
@@ -289,6 +298,9 @@ RUBY = LangSpec(
         LexSink("ssti", _c(r"\brender\s+inline:|\bERB\.new\b\s*\(?"), "template compilation"),
         LexSink("deserialization", _c(r"\b(YAML|Psych)\.(load|unsafe_load|load_file)\b|\bMarshal\.(load|restore)\b|\bOj\.load\b"),
                 "deserialization"),
+        LexSink("mass_assignment", _c(r"\.permit!"), "unrestricted permit!", receiver=True),
+        LexSink("mass_assignment", _c(r"\b(?!(?:Net|URI|File|Hash|Array|Set|Struct|OpenStruct|Pathname|Time|Date|Logger|Mutex|Thread|Regexp|String|Integer)\b)[A-Z]\w*(?:::\w+)*\.(?:new|create!?|update!?|update_attributes!?|insert_all!?|find_or_create_by!?|first_or_create!?)\s*\(?|"
+                                       r"\.(?:update!?|update_attributes!?|assign_attributes|attributes\s*=)\s*\(?"), "model write"),
     ),
     sanitizers=(
         (_c(r"\.(to_i|to_f|to_r|to_c)\b|\b(Integer|Float)\s*\("), _NUM),
@@ -332,6 +344,8 @@ KOTLIN = LangSpec(
                 needs_file=_c(r"android\.webkit|WebView")),
         LexSink("intent_redirection", _c(r"\b(?:startActivity|startActivityForResult|startService|startForegroundService|sendBroadcast|"
                                          r"bindService)\s*\("), "component launch", needs_file=_c(r"android\.")),
+        LexSink("mass_assignment", _c(r"(?i:\w*(?:repo|repository|dao|service|manager|store|session|entityManager|em))\.(?:save|saveAndFlush|saveAll|persist|merge|update|insert)\s*\("),
+                "entity persist"),
     ),
     sanitizers=(
         (_c(r"\.to(Int|Long|Double|Float|Short|Boolean|Byte)(OrNull)?\s*\(\s*\)|UUID\.fromString\s*\(|"
@@ -705,6 +719,7 @@ class _Var:
     line: int
     sanitized: frozenset[str]
     code: str
+    part: bool = False  # one piece of a destructured value (`const { a, b } = req.body`), not the whole object
 
 
 _ARCHIVE_DECL = re.compile(r"\b(?:Zip|Jar|TarArchive|ZipArchive|Archive|Tar|SevenZArchive)Entry\s+(\w+)")
@@ -802,6 +817,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                         continue
                     if _is_safe_use(sk, sf, stmt, hay):
                         continue
+                    if sk.vuln == "mass_assignment" and not _mass_whole(sf, hay, env):
+                        continue
                     if (sk.vuln, lineno) in seen:
                         continue
                     seen.add((sk.vuln, lineno))
@@ -837,8 +854,10 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                 san = _sanitizer_classes(rhs, spec)
                 if san:
                     t = _Var(t.origin, t.line, t.sanitized | san, t.code)
+                destructured = (len(lhs_names) > 1 or t.part or not _whole_expr(sf.language, rhs)
+                                or re.match(r"\s*(?:(?:const|let|var)\s+)?[\{\[]|\s*(?:list|\[)", stmt) is not None)
                 for n in lhs_names:
-                    env[n] = _Var(t.origin, t.line, t.sanitized, raw if not t.code else t.code)
+                    env[n] = _Var(t.origin, t.line, t.sanitized, raw if not t.code else t.code, destructured)
             elif not _under_branch(lines, lineno):
                 for n in lhs_names:
                     env.pop(n, None)
@@ -1089,6 +1108,73 @@ def _xxe_hardened(text: str) -> bool:
                      and not x.strip().startswith("//")), "")
         if not re.match(r"\s*(?:if|else|\}\s*else)\b", prev):
             return True
+    return False
+
+
+_MASS_WHOLE: dict[str, re.Pattern[str]] = {
+    "ruby": re.compile(r"\bparams\b(?!\s*\[\s*[:'\"]?\w*id['\"]?\s*\]|\s*\[\s*[:'\"]?\w+['\"]?\s*\]\s*\[|\s*\.(?:fetch|dig|slice|permit)\b)"),
+    "php": re.compile(r"\$request->(?:all|input|post)\s*\(\s*\)|\$request->request\b|\$_(?:POST|REQUEST)\b(?!\s*\[)|"
+                      r"\bInput::all\s*\(|\brequest\(\)->all\s*\(|\bRequest::all\s*\("),
+    "javascript": re.compile(r"\b(?:req|request|ctx\.request)\.body\b(?!\s*[.\[])"),
+}
+_MASS_WHOLE["typescript"] = _MASS_WHOLE["javascript"]
+_MASS_RESTRICTED = re.compile(r"\.(?:permit|slice|pick|only|validated|safe)\s*\(|\b(?:_\.)?pick\s*\(|\bBind\s*\(")
+_MASS_DTO = re.compile(r"(?:Dto|DTO|ViewModel|Request|Command|Payload|Form|Input|Params|Query|Filter|Criteria|Search|Model)$")
+_MASS_SCALAR = re.compile(r"^(?:string|String|int|Integer|long|Long|bool|boolean|Boolean|double|Double|float|Float|Guid|UUID|Date|DateTime|"
+                          r"byte|char|var|object|Object|List|IList|Collection|Set|Map|IEnumerable|T)\b")
+
+
+def _whole_expr(lang: str, rhs: str) -> bool:
+    """The right-hand side is the whole request object (`params[:user]`, `$request->all()`, `req.body`) and nothing derived from
+    it. Languages without a whole-object pattern answer True: the flag only matters where `_MASS_WHOLE` is used."""
+    rx = _MASS_WHOLE.get(lang)
+    if rx is None:
+        return True
+    m = rx.match(rhs.strip().rstrip(";"))
+    return m is not None and re.fullmatch(r"(?:\s*\[[^\]]*\]|\s*\.require\([^)]*\)|\s*\(\s*\))*", rhs.strip().rstrip(";")[m.end():]) is not None
+
+
+def _bare_use(name: str, hay: str, lang: str) -> bool:
+    """`name` appears as a whole value (`save(user)`, `update(data)`), not as `user.name`, `data[:x]` or `$d['x']`."""
+    return re.search(r"(?<![\w$.>:])" + re.escape(name) + r"(?![\w$.\[]|->|\s*:(?!:))", hay) is not None
+
+
+def _mass_whole(sf: SourceFile, hay: str, env: dict[str, _Var]) -> bool:
+    """Does the whole request object (not one field of it) reach the model write? Dynamic languages: `params[:user]`,
+    `$request->all()`, `req.body` directly or through a variable that was assigned it. Typed languages: a bound object
+    parameter (not a string, number or DTO/view-model type) passed bare to the save call."""
+    lang = sf.language
+    rx = _MASS_WHOLE.get(lang)
+    if rx is not None:
+        if lang == "ruby":
+            hay = re.sub(r"(?:\w+:|=>)\s*params\b", "", hay)  # `name: params[:name]` is one field, not the whole hash
+        if _MASS_RESTRICTED.search(hay):
+            return False
+        if rx.search(hay):
+            return True
+        for v, ev in env.items():
+            code = ev.code or ""
+            am = re.match(r"\s*(?:(?:const|let|var|final)\s+)?[@\w$]+\s*=(?![=>~])\s*(.*)", code)
+            rhs = (am.group(1) if am else code).strip().rstrip(";")
+            # the variable was assigned the whole object (`attrs = params[:user]`, `$data = $request->all()`), not one of its fields
+            if (not ev.part and _bare_use(v, hay, lang) and rhs and rx.match(rhs) and not _MASS_RESTRICTED.search(code)
+                    and not re.match(r"\s*(?:const|let|var)\s*[\{\[]", code)):
+                return True
+        return False
+    if lang in ("java", "kotlin", "csharp"):
+        first = hay.split(",")[0].strip(" )\t")
+        m = re.fullmatch(r"(?:this\.)?(" + IDENT + r")", first)
+        t = env.get(m.group(1)) if m else None
+        if t is None or not re.search(r"RequestBody|ModelAttribute|FromBody|FromForm|action parameter", t.origin):
+            return False
+        if "[Bind(" in (t.code or ""):
+            return False
+        tm = re.search(r"([\w.]+(?:<[^>()]*>)?)\??\s+" + re.escape(m.group(1)) + r"\b" if m else "", t.code or "")
+        if tm is None:
+            return False
+        typ = tm.group(1)
+        base = typ.split("<")[0].split(".")[-1]
+        return not (_MASS_SCALAR.match(base) or _MASS_DTO.search(base) or not base[:1].isupper())
     return False
 
 
@@ -1515,6 +1601,8 @@ _JS_FIX: dict[str, tuple[str, str]] = {
                         "const data = JSON.parse(payload)"),
     "open_redirect": ("Redirect only to relative paths or validated allow-listed hosts.",
                       "if (!isAllowedHost(next)) next = '/'"),
+    "mass_assignment": ("Pick the fields you accept (`const { name, email } = req.body`) instead of passing req.body to the model.",
+                        "User.create({ name, email })"),
     "nosql_injection": ("Validate input types (strings only) and build the filter from explicit fields.",
                         "collection.findOne({ user: String(user) })"),
 }
@@ -1523,6 +1611,8 @@ _NEUTRAL_FIX: dict[str, str] = {
     "code_injection": "Never evaluate request data as code; parse it with a purpose-built parser.",
     "path_traversal": "Normalise the file name and verify the resolved path stays inside the base directory.",
     "deserialization": "Use a data-only format (JSON) instead of deserialising untrusted input into objects.",
+    "mass_assignment": "Copy an explicit list of fields from the request (strong parameters, a DTO/view model, an `only()` of safe "
+                       "fields) instead of binding the whole body into a model.",
     "ldap_injection": "Escape filter values with the platform's LDAP filter-escaping function.",
 }
 

@@ -677,3 +677,80 @@ $raw = $_GET['x'];
 $cmd2 = shell_exec('ls ' . $raw);
 """
     assert _php(code) == [("command_injection", 10)]
+
+
+def _mass(lang: str, ext: str, code: str) -> list[int]:
+    from app.codeguard.model import SourceFile
+
+    found = analyze([SourceFile(f"A.{ext}", lang, code, len(code))])
+    return sorted(f.line for f in found if f.extra["vuln_class"] == "mass_assignment")
+
+
+def test_mass_assignment_ruby_php_js() -> None:
+    rb = """class UsersController < ApplicationController
+  def update
+    user = User.find(params[:id])
+    user.update(params[:user])
+    user.update(params.require(:user).permit(:name, :email))
+    User.create(name: params[:user][:name])
+    attrs = params[:user]
+    user.update_attributes(attrs)
+    Pay.new(bank: params[:bank], num: params[:num])
+  end
+
+  def user_params
+    params.require(:user).permit!
+  end
+end
+"""
+    assert _mass("ruby", "rb", rb) == [4, 8, 13]
+    php = """<?php
+function store($request) {
+    Message::create($request->all());
+    Message::create($request->only(['title', 'body']));
+    $title = $request->input('title');
+    Message::create(['title' => $title]);
+}
+"""
+    assert _mass("php", "php", php) == [3]
+    js = """app.post('/u', async (req, res) => {
+  await User.create(req.body);
+  await User.create({ ...req.body });
+  await User.create({ email: req.body.email });
+  const { email, name } = req.body;
+  await User.create({ email, name });
+  const data = req.body;
+  await User.create({ email: data.email });
+  await User.create(_.pick(req.body, ['email']));
+  const t = (data.items ?? []).join(',');
+  await User.create({ email: 'x', tags: t });
+});
+"""
+    assert _mass("javascript", "js", js) == [2, 3]
+
+
+def test_mass_assignment_bound_entity_java_csharp() -> None:
+    java = """class A {
+  @PostMapping("/c")
+  public void create(@RequestBody Comment c, @RequestBody CommentDto d, @RequestParam String s) {
+    repo.save(c);
+    repo.save(d);
+    repo.save(s);
+  }
+}
+"""
+    assert _mass("java", "java", java) == [4]
+    cs = """public class UsersController : Controller {
+  [HttpPost]
+  public IActionResult Create([FromBody] User user) {
+    _context.Users.Add(user);
+    return Ok();
+  }
+  [HttpPost]
+  public IActionResult Safe([Bind("Name,Email")] User user) {
+    _context.Users.Add(user);
+    return Ok();
+  }
+}
+"""
+    assert _mass("csharp", "cs", cs) == [4]

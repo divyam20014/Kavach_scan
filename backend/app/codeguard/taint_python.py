@@ -90,6 +90,14 @@ VULN_CLASSES: dict[str, dict[str, Any]] = {
         fix="Load only URLs whose scheme and exact host are on an allow-list, and keep JavaScript and file access off for "
             "content you do not control.",
         example='if (Uri.parse(url).host == "shop.example.com") webView.loadUrl(url)'),
+    "mass_assignment": dict(
+        rule="CG-PY-MASS", title="Mass assignment of request data into a model", cwe=[915],
+        owasp=["A01:2021-Broken Access Control"], severity="medium", category="authorization",
+        impact="The whole request body is written into a model, so a client can set fields it should not control "
+               "(role, admin flag, owner, balance, password hash) by adding them to the request.",
+        fix="Copy an explicit list of fields from the request (strong parameters, a DTO or view model, `$request->only()` of "
+            "safe fields) and never bind privileged fields from the client.",
+        example="User.create(params.require(:user).permit(:name, :email))"),
     "intent_redirection": dict(
         rule="CG-PY-INTENT", title="Intent redirection", cwe=[926, 927],
         owasp=["A01:2021-Broken Access Control"], severity="high", category="injection",
