@@ -26,6 +26,7 @@ class LexSink:
     desc: str
     first_arg_only: bool = False  # parameterised-query semantics: only the query text matters
     needs_file: re.Pattern[str] | None = None
+    receiver: bool = False  # the tainted value is what the match is called ON (`x.constantize`), so read the text before it
 
 
 def _c(p: str) -> re.Pattern[str]:
@@ -273,8 +274,9 @@ RUBY = LangSpec(
                                     r"not)\s*\(?"), "SQL execution", True),
         LexSink("command_injection", _c(r"\b(system|exec|spawn|popen|popen3|capture2|capture3|capture2e)\b\s*\(?|%x[\{\(\[]|"
                                        r"`[^`]*#\{|\bOpen3\.\w+|\bIO\.popen\b"), "shell command"),
-        LexSink("code_injection", _c(r"\b(eval|instance_eval|class_eval|module_eval)\b\s*\(?|\.constantize\b|"
+        LexSink("code_injection", _c(r"\b(eval|instance_eval|class_eval|module_eval)\b\s*\(?|"
                                      r"\.(send|public_send|__send__)\s*\(|\bconst_get\s*\("), "dynamic code"),
+        LexSink("code_injection", _c(r"\.(?:safe_)?constantize\b"), "dynamic code", receiver=True),
         LexSink("path_traversal", _c(r"\b(File|IO|FileUtils|Dir|Pathname)\.(read|open|write|readlines|foreach|binread|delete|rm|"
                                      r"rm_rf|unlink|new|join|exist\?|expand_path|glob)\b\s*\(?|\bsend_file\b\s*\(?|"
                                      r"\bsend_data\b\s*\(?"), "file access"),
@@ -787,6 +789,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                     else:  # keyword/operator sinks (echo, include, innerHTML =): the rest of the statement
                         first = allargs = stmt[m.end():]
                     hay = first if sk.first_arg_only else allargs
+                    if sk.receiver:
+                        hay = re.sub(r"^\s*[\w@.\[\]:]+\s*=\s*", "", stmt[:m.start()]) + " " + hay
                     if sk.vuln == "path_traversal" and sf.language == "php" and re.match(r"\s*(include|require)", stmt[m.start():]):
                         hay = stmt[m.end():]
                     t = _taint_in(hay, spec, env)
@@ -1117,6 +1121,7 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
 # only, ambiguous names are left unresolved, and chains longer than one call are not followed.
 
 _FUNC_KEYWORD = re.compile(r"\b(?:fun|func|def|fn|function)\s+(?:\([^)]*\)\s*)?(?:[\w<>?.]+\.)?(\w+)\s*(?:<[^>]*>)?\s*\(")
+_RUBY_BARE_DEF = re.compile(r"^\s*def\s+(?:self\.)?(\w+[?!=]?)(?:\s+([^#]*?))?\s*(?:#.*)?$")
 _CLIKE_NAME = re.compile(r"(?<![@\w.])(\w+)\s*\(")
 _NOT_FUNC_NAMES = frozenset({"if", "for", "while", "switch", "catch", "return", "sizeof", "new", "synchronized",
                              "using", "lock", "foreach", "else", "do", "typeof"})
@@ -1186,6 +1191,13 @@ def _parse_funcdef(stmt: str, language: str) -> tuple[str, list[str]] | None:
     m = _FUNC_KEYWORD.search(head)
     if m is None and language in ("java", "csharp", "c", "c++"):
         m = next((cm for cm in _CLIKE_NAME.finditer(head) if cm.group(1) not in _NOT_FUNC_NAMES), None)
+    if m is None and language == "ruby":
+        # `def show` / `def self.find name, opts = {}`: a Ruby method may have no parentheses at all
+        rm = _RUBY_BARE_DEF.match(head)
+        if rm is None:
+            return None
+        names = [_param_name(p.split("=")[0].strip(), language) for p in _split_top(rm.group(2) or "")]
+        return rm.group(1), [n for n in names if n and n not in _SKIP_PARAMS]
     if m is None:
         return None
     start = m.end() - 1

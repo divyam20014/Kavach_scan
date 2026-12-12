@@ -270,7 +270,9 @@ def route_roots(sym: Symbols, endpoints: list[Endpoint]) -> tuple[list[Root], li
             cands = [sym.funcs[f] for f in sym.by_name.get(name, ())
                      if not family or _family(sym.funcs[f].language) == family]
             in_file = [f for f in cands if f.path == ep.file]
-            pool = in_file or ([f for f in cands if hint.startswith(f.path + ":")] if hint else []) or (cands if len(cands) == 1 else [])
+            by_cls = [f for f in cands if f.cls == cls] if cls else []  # `UsersController#update`: the class names the file
+            pool = (in_file or ([f for f in cands if hint.startswith(f.path + ":")] if hint else [])
+                    or (by_cls if len(by_cls) == 1 else []) or (cands if len(cands) == 1 else []))
             if cls:
                 narrowed = [f for f in pool if f.cls == cls]
                 pool = narrowed or pool

@@ -222,7 +222,7 @@ def _extract_python(sf: SourceFile, sym: Symbols) -> None:
 _CALL = re.compile(r"(?<![\w$@])((?:this|self|cls|super|\$this)\s*(?:\.|->|::)\s*)?(?:([A-Za-z_$][\w$]*)\s*(?:\.|->|::)\s*)?([A-Za-z_$][\w$]*)\s*\(")
 _IDENT = re.compile(r"[A-Za-z_$][\w$]*")
 _CLASS = re.compile(r"^\s*(?:export\s+)?(?:public\s+|private\s+|protected\s+|internal\s+|abstract\s+|final\s+|static\s+|sealed\s+|open\s+|data\s+)*"
-                    r"(?:class|struct|interface|object|trait|impl)\s+(\w+)")
+                    r"(?:class|struct|interface|object|trait|impl|module)\s+(?:\w+::)*(\w+)")
 _IMPORT = re.compile(r"^\s*(?:import\b|from\b.*\bimport\b|using\b|use\b|require(?:_once)?\b|include\b|#include\b|const\b.*=\s*require\()")
 
 

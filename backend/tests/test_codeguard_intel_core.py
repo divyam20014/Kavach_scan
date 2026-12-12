@@ -587,3 +587,24 @@ def test_receiver_declared_as_a_library_type_is_not_a_call_into_the_project() ->
     edges = {(e.src.split("::")[1].split(":")[0], e.dst.split("::")[1].split(":")[0], e.strength) for e in reach.resolve_calls(sym).edges}
     assert ("Ctl.go", "Svc.add", "confirmed") in edges
     assert not any(src == "Ctl.go" and dst == "Other.add" for src, dst, _ in edges), edges
+
+
+def test_rails_route_handler_resolves_by_controller_class_across_files() -> None:
+    from app.codeguard.intel.reach import route_roots
+    from app.codeguard.intel.symbols import build_symbols
+    from app.codeguard.model import Endpoint, SourceFile
+
+    def sf(path: str, text: str) -> SourceFile:
+        return SourceFile(path, "ruby", text, len(text))
+
+    files = [
+        sf("app/controllers/a_controller.rb", "class AController < ApplicationController\n  def index\n    Thing.all\n  end\nend\n"),
+        sf("app/controllers/api/v1/b_controller.rb",
+           "class Api::V1::BController < ApplicationController\n  def index\n    Other.all\n  end\nend\n"),
+    ]
+    sym = build_symbols(files)
+    eps = [Endpoint("GET", "/a", "rails", "config/routes.rb", 3, "AController#index", "required", "", "none-detected"),
+           Endpoint("GET", "/api/v1/b", "rails", "config/routes.rb", 4, "Api::V1::BController#index", "public", "", "none-detected")]
+    roots, unresolved = route_roots(sym, eps)
+    assert unresolved == [] and sorted(sym.funcs[r.fid].path for r in roots) == [
+        "app/controllers/a_controller.rb", "app/controllers/api/v1/b_controller.rb"]

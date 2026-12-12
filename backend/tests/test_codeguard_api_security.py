@@ -579,3 +579,48 @@ def test_razor_html_raw_is_reported_in_views_but_not_the_escaped_literal() -> No
 
     findings = scan_snippet("Views/Home/Index.cshtml", view)
     assert [(f.rule_id, f.line) for f in findings] == [("CG-SAST-012", 1)]
+
+
+RAILS_ROUTES = """
+Rails.application.routes.draw do
+  get "forgot" => "resets#forgot"
+  resources :users do
+    get "account_settings"
+    resources :messages
+    resources :pay do
+      collection do
+        post "update_info"
+      end
+      member do
+        get "receipt"
+      end
+    end
+  end
+  root to: "sessions#new"
+end
+"""
+RAILS_USERS = """
+class UsersController < ApplicationController
+  def show
+  end
+  def account_settings
+  end
+end
+"""
+RAILS_MESSAGES = "class MessagesController < ApplicationController\n  def index\n  end\nend\n"
+RAILS_PAY = "class PayController < ApplicationController\n  def update_info\n  end\n  def receipt\n  end\nend\n"
+RAILS_APP = "class ApplicationController < ActionController::Base\n  before_action :authenticated\nend\n"
+RAILS_SESS = "class SessionsController < ApplicationController\n  skip_before_action :authenticated\n  def new\n  end\nend\n"
+RAILS_RESETS = "class ResetsController < ApplicationController\n  skip_before_action :authenticated\nend\n"
+
+
+def test_rails_nested_collection_member_routes_root_and_undefined_actions() -> None:
+    eps, _ = run(config__routes_dot_rb=RAILS_ROUTES, app__controllers__users_controller_dot_rb=RAILS_USERS,
+                 app__controllers__messages_controller_dot_rb=RAILS_MESSAGES, app__controllers__pay_controller_dot_rb=RAILS_PAY,
+                 app__controllers__application_controller_dot_rb=RAILS_APP, app__controllers__sessions_controller_dot_rb=RAILS_SESS,
+                 app__controllers__resets_controller_dot_rb=RAILS_RESETS)
+    got = sorted((e.method, e.path) for e in eps)
+    # `resources` lists seven actions, but only those the controller defines are routed; an explicit route is kept
+    assert got == [("GET", "/"), ("GET", "/forgot"), ("GET", "/users/:id"), ("GET", "/users/:user_id/account_settings"),
+                   ("GET", "/users/:user_id/messages"), ("GET", "/users/:user_id/pay/:id/receipt"),
+                   ("POST", "/users/:user_id/pay/update_info")], got

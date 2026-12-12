@@ -617,3 +617,30 @@ public class W extends Activity {
     assert _kt(code, "java") == [("sql_injection", 6), ("webview_injection", 5)]
     # not an Android file: no WebView sink
     assert _kt(code.replace("WebView", "Page").replace("loadUrl", "load"), "java") == [("sql_injection", 6)]
+
+
+def _rb(code: str) -> list[tuple[str, int]]:
+    from app.codeguard.model import SourceFile
+
+    return sorted((f.extra["vuln_class"], f.line) for f in analyze([SourceFile("a.rb", "ruby", code, len(code))]))
+
+
+def test_ruby_constantize_on_request_data_and_bare_defs() -> None:
+    code = """class MobileController < ApplicationController
+  def show
+    model = params[:class].classify.constantize
+    model.find(params[:id])
+  end
+
+  def safe
+    model = "User".constantize
+    model.all
+  end
+end
+"""
+    assert _rb(code) == [("code_injection", 3)]
+    from app.codeguard.taint_lexical import _parse_funcdef
+
+    assert _parse_funcdef("  def index", "ruby") == ("index", [])
+    assert _parse_funcdef("  def self.find name, opts = {}", "ruby") == ("find", ["name", "opts"])
+    assert _parse_funcdef("  def valid?", "ruby") == ("valid?", [])

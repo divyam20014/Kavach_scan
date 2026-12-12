@@ -1333,12 +1333,12 @@ class _LexAnalyzer:
         std = {"index": ("GET", ""), "create": ("POST", ""), "show": ("GET", "/:id"), "update": ("PATCH", "/:id"),
                "destroy": ("DELETE", "/:id"), "new": ("GET", "/new"), "edit": ("GET", "/:id/edit")}
 
-        def add(method: str, path: str, ctrl: str, action: str, line_no: int) -> None:
+        def add(method: str, path: str, ctrl: str, action: str, line_no: int, absolute: bool = False, generated: bool = False) -> None:
             prefix = "".join(f["prefix"] for f in frames)
             ns = [f["module"] for f in frames if f["module"]]
             auth_block = any(f["auth"] for f in frames)
             role_block = any(f["role"] for f in frames)
-            full = "/" + "/".join(x for x in (prefix + "/" + path.lstrip("/")).split("/") if x)
+            full = "/" + "/".join(x for x in (path if absolute else prefix + "/" + path.lstrip("/")).split("/") if x)
             r = _Route(method, full, "rails", sf.path, line_no, f"{ctrl}#{action}")
             r.params = re.findall(r":(\w+)", full)
             if auth_block:
@@ -1347,6 +1347,9 @@ class _LexAnalyzer:
                 r.role_evidence = "routes.rb constraints block (admin/role)"
             cf, cname = self._rails_controller_file(ns, ctrl)
             body = ""
+            if generated and cf is not None and not re.search(rf"^\s*def\s+{re.escape(action)}\b", cf.text, re.M) \
+                    and not re.search(r"^\s*include\b|method_missing|define_method", cf.text, re.M):
+                return  # `resources` lists seven actions, but only the ones the controller defines are routed
             if cf is not None:
                 a, ro, skipped = self._rails_action_info(cname, action)
                 r.auth_evidence.extend(a)
@@ -1416,17 +1419,37 @@ class _LexAnalyzer:
                     meth, tail = std[a]
                     if not plural:
                         tail = tail.replace("/:id", "")
-                    add(meth, f"{seg}{tail}", ctrl, a, i + 1)
+                    add(meth, f"{seg}{tail}", ctrl, a, i + 1, generated=True)
                 if opens:
                     frame["prefix"] = f"/{seg}/:{name.rstrip('s')}_id" if plural else f"/{seg}"
+                    frame.update(kind="resource", seg=seg, ctrl=ctrl, plural=plural,
+                                 anc="".join(f["prefix"] for f in frames))
                     frames.append(frame)
+                continue
+            bm = re.match(r"(collection|member)\s+do\b", st)
+            if bm and frames and frames[-1].get("kind") == "resource":
+                frame.update(kind=bm.group(1))
+                frames.append(frame)
+                continue
+            rtm = re.match(r"root\s+(?:to:\s*)?['\"](\w[\w/]*)#(\w+)['\"]", st)
+            if rtm:
+                add("GET", "/", rtm.group(1), rtm.group(2), i + 1, absolute=True)
                 continue
             vm = re.match(r"(get|post|put|patch|delete|match)\s+['\":]?([^'\",\s]+)['\"]?\s*(?:,\s*(.*)|=>\s*(.*))?$", st)
             if vm and not opens:
                 meth = vm.group(1).upper() if vm.group(1) != "match" else "ANY"
                 tm = re.search(r"['\"](\w[\w/]*)#(\w+)['\"]", st)
+                res = frames[-2] if len(frames) > 1 and frames[-1].get("kind") in ("collection", "member") else (frames[-1] if frames else {})
                 if tm:
                     add(meth, vm.group(2), tm.group(1), tm.group(2), i + 1)
+                elif res.get("kind") == "resource" and re.fullmatch(r"\w+", vm.group(2)):
+                    # `get "account_settings"` inside `resources :users do`: an action of that controller, nested,
+                    # or on the collection / member when the block says so
+                    top = frames[-1].get("kind")
+                    base = (f"{res['anc']}/{res['seg']}" if top == "collection"
+                            else f"{res['anc']}/{res['seg']}/:id" if top == "member"
+                            else res["anc"] + res["prefix"])
+                    add(meth, f"{base}/{vm.group(2)}", res["ctrl"], vm.group(2), i + 1, absolute=True)
                 else:
                     r = _Route(meth, "/" + vm.group(2).lstrip("/"), "rails", sf.path, i + 1, "route")
                     r.notes.append("route target not resolved (lambda, mounted engine or dynamic)")
