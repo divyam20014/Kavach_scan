@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from app.codeguard.model import EngineFinding, SourceFile, TraceStep
 from app.codeguard.taint_python import VULN_CLASSES
@@ -50,6 +50,10 @@ class LangSpec:
     interp: bool = False
     # Archive entry names (`entry.getName()`): attacker-controlled, but only a path-traversal source (zip-slip).
     archive: re.Pattern[str] | None = None
+    # Second-order flows (Java/C#): reads of model fields that some other code filled from request data. Set only on
+    # the second pass of `analyze`, with `stored_info` mapping the lower-cased field name to its origin text.
+    stored: re.Pattern[str] | None = field(default=None, compare=False)
+    stored_info: dict[str, str] | None = field(default=None, compare=False)
 
 
 _NUM = frozenset(VULN_CLASSES)
@@ -571,13 +575,18 @@ def _first_arg(text: str, start: int) -> tuple[str, str]:
 
 def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: None) -> list[EngineFinding]:
     out: list[EngineFinding] = []
+    writes: dict[str, dict[str, tuple[str, int]]] = {}
     inter = _Inter(_build_summaries(files, checkpoint), {f.path: f.text for f in files})
     for sf in files:
         spec = SPECS.get(sf.language)
         if spec is None:
             continue
         checkpoint()
-        out.extend(_analyze_file(sf, spec, inter=inter if inter.summaries else None))
+        out.extend(_analyze_file(sf, spec, inter=inter if inter.summaries else None,
+                                 writes=writes.setdefault(sf.language, {}) if sf.language in _STORED_LANGS else None))
+    for lang, wr in writes.items():
+        if wr:
+            out.extend(_stored_pass(files, SPECS[lang], lang, wr, checkpoint))
     # A sink already reported from a source in the same function is not repeated as a call-chain
     # finding, and one callee sink reached from several call sites is reported once.
     direct = {(f.extra["vuln_class"], f.path, f.line) for f in out if f.extra.get("interprocedural") != "true"}
@@ -591,6 +600,77 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
             seen.add(key)
         unique.append(f)
     return unique
+
+
+_STORED_LANGS = frozenset({"java", "csharp"})
+# fields that are not model data or are too generic to say anything about the value read back from them
+_STORED_IGNORE = frozenset({
+    "id", "name", "value", "values", "data", "key", "type", "status", "code", "message", "text", "content", "body", "attribute",
+    "header", "headers", "cookie", "parameter", "string", "int", "long", "object", "date", "timestamp", "boolean", "double", "float",
+    "bytes", "null", "url", "path", "title", "description", "enabled", "visible", "checked", "selected", "selectedindex", "count",
+    "size", "length", "error", "result", "page", "model", "view", "request", "response", "session", "user", "username", "role",
+    # UI-control and binding properties
+    "datasource", "imageurl", "navigateurl", "tooltip", "cssclass", "innerhtml", "innertext", "commandtext", "connectionstring"})
+_TEST_FILE = re.compile(r"(?:^|/)(?:tests?|spec|__tests__)/|Tests?\.(?:java|cs)$")
+# receivers that are not entities: HTTP plumbing, JDBC statements, UI controls, builders
+_STORED_RECEIVER = re.compile(
+    r"^(?:response|resp|res|request|req|session|httpsession|ps|pstmt|stmt|statement|cmd|command|headers|builder|model|"
+    r"mav|modelandview|viewdata|viewbag|tempdata|cookies?|this|super|base|context|httpcontext|result)$|"
+    r"^(?:txt|lbl|ddl|lst|hdn|hf|btn|chk|rbl|cbo|tb|pnl|lnk|img|gv|dv|rpt)[A-Z]", re.I)
+_JAVA_SETTER = re.compile(r"\b([A-Za-z_]\w*(?:\(\))?)\.set([A-Z]\w*)\s*\(")
+_CS_MEMBER_WRITE = re.compile(r"\b([A-Za-z_][\w.]*)\.([A-Z]\w*)\s*=(?!=)\s*([^;]+);")
+_CS_INITIALIZER = re.compile(r"\bnew\s+[\w<>.]+\s*(?:\([^)]*\))?\s*\{([^{}]*)\}")
+
+
+def _note_writes(stmt: str, lang: str, spec: LangSpec, env: dict[str, _Var], path: str, lineno: int,
+                 writes: dict[str, tuple[str, int]]) -> None:
+    """Record entity fields this statement fills from request data: `c.setText(x)`, `c.Text = x`, `new C { Text = x }`."""
+    def tainted(expr: str) -> bool:
+        t = _taint_in(expr, spec, env)
+        return t is not None and not t.origin.startswith(("stored field", "archive entry")) and not (_NUM - {"xss", "ssti"}) <= t.sanitized
+
+    def note(field_name: str) -> None:
+        key = field_name.lower()
+        if key not in _STORED_IGNORE and not key.startswith("_"):
+            writes.setdefault(key, (path, lineno))
+
+    if lang == "java":
+        for m in _JAVA_SETTER.finditer(stmt):
+            first, allargs = _first_arg(stmt, m.end() - 1)
+            if first == allargs and not _STORED_RECEIVER.match(m.group(1)) and tainted(first):
+                note(m.group(2))
+    else:
+        for m in _CS_MEMBER_WRITE.finditer(stmt):
+            if not _STORED_RECEIVER.match(m.group(1).split(".")[-1]) and tainted(m.group(3)):
+                note(m.group(2))
+        for im in _CS_INITIALIZER.finditer(stmt):
+            for part in im.group(1).split(","):
+                pm = re.match(r"\s*([A-Z]\w*)\s*=(?!=)\s*(.+)$", part.strip(), re.S)
+                if pm and tainted(pm.group(2)):
+                    note(pm.group(1))
+
+
+def _stored_pass(files: list[SourceFile], spec: LangSpec, lang: str, writes: dict[str, tuple[str, int]],
+                 checkpoint: Callable[[], None]) -> list[EngineFinding]:
+    """Second pass: reads of the recorded fields are sources, reported as second-order (`stored`) findings."""
+    names = sorted(writes)
+    alt = "|".join(re.escape(n) for n in names)
+    rx = re.compile(rf"\.(?:get|is)((?i:{alt}))\s*\(\s*\)") if lang == "java" else \
+        re.compile(rf"\.((?i:{alt}))\b(?!\s*(?:=(?!=)|\())")
+    info = {n: f"stored field '{n}' (filled from request data at {p}:{ln})" for n, (p, ln) in writes.items()}
+    sspec = replace(spec, stored=rx, stored_info=info)
+    out: list[EngineFinding] = []
+    for sf in files:
+        if sf.language != lang or not rx.search(sf.text):
+            continue
+        checkpoint()
+        out.extend(f for f in _analyze_file(sf, sspec) if f.extra.get("source_kind") == "stored")
+    return out
+
+
+def _stored_var(spec: LangSpec, m: re.Match[str], lineno: int, code: str) -> _Var:
+    info = spec.stored_info or {}
+    return _Var(info.get(m.group(1).lower(), f"stored field '{m.group(1)}'"), lineno, frozenset({"xss", "ssti"}), code)
 
 
 @dataclass
@@ -617,7 +697,7 @@ def _with_archive_vars(spec: LangSpec, text: str) -> LangSpec:
 
 
 def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] = (),
-                  inter: _Inter | None = None) -> list[EngineFinding]:
+                  inter: _Inter | None = None, writes: dict[str, tuple[str, int]] | None = None) -> list[EngineFinding]:
     """Intraprocedural pass over one file.
 
     `seed_params` marks the first function's parameters tainted (used to build call summaries);
@@ -668,8 +748,12 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             rhs_taint = _Var(src_m.group(0), lineno, frozenset(), raw)
         elif arch_m:
             rhs_taint = _Var(f"archive entry name {arch_m.group(0)}", lineno, _ARCHIVE_SAFE, raw)
+        elif spec.stored is not None and (st_m := spec.stored.search(stmt)):
+            rhs_taint = _Var(_stored_var(spec, st_m, lineno, raw).origin, lineno, frozenset({"xss", "ssti"}), raw)
         elif tainted_here:
             rhs_taint = min(tainted_here.values(), key=lambda v: len(v.sanitized))
+        if writes is not None and rhs_taint is not None and not is_func and not _TEST_FILE.search(sf.path):
+            _note_writes(stmt, sf.language, spec, env, sf.path, lineno, writes)
         # sinks (checked before assignment so `x = sink(x)` still reports)
         if rhs_taint is not None or src_m:
             for sk in spec.sinks:
@@ -913,6 +997,8 @@ def _taint_in(text: str, spec: LangSpec, env: dict[str, _Var]) -> _Var | None:
         found.append(_Var(m.group(0), 0, frozenset(), text.strip()))
     elif spec.archive is not None and (am := spec.archive.search(text)):
         found.append(_Var(f"archive entry name {am.group(0)}", 0, _ARCHIVE_SAFE, text.strip()))
+    elif spec.stored is not None and (sm := spec.stored.search(text)):
+        found.append(_stored_var(spec, sm, 0, text.strip()))
     var_hay = _strip_literal_text(text) if spec.interp else text
     for v, t in env.items():
         if _var_regex(v, spec.interp).search(var_hay):
@@ -1275,7 +1361,13 @@ _CLI_NOTE = (" The value comes from the command line or process environment, whi
              "CI jobs), so it is reported as low severity.")
 
 
+_STORED_NOTE = (" The value was stored from request data earlier and is read back here (second-order flow, matched by field "
+                "name); it is exploitable only if the write path does not validate it.")
+
+
 def _source_kind(origin: str) -> str:
+    if origin.startswith("stored field"):
+        return "stored"
     return "cli" if _CLI_ORIGIN.search(origin) else "http"
 
 
@@ -1368,7 +1460,8 @@ def _finding(sf: SourceFile, sk: LexSink, t: _Var, lineno: int, code: str) -> En
         remediation=_fix_text(sk.vuln, sf.language)[0], secure_example=_fix_text(sk.vuln, sf.language)[1], impact=str(spec["impact"]),
         explanation=(f"{t.origin} is read at {sf.path}:{t.line or lineno} and used by {sk.desc} at line {lineno} with no "
                      f"sanitiser for {sk.vuln.replace('_', ' ')} recognised in between. This language uses lexical analysis "
-                     "(no AST/call graph): treat as a lead to verify." + (_CLI_NOTE if _source_kind(t.origin) == "cli" else "")),
+                     "(no AST/call graph): treat as a lead to verify." + (_CLI_NOTE if _source_kind(t.origin) == "cli" else "")
+                     + (_STORED_NOTE if _source_kind(t.origin) == "stored" else "")),
         extra={"vuln_class": sk.vuln, "source_kind": _source_kind(t.origin), "interprocedural": "false", "analysis": "lexical",
                "function": ""},
         anchor=f"{sk.vuln}|{t.origin}|{code.strip()[:120]}",

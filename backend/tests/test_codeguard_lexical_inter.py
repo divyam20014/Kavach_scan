@@ -451,3 +451,70 @@ def test_string_type_guard_clears_nosql_injection_but_not_other_classes() -> Non
     assert _js(guarded) == [("sql_injection", 7)]
     unguarded = guarded.replace("typeof req.body.id !== 'string'", "!req.body.id")
     assert [c for c, _ in _js(unguarded)] == ["nosql_injection", "sql_injection"]
+
+
+JAVA_WRITE = """class CommentApi {
+  @PostMapping("/c")
+  public void save(@RequestParam String note, Repo repo) {
+    Comment c = new Comment();
+    c.setNote(note);
+    c.setLabel("fixed");
+    repo.save(c);
+  }
+}
+"""
+JAVA_READ = """class Report {
+  public void run(Statement st, Comment c) throws Exception {
+    String n = c.getNote();
+    st.executeQuery("SELECT * FROM t WHERE n = '" + n + "'");
+    st.executeQuery("SELECT * FROM t WHERE l = '" + c.getLabel() + "'");
+  }
+}
+"""
+
+
+def test_java_stored_field_read_is_a_second_order_source() -> None:
+    from app.codeguard.model import SourceFile
+
+    files = [SourceFile("src/CommentApi.java", "java", JAVA_WRITE, len(JAVA_WRITE)),
+             SourceFile("src/Report.java", "java", JAVA_READ, len(JAVA_READ))]
+    found = analyze(files)
+    got = [(f.extra["vuln_class"], f.path, f.line, f.extra["source_kind"]) for f in found]
+    assert got == [("sql_injection", "src/Report.java", 4, "stored")], got
+    assert "second-order" in found[0].explanation and "CommentApi.java:5" in found[0].message
+
+
+def test_stored_taint_skips_generic_fields_receivers_and_xss() -> None:
+    from app.codeguard.model import SourceFile
+
+    write = JAVA_WRITE.replace("c.setNote(note);", "c.setName(note);\n    response.setNote(note);")
+    read = JAVA_READ.replace("getNote", "getName")
+    files = [SourceFile("src/CommentApi.java", "java", write, len(write)), SourceFile("src/Report.java", "java", read, len(read))]
+    assert analyze(files) == []  # `name` is too generic and `response` is not an entity
+
+
+CS_WRITE = """public class CommentsController : Controller {
+    [HttpPost]
+    public IActionResult Add(string note) {
+        var c = new Comment { Note = note, Label = "x" };
+        repo.Save(c);
+        return Ok();
+    }
+}
+"""
+CS_READ = """public class Job {
+    public void Run(Comment c) {
+        var cmd = new SqlCommand("SELECT * FROM t WHERE n = '" + c.Note + "'");
+        var ok = new SqlCommand("SELECT * FROM t WHERE n = '" + c.Label + "'");
+    }
+}
+"""
+
+
+def test_csharp_stored_property_read_is_a_second_order_source() -> None:
+    from app.codeguard.model import SourceFile
+
+    files = [SourceFile("src/CommentsController.cs", "csharp", CS_WRITE, len(CS_WRITE)),
+             SourceFile("src/Job.cs", "csharp", CS_READ, len(CS_READ))]
+    got = [(f.extra["vuln_class"], f.path, f.line, f.extra["source_kind"]) for f in analyze(files)]
+    assert got == [("sql_injection", "src/Job.cs", 3, "stored")], got
