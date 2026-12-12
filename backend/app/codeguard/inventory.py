@@ -89,6 +89,7 @@ class Inventory:
     language_lines: Counter[str] = field(default_factory=Counter)
     unsupported: Counter[str] = field(default_factory=Counter)
     skipped: list[str] = field(default_factory=list)
+    bundled: int = 0  # third-party/minified JavaScript files left out of the analysis
     warnings: list[str] = field(default_factory=list)
     truncated: bool = False
 
@@ -109,11 +110,48 @@ class Inventory:
             "manifests": sorted(self.manifests),
             "unsupported_source_files": dict(self.unsupported),
             "skipped": self.skipped[:50],
+            "bundled_files_skipped": self.bundled,
             "truncated": self.truncated,
         }
 
     def all_frameworks(self) -> set[str]:
         return {fw for fws in self.frameworks.values() for fw in fws}
+
+
+_BUNDLE_DIR = re.compile(r"(?i)(?:^|/)(?:static|assets?|public|media|www|js|lib|libs|third[_-]?party|vendors?|plugins?|statics?)/")
+_VENDOR_DIR = re.compile(
+    r"(?i)(?:^|/)(?:tinymce|ckeditor|jquery[\w.-]*|bootstrap[\w.-]*|codemirror|mathjax|select2|datatables|fullcalendar|leaflet|"
+    r"swagger-ui[\w-]*|redoc[\w-]*|drf-yasg|rest_framework[\w-]*|grappelli|admin/js|vendors?|third[_-]?party|bower_components|libs)/")
+_STATIC_ROOT = re.compile(r"(?i)(?:^|/)(?:static|statics|assets?|public|media|www)/")
+_LIB_BANNER = re.compile(
+    r"(?i)\b(?:jquery|tinymce|bootstrap|angular(?:js)?|lodash|underscore|moment|react(?:-dom)?|vue|d3|highcharts|chart\.js|swagger|"
+    r"redoc|graphiql|ckeditor|codemirror|backbone|prototype|mootools|require\.js|socket\.io|popper|select2|datatables|"
+    r"fullcalendar|leaflet|three\.js|mathjax|handlebars|knockout|ember|polymer|webpack|browserify|core-js|babel)\b")
+_LICENSE_WORDS = re.compile(r"(?i)licen[sc]e|copyright|@version|\bv?\d+\.\d+\.\d+")
+_WEBPACK = re.compile(r"webpackJsonp|__webpack_require__|webpackChunk|\(function\s*\(\s*modules\s*\)")
+
+
+def looks_bundled(rel: str, text: str, language: str) -> bool:
+    """Third-party JavaScript shipped inside the repository (a minified file, a webpack bundle, a library such as TinyMCE or
+    jQuery in a `static/` folder). It is not the project's code, it is the slowest thing to analyse (a megabyte on one line
+    defeats every statement-based engine), and a finding in it is not actionable, so it is left out and reported as skipped."""
+    if language not in ("javascript", "typescript"):
+        return False
+    if _STATIC_ROOT.search(rel) and _VENDOR_DIR.search(rel):
+        return True  # a known library folder under a static/assets directory
+    if len(text) < 20_000:
+        return False
+    lines = text.splitlines()
+    longest = max((len(ln) for ln in lines), default=0)
+    if longest > 2_000 or len(text) / max(len(lines), 1) > 200:
+        return True  # minified
+    head = text[:2_000]
+    if _WEBPACK.search(text[:60_000]) and len(text) > 50_000:
+        return True
+    in_asset_dir = _BUNDLE_DIR.search(rel) is not None
+    if len(text) >= 150_000 and in_asset_dir:
+        return True  # a file this large in a static/assets/lib folder is a vendored library, not the app's code
+    return bool(len(text) >= 30_000 and in_asset_dir and _LIB_BANNER.search(head) and _LICENSE_WORDS.search(head))
 
 
 def _looks_binary(blob: bytes) -> bool:
@@ -190,6 +228,13 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
                 continue
             total_bytes += size
             text = blob.decode("utf-8", errors="replace")
+            if looks_bundled(rel, text, lang):
+                inv.skipped.append(f"{rel}: bundled or minified third-party code")
+                inv.bundled += 1
+                total_bytes -= size
+                lang = ""
+                if not is_config:
+                    continue
             if lang == "objective-c" and not _OBJC_MARKERS.search(text):
                 inv.unsupported["non-objective-c " + ext + " file (MATLAB/other)"] += 1
                 lang = ""

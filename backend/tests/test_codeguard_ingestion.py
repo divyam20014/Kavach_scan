@@ -538,3 +538,23 @@ def test_project_deletion_removes_uploaded_sources(
     assert tree.is_dir()
     repo.delete_project(project.project_id)
     assert not tree.exists()
+
+
+def test_bundled_third_party_javascript_is_left_out(tmp_path: Path) -> None:
+    from app.codeguard.inventory import build_inventory, looks_bundled
+
+    minified = "var a=1;" * 5000  # one 40 KB line
+    (tmp_path / "static").mkdir()
+    (tmp_path / "static" / "app.min.js").write_text(minified)
+    (tmp_path / "static" / "tinymce").mkdir()
+    (tmp_path / "static" / "tinymce" / "plugin.js").write_text("function f(){return 1}\n")
+    (tmp_path / "routes").mkdir()
+    (tmp_path / "routes" / "login.js").write_text("app.get('/x', (req, res) => res.send(req.query.q))\n")
+    big_own_code = "function handler(req, res) {\n  res.send(req.query.q)\n}\n" * 2000  # 100 KB, several lines
+    (tmp_path / "routes" / "big.js").write_text(big_own_code)
+    inv = build_inventory(tmp_path)
+    kept = sorted(f.path for f in inv.files)
+    assert kept == ["routes/big.js", "routes/login.js"]
+    assert inv.bundled == 2 and inv.coverage()["bundled_files_skipped"] == 2
+    assert not looks_bundled("lib/util.js", "x = 1\n", "javascript")
+    assert not looks_bundled("static/app.min.js", minified, "python")
