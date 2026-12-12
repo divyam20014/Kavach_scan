@@ -229,8 +229,43 @@ _IMPORT = re.compile(r"^\s*(?:import\b|from\b.*\bimport\b|using\b|use\b|require(
 
 _NO_BRACES = frozenset({"ruby"})
 # `const name = (a) => {`, `export const name = () => async (req, res) => {`, class property `name = async req => {`.
-_ARROW_DEF = re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:(?:const|let|var)\s+|(?:(?:public|private|protected|static|readonly)\s+)*)"
+_ARROW_DEF = re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:(?:const|let|var)\s+|(?:(?:public|private|protected|static|readonly)\s+)*"
+                        r"|this\.|(?:module\.)?exports\.|[A-Za-z_$][\w$]*\.prototype\.)"
                         r"([A-Za-z_$][\w$]*)\s*(?::[^=]*)?=\s*(?:async\s+)?(?:\(|[A-Za-z_$][\w$]*\s*=>)")
+# `this.displayProfile = function (req, res) {`, `exports.list = async function list(req, res) {`, `Handler.prototype.get = function () {`
+_FUNC_EXPR = re.compile(r"^\s*(?:this\.|(?:module\.)?exports\.|[A-Za-z_$][\w$]*\.prototype\.)([A-Za-z_$][\w$]*)\s*=\s*"
+                        r"(?:async\s+)?function\s*[\w$]*\s*\(([^)]*)\)")
+
+
+_METHOD_DEF = re.compile(r"^\s*(?:@\w+(?:\([^)]*\))?\s*)*(?:(?:public|private|protected|static|async|override|readonly|abstract)\s+)*"
+                         r"(?:(?:get|set)\s+)?\*?\s*([A-Za-z_$][\w$]*)\s*(?:<[^>()]*>)?\s*\(")
+_NOT_METHOD = frozenset({"if", "for", "while", "switch", "catch", "return", "function", "else", "do", "with", "new", "typeof", "await",
+                         "super", "delete", "void", "throw", "yield", "import", "require"})
+
+
+def _parse_method(stmt: str) -> tuple[str, list[str]] | None:
+    """A class or object-literal method (`async getAllUsers(@Query('x') x?: string): Promise<T> {`): name and parameters."""
+    if not stmt.rstrip().endswith("{"):
+        return None
+    m = _METHOD_DEF.match(stmt)
+    if not m or m.group(1) in _NOT_METHOD:
+        return None
+    depth, start, end = 0, m.end() - 1, -1
+    for i in range(start, len(stmt)):
+        if stmt[i] == "(":
+            depth += 1
+        elif stmt[i] == ")":
+            depth -= 1
+            if depth == 0:
+                end = i
+                break
+    if end < 0:
+        return None
+    rest = stmt[end + 1:].strip()
+    if rest and not re.match(r"^(?::[^=;]*)?\{$", rest):
+        return None  # `foo(bar) && baz {`, a call followed by a block, is not a definition
+    names = [tl._param_name(p, "typescript") for p in tl._split_top(stmt[start + 1:end])]  # noqa: SLF001
+    return m.group(1), [n for n in names if n and n not in ("this", "_")]
 
 
 def _parse_arrow(stmt: str) -> tuple[str, list[str]] | None:
@@ -360,7 +395,9 @@ def _extract_lexical_defs(sf: SourceFile, sym: Symbols, anon: tuple[tuple[str, i
     for ln, st in stmts:
         parsed = tl._parse_funcdef(st, sf.language)  # noqa: SLF001
         if parsed is None and sf.language in ("javascript", "typescript"):
-            parsed = _parse_arrow(st)
+            parsed = _parse_arrow(st) or _parse_method(st)
+            if parsed is None and (fm := _FUNC_EXPR.match(st)):
+                parsed = (fm.group(1), [n for n in (tl._param_name(p, "typescript") for p in tl._split_top(fm.group(2))) if n])  # noqa: SLF001
         if parsed is None:
             continue
         defs.append((parsed[0], ln, tuple(parsed[1])))

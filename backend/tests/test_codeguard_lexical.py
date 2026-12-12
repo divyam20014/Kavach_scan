@@ -93,6 +93,9 @@ JS_POS = [
     ("a.ts", "path_traversal", "async function handle ({ file }: Request, res: Response) {\n  const dir = await unzipper.Open.buffer(file.buffer)\n"
                                "  for (const entry of dir.files) {\n    const name = entry.path\n"
                                "    await pipeline(entry.stream(), fs.createWriteStream('uploads/' + name))\n  }\n}\n"),
+    ("a.js", "ssrf", "function research (req, res) {\n  const url = req.query.url + req.query.symbol\n  return needle.get(url, (e, r, body) => res.end(body))\n}\n"),
+    ("a.js", "nosql_injection", "function find (req, res) {\n  const threshold = req.query.threshold\n"
+                                "  return col.find({ $where: `this.stocks > '${threshold}'` })\n}\n"),
     ("a.ts", "xxe", "function upload ({ file }: Request, res: Response) {\n  const doc = libxml.parseXml(file.buffer.toString(), { noent: true })\n}\n"),
 ]
 JS_NEG = [

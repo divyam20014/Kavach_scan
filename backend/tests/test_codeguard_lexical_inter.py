@@ -68,6 +68,19 @@ async fn handler(q: web::Query<P>) {
 }
 """
 
+JS_THIS = """function Dao(db) {
+  this.getBy = (userId, threshold, cb) => {
+    col.find({ $where: `this.stocks > '${threshold}'` });
+  };
+}
+function Routes() {
+  this.show = (req, res) => {
+    const threshold = req.query.threshold;
+    dao.getBy(1, threshold, cb);
+  };
+}
+"""
+
 
 def _scan(root: Path, files: dict[str, str]):  # type: ignore[no-untyped-def]
     for name, text in files.items():
@@ -754,3 +767,40 @@ def test_mass_assignment_bound_entity_java_csharp() -> None:
 }
 """
     assert _mass("csharp", "cs", cs) == [4]
+
+
+def test_js_property_assigned_arrow_is_a_callee(tmp_path: Path) -> None:
+    findings = _scan(tmp_path, {"a.js": JS_THIS})
+    assert ("nosql_injection", "a.js", 3) in _inter(findings)
+
+
+JS_CLOSURE = """function Dao() {
+  this.getBy = (userId, threshold, cb) => {
+    const criteria = () => {
+      if (threshold) {
+        return {
+          $where: `this.stocks > '${threshold}'`
+        };
+      }
+      return { userId };
+    };
+    col.find(criteria()).toArray(cb);
+  };
+}
+function Routes() {
+  this.show = (req, res) => {
+    const {
+      userId
+    } = req.params;
+    const {
+      threshold
+    } = req.query;
+    dao.getBy(userId, threshold, cb);
+  };
+}
+"""
+
+
+def test_js_local_closure_sees_parameters_and_multiline_destructuring_is_a_source(tmp_path: Path) -> None:
+    findings = _scan(tmp_path, {"a.js": JS_CLOSURE})
+    assert ("nosql_injection", "a.js", 6) in _inter(findings)

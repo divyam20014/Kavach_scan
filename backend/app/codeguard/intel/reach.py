@@ -386,7 +386,9 @@ def _registration_handler(sym: Symbols, ep: Endpoint, ls: list[str], line: int) 
             continue
         fid = pick_def(sym, ep.file, name) if called and not recv else None
         if fid is None and recv:
-            fid = pick_def(sym, ep.file, name, recv) or (pick_def(sym, ep.file, name) if called else None)
+            # `sessionHandler.displayLoginPage` names a method of an instance held in a variable: a receiver that is not a class
+            # or module, so the method name alone must identify the one definition
+            fid = pick_def(sym, ep.file, name, recv) or (pick_def(sym, ep.file, name) if called or len(name) >= 5 else None)
         if fid is not None:
             named.append(fid)
     return named[-1] if named else None

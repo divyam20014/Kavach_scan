@@ -608,3 +608,44 @@ def test_rails_route_handler_resolves_by_controller_class_across_files() -> None
     roots, unresolved = route_roots(sym, eps)
     assert unresolved == [] and sorted(sym.funcs[r.fid].path for r in roots) == [
         "app/controllers/a_controller.rb", "app/controllers/api/v1/b_controller.rb"]
+
+
+def test_nest_controller_method_is_the_route_handler(tmp_path: Path) -> None:
+    res = scan(write(tmp_path, {
+        "src/users.controller.ts": """
+            import { Controller, Get, Query } from '@nestjs/common';
+            @Controller('users')
+            export class UsersController {
+              constructor(private readonly db: Db) {}
+              @Get('search')
+              async search(@Query('q') q: string): Promise<string> {
+                return eval(q);
+              }
+            }
+        """,
+    }))
+    assert res.intel.summary["call_graph"]["entry_points"] == 1
+    assert res.intel.summary["call_graph"]["routes_without_handler"] == 0
+    assert reach_of(res, "CG-LX-CODEI") == "confirmed_reachable"
+
+
+def test_express_property_assigned_handlers_join_and_login_middleware_counts_as_auth(tmp_path: Path) -> None:
+    res = scan(write(tmp_path, {
+        "routes/index.js": """
+            const Profile = require("./profile");
+            module.exports = (app, db) => {
+              const profile = new Profile(db);
+              app.get("/profile", isLoggedIn, profile.displayProfile);
+            };
+        """,
+        "routes/profile.js": """
+            function Profile(db) {
+              this.displayProfile = (req, res) => {
+                return res.send(eval(req.query.x));
+              };
+            }
+            module.exports = Profile;
+        """,
+    }))
+    assert res.intel.summary["call_graph"]["routes_without_handler"] == 0
+    assert not [f for f in res.findings if f.rule_id == "CG-AUTHN-001"]

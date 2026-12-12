@@ -76,7 +76,7 @@ JS = LangSpec(
                                      r"createWriteStream|unlink|unlinkSync|readdir|readdirSync|appendFile|rm|rmSync|stat)\s*\(|"
                                      r"\bres\.(sendFile|download)\s*\(|\bsendFile\s*\("), "file access", True),  # the path, not the data
         LexSink("ssrf", _c(r"\baxios(\.(get|post|put|delete|request|head|patch))?\s*\(|\bfetch\s*\(|"
-                           r"\bhttps?\.(get|request)\s*\(|\bgot(\.\w+)?\s*\(|\brequest(\.\w+)?\s*\(\s*(\{|\w)|\bsuperagent\.\w+\s*\("),
+                           r"\bhttps?\.(get|request)\s*\(|\bgot(\.\w+)?\s*\(|\brequest(\.\w+)?\s*\(\s*(\{|\w)|\bsuperagent\.\w+\s*\(|\bneedle(\.\w+)?\s*\(|\bundici\.(request|fetch)\s*\("),
                 "outbound HTTP request"),
         LexSink("xss", _c(r"\bres\.(send|write|end)\s*\(|\.innerHTML\s*=|\bdocument\.write\s*\(|dangerouslySetInnerHTML"),
                 "HTML response"),
@@ -103,8 +103,8 @@ JS = LangSpec(
         (_c(r"\b(mongo-?sanitize|sanitize)\s*\(|\bString\s*\("), frozenset({"nosql_injection"})),
         (_c(r"\bvalidator\.(isInt|isUUID|isNumeric|isAlphanumeric)\s*\(|\bjoi\b|\bzod\b|\.parse\s*\(\s*req"), _NUM),
     ),
-    func_start=_c(r"^\s*(export\s+)?(async\s+)?function\b|=>\s*\{\s*$|^\s*(public|private|protected|async|static)?\s*"
-                  r"(async\s+)?\w+\s*\([^)]*\)\s*(:\s*[\w<>\[\]|]+\s*)?\{\s*$|\.(get|post|put|delete|patch|use)\s*\(\s*['\"`]"),
+    func_start=_c(r"^\s*(export\s+)?(async\s+)?function\b|=>\s*\{\s*$|=\s*(async\s+)?function\b[^{]*\{\s*$|^\s*(public|private|protected|async|static)?\s*"
+                  r"(async\s+)?\w+\s*\((?:[^()]|\([^()]*\))*\)\s*(:\s*[\w<>\[\]|,. ]+\s*)?\{\s*$|\.(get|post|put|delete|patch|use)\s*\(\s*['\"`]"),
     assign=_c(rf"^\s*(?:(?:const|let|var)\s+)?(?:\{{\s*)?({IDENT}(?:\s*,\s*{IDENT})*)(?:\s*\}})?\s*(?::\s*[\w<>\[\]|]+\s*)?=(?!=)\s*(.+)$"),
     param_sources=_c(rf"@(Query|Param|Body|Headers|Req)\s*\(\s*(?:['\"][^'\"]*['\"])?\s*\)\s*(?:readonly\s+)?({IDENT})\s*(?::\s*([\w\[\]<>]+))?"),
 )
@@ -571,6 +571,9 @@ def _continues(text: str, nxt: str) -> bool:
     return bool(_CONT_END.search(t) or _CONT_START.match(n))
 
 
+_DESTRUCTURE_OPEN = re.compile(r"^\s*(?:const|let|var)\s*[{\[]\s*$")
+
+
 def _statements(lines: list[str]) -> list[tuple[int, str]]:
     """Join continuation lines until parentheses balance and no operator is left dangling (max 8 lines)."""
     out: list[tuple[int, str]] = []
@@ -580,6 +583,14 @@ def _statements(lines: list[str]) -> list[tuple[int, str]]:
         text = lines[i]
         depth = text.count("(") - text.count(")") + text.count("[") - text.count("]")
         j = i
+        if _DESTRUCTURE_OPEN.match(text):  # `const {\n  userId,\n  threshold\n} = req.query;` is one statement
+            for k in range(i + 1, min(n, i + 24)):
+                text += " " + lines[k].strip()
+                if re.match(r"\s*[}\]]\s*(?::[^=]+)?=", lines[k]):
+                    j = k
+                    break
+            else:
+                text = lines[i]
         while j + 1 < n and j - i < 8 and (
                 (depth > 0 and not text.rstrip().endswith(("{", ";", "}"))) or (depth <= 0 and _continues(text, lines[j + 1]))):
             j += 1
@@ -737,6 +748,9 @@ def _with_archive_vars(spec: LangSpec, text: str) -> LangSpec:
     return replace(spec, archive=re.compile(spec.archive.pattern + rf"|\b(?:{alt})\.{member}"))
 
 
+_LOCAL_CLOSURE = re.compile(r"^\s+(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?::[^=]+)?=\s*(?:async\s+)?(?:\(\s*\)|[A-Za-z_$][\w$]*)\s*=>")
+
+
 def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] = (),
                   inter: _Inter | None = None, writes: dict[str, tuple[str, int]] | None = None) -> list[EngineFinding]:
     """Intraprocedural pass over one file.
@@ -764,7 +778,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             # function's variables, so taint is kept; the statement itself may hold a sink (`.find(q).then(...)`)
             is_func = False
         if is_func:
-            env = {}
+            if not (js and env and _LOCAL_CLOSURE.match(stmt)):  # a local `const f = () => {` still sees the enclosing scope
+                env = {}
             guarded = {}
             if spec.param_sources is not None:
                 _seed_params(spec, sf, lineno, pending_annotations + " " + stmt, env)
@@ -1294,6 +1309,11 @@ def _param_name(piece: str, language: str) -> str | None:
     return toks[-1] if toks else None
 
 
+_JS_ASSIGNED_FN = re.compile(
+    r"^\s*(?:(?:export\s+)?(?:const|let|var)\s+|this\.|(?:module\.)?exports\.|[A-Za-z_$][\w$]*\.prototype\.)([A-Za-z_$][\w$]*)"
+    r"\s*(?::[^=]+)?=\s*(?:async\s+)?(?:function\s*[\w$]*\s*)?\(")
+
+
 def _parse_funcdef(stmt: str, language: str) -> tuple[str, list[str]] | None:
     head = re.sub(r"@\w+(?:\([^)]*\))?\s*", "", stmt)
     m = _FUNC_KEYWORD.search(head)
@@ -1306,6 +1326,9 @@ def _parse_funcdef(stmt: str, language: str) -> tuple[str, list[str]] | None:
             return None
         names = [_param_name(p.split("=")[0].strip(), language) for p in _split_top(rm.group(2) or "")]
         return rm.group(1), [n for n in names if n and n not in _SKIP_PARAMS]
+    if m is None and language in ("javascript", "typescript"):
+        # `this.getBy = (userId, threshold, cb) => {`, `exports.x = function (a) {`, `const f = async (a, b) => {`
+        m = _JS_ASSIGNED_FN.match(head)
     if m is None:
         return None
     start = m.end() - 1
@@ -1390,7 +1413,8 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
         lines = sf.text.splitlines()
         starts = [(ln, st) for ln, st in _statements(lines)
                   if st.strip() and not comment_re.match(st.strip())
-                  and spec.func_start.search(st) and not CONTROL.match(st)]
+                  and spec.func_start.search(st) and not CONTROL.match(st)
+                  and not (sf.language in ("javascript", "typescript") and _LOCAL_CLOSURE.match(st))]  # stays inside its parent
         for k, (lineno, stmt) in enumerate(starts):
             parsed = _parse_funcdef(stmt, sf.language)
             if parsed is None:

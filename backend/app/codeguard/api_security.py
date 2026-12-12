@@ -26,7 +26,7 @@ from app.codeguard.model import Endpoint, EngineFinding, SourceFile, TraceStep
 from app.codeguard.pyparse import parse_python
 
 AUTH_NAME = re.compile(
-    r"(?i)(login_required|jwt_required|auth(enticat\w*|orized?|_required)?\b|current_user|get_user\b|get_current|verify_token|"
+    r"(?i)(login_required|jwt_required|auth(enticat\w*|orized?|_required)?\b|logged_?in|is_?authed|current_user|get_user\b|get_current|verify_token|"
     r"require_(auth|login|user|role|permission|scope)|oauth2|bearer|api_key|apikey|token_required|permission|IsAuthenticated|"
     r"is_authenticated|session_required|protect\b|passport|guard|requires_auth|security|admin_required|staff_member_required)")
 ROLE_NAME = re.compile(
@@ -1161,6 +1161,8 @@ class _LexAnalyzer:
             return []
         prefix = cm.group(1) or ""
         cls_idx = sf.text[:cm.start()].count("\n")
+        cn = re.search(r"\bclass\s+(\w+)", sf.text[cm.end():])
+        cls_name = cn.group(1) if cn else ""
         header = "\n".join(lines[max(0, cls_idx - 6): cls_idx + 2])
         cls_auth = ["class @UseGuards"] if re.search(r"@UseGuards\(", header) else []
         cls_public = bool(re.search(r"@Public\(", header))
@@ -1170,7 +1172,8 @@ class _LexAnalyzer:
             if not m:
                 continue
             ann = "\n".join(lines[max(cls_idx + 1, i - 6): i + 1])
-            r = _Route(m.group("m").upper().replace("ALL", "ANY"), _join_path(prefix, m.group("p") or ""), "nestjs", sf.path, i + 1, f"{prefix or 'controller'}.{m.group('m')}")
+            r = _Route(m.group("m").upper().replace("ALL", "ANY"), _join_path(prefix, m.group("p") or ""), "nestjs", sf.path, i + 1,
+                       f"{prefix or 'controller'}.{m.group('m')}")
             if re.search(r"@UseGuards\(", ann):
                 r.auth_evidence.append("method @UseGuards")
             r.auth_evidence.extend(cls_auth)
@@ -1187,6 +1190,12 @@ class _LexAnalyzer:
             while sig_idx < len(lines) and not re.search(r"\w+\s*\(", lines[sig_idx]):
                 sig_idx += 1
             sig_lines = "\n".join(lines[sig_idx: sig_idx + 6])
+            if cls_name:
+                for k in range(i + 1, min(len(lines), i + 60)):  # past stacked decorators (`@ApiOkResponse({...})`) to the method
+                    mname = re.match(r"\s*(?:(?:public|private|protected|async|static)\s+)*(\w+)\s*[(<]", lines[k])
+                    if mname and mname.group(1) not in ("if", "for", "while", "switch", "return", "catch"):
+                        r.handler = f"{cls_name}.{mname.group(1)}"
+                        break
             r.params = [n for n in re.findall(r"@Param\(\s*['\"](\w+)['\"]\s*\)\s*(\w+)", sig_lines) for n in [n[1]]] + \
                 [n for n in re.findall(r"@Query\(\s*['\"](\w+)['\"]\s*\)\s*(\w+)", sig_lines) for n in [n[1]]]
             body = _brace_region(lines, sig_idx)
