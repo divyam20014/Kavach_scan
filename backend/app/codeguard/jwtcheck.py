@@ -14,7 +14,9 @@ from app.codeguard.model import EngineFinding, SourceFile, TraceStep
 
 _NONE_CHECK = re.compile(
     r"""(?<![!=])(?:\balg(?:orithm)?\b['"\]\)]*\s*(?:===?|\.equals\(|\.equalsIgnoreCase\(|\.eq\()\s*|\bcase\s+)['"](?:none|None|NONE)['"]|"""
-    r"""['"](?:none|None|NONE)['"]\s*(?:===?|\.equals\(|\.equalsIgnoreCase\()\s*[\w.\[\]'"]*\balg\b""")
+    r"""['"](?:none|None|NONE)['"]\s*(?:===?|\.equals\(|\.equalsIgnoreCase\()\s*[\w.\[\]'"]*\balg\b|"""
+    # the constant form: `JWTUtils.NONE_ALGORITHM.contentEquals(alg.toLowerCase())`
+    r"""\b[\w.]*NONE[A-Z_]*\s*\.\s*(?:contentEquals|equals|equalsIgnoreCase)\s*\(\s*\w*alg""")
 _REJECT = re.compile(r"\bthrow\b|\braise\b|reject|Unauthorized|Forbidden|invalid|not\s+allowed|unsupported|abort|\b40[13]\b|"
                      r"return\s+(?:null|None|nil|false|False|undefined|\[\]|\{\}|Err\b|Result\.failure)|\bdie\s*\(|\bexit\s*\(|\berr(?:or)?\b",
                      re.I)
@@ -47,7 +49,7 @@ def _branch(lines: list[str], idx: int, python_like: bool) -> str:
 def analyze(files: list[SourceFile]) -> list[EngineFinding]:
     out: list[EngineFinding] = []
     for sf in files:
-        if sf.language not in _LANGS or not re.search(r"(?i)['\"]none['\"]", sf.text):
+        if sf.language not in _LANGS or not re.search(r"(?i)['\"]none['\"]|\bNONE_ALG\w*|\bJWT_NONE\w*", sf.text):
             continue
         lines = sf.text.splitlines()
         for i, ln in enumerate(lines):

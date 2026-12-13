@@ -180,11 +180,14 @@ JAVA = LangSpec(
                                       r"setRecipients|addTo|addCc|addBcc)\s*\("), "mail header",
                 needs_file=_c(r"javax\.mail|jakarta\.mail")),
         LexSink("deserialization", _c(r"\.readObject\s*\(|new\s+Yaml\s*\(\s*\)\s*\.load\s*\(|\.fromXML\s*\("), "deserialization"),
+        # Jackson builds whatever class the JSON names when the mapper has default typing switched on
+        LexSink("deserialization", _c(r"\b[A-Za-z_]\w*\s*\.\s*readValue\s*\("), "Jackson polymorphic deserialization", True,
+                _c(r"(?:activate|enable)DefaultTyping\s*\(|JsonTypeInfo\.Id\.(?:MINIMAL_)?CLASS")),
         LexSink("webview_injection", _c(r"\.(?:loadUrl|loadData|loadDataWithBaseURL|evaluateJavascript)\s*\("), "WebView load",
                 needs_file=_c(r"android\.webkit|WebView")),
         LexSink("intent_redirection", _c(r"\b(?:startActivity|startActivityForResult|startService|startForegroundService|sendBroadcast|"
                                          r"bindService)\s*\("), "component launch", needs_file=_c(r"android\.")),
-        LexSink("ldap_injection", _c(r"\.search\s*\(\s*[^,]+,\s*[^,)]+"), "LDAP search", needs_file=_c(r"javax\.naming\.(directory|ldap)")),
+        LexSink("ldap_injection", _c(r"\.search\s*\(\s*[^,]+,\s*[^,)]+"), "LDAP search", needs_file=_c(r"javax\.naming\.(directory|ldap)|com\.unboundid\.ldap|org\.springframework\.ldap|org\.apache\.directory")),
         LexSink("xpath_injection", _c(r"xpath\.(evaluate|compile)\s*\(|\.selectNodes\s*\("), "XPath query"),
         LexSink("xxe", _c(r"\.unmarshal\s*\(|\.createXML(?:Stream|Event)Reader\s*\(|\.newDocumentBuilder\s*\(\s*\)\s*\.parse\s*\(|"
                           r"\b(?:builder|db|documentBuilder|saxParser|xmlReader)\.parse\s*\("), "XML parser",
@@ -202,6 +205,7 @@ JAVA = LangSpec(
         (_c(r"FilenameUtils\.getName\s*\(|\.getFileName\(\)\.toString\s*\("), frozenset({"path_traversal"})),
         (_c(r"URLEncoder\.encode\s*\("), frozenset({"ssrf", "open_redirect", "command_injection"})),
         (_c(r"ESAPI\.encoder\(\)\.encodeForLDAP|encodeForXPath|Encoder\.encodeForSQL"), frozenset({"ldap_injection", "xpath_injection", "sql_injection"})),
+        (_c(r"\bFilter\.encodeValue\s*\(|\bLdapEncoder\.(?:filterEncode|nameEncode)\s*\(|\bescapeLDAPSearchFilter\s*\("), frozenset({"ldap_injection"})),
     ),
     func_start=_c(r"^\s*(@\w+(\([^)]*\))?\s*)*(public|private|protected|static|final|synchronized|\s)+[\w<>\[\],.?\s]+\s+\w+\s*\((?:[^()]|\([^()]*\))*\)"
                   r"\s*(throws\s+[\w.,\s]+)?\s*\{\s*$"),
@@ -1489,7 +1493,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                         continue
                     if sk.desc == "HTML response body" and not html_ret:
                         continue
-                    if _is_safe_use(sk, sf, stmt, hay):
+                    if _is_safe_use(sk, sf, stmt, hay, file_text, lineno):
                         continue
                     if sk.vuln == "mass_assignment" and not _mass_whole(sf, hay, env):
                         continue
@@ -2062,6 +2066,36 @@ _XXE_HARDENING = re.compile(
     r"external-general-entities\W+false|setExpandEntityReferences\(\s*false")
 
 
+_XXE_CREATES = re.compile(r"\b(?:DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SchemaFactory|"
+                          r"JAXBContext|SAXTransformerFactory)\s*\.\s*newInstance\s*\(|\bXMLReaderFactory\s*\.\s*createXMLReader\s*\(")
+
+
+def _enclosing_method(text: str, stmt: str, lineno: int | None = None) -> str:
+    """The Java method (member-level declaration to its closing brace) that holds `stmt`; the whole text if it cannot be found."""
+    all_lines = text.splitlines()
+    if lineno is not None and 0 < lineno <= len(all_lines):
+        lines = all_lines[:lineno]  # the statement's own line: the same statement text may recur in a sibling method
+    else:
+        probe = re.sub(r"\s+", r"\\s*", re.escape(re.sub(r"\s+", " ", stmt.strip())[:50]).replace("\\ ", " "))
+        m = re.search(probe, text)
+        if m is None:
+            return text
+        lines = text[:m.start()].splitlines()
+    start = len(lines)
+    indent = ""
+    for k in range(len(lines) - 1, -1, -1):
+        dm = re.match(r"(\s{0,8})(?:public|private|protected|static|final|synchronized|abstract)\b[^;=]*\(", lines[k])
+        if dm:
+            start, indent = k, dm.group(1)
+            break
+    else:
+        return text
+    for k in range(start + 1, len(all_lines)):
+        if all_lines[k].startswith(indent + "}") and not all_lines[k].startswith(indent + " "):
+            return "\n".join(all_lines[start:k + 1])
+    return "\n".join(all_lines[start:])
+
+
 def _xxe_hardened(text: str) -> bool:
     """A Java file that turns external entities off unconditionally. A hardening line sitting directly under an `if`
     (a lesson that only secures the parser when a flag is set) is not counted."""
@@ -2152,7 +2186,7 @@ def _mass_whole(sf: SourceFile, hay: str, env: dict[str, _Var]) -> bool:
     return False
 
 
-def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
+def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str, file_text: str | None = None, lineno: int | None = None) -> bool:
     """Context exemptions that prevent obvious false positives."""
     if sk.vuln == "sql_injection":
         # first argument is a pure literal (placeholders) -> parameterised
@@ -2174,8 +2208,20 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
             return True
     if sk.vuln in ("path_traversal", "ssrf") and sf.language == "php" and re.fullmatch(r"\s*['\"]php://(?:input|stdin)['\"]\s*", hay):
         return True  # reading the request body is not a file path chosen by the client
-    if sk.vuln == "xxe" and sf.language in ("java", "kotlin", "scala") and _xxe_hardened(sf.text):
-        return True
+    if sk.vuln == "xxe" and sf.language in ("java", "kotlin", "scala"):
+        whole = file_text if file_text is not None else sf.text
+        body = _enclosing_method(whole, stmt, lineno)
+        # a method that builds its own parser is judged by its own hardening; one that is handed a parser by its caller by the file's
+        if _xxe_hardened(body if _XXE_CREATES.search(body) else whole):
+            return True
+    if sk.desc == "Jackson polymorphic deserialization":
+        rm = re.search(r"\b([A-Za-z_]\w*)\s*\.\s*readValue\s*\(", stmt)
+        mapper = rm.group(1) if rm else ""
+        whole = file_text if file_text is not None else sf.text
+        # a mapper created plainly and never given default typing binds JSON to the class it is asked for
+        if mapper and re.search(rf"\b{re.escape(mapper)}\s*=\s*new\s+(?:ObjectMapper|JsonMapper)\s*\(\s*\)\s*;", whole) \
+                and not re.search(rf"\b{re.escape(mapper)}\s*\.\s*(?:activate|enable)DefaultTyping", whole):
+            return True
     if sk.desc == "HTML response body" and re.match(
             r"\s*(?:Map\.(?:of|entry|ofEntries)|List\.of|Set\.of|Collections\.\w+|Arrays\.asList|new\s+(?!String\b|StringBuilder\b|StringBuffer\b)[A-Z]\w*)", hay):
         return True  # an object or collection body is serialised as JSON, not rendered as markup

@@ -930,7 +930,7 @@
   "failed_engines": []
  },
  "vulnerableapp": {
-  "total": 139,
+  "total": 146,
   "by_rule": {
    "CG-API-006": 3,
    "CG-AUTH-005": 1,
@@ -943,13 +943,18 @@
    "CG-CRYPTO-003": 2,
    "CG-DATA-001": 16,
    "CG-DATA-004": 6,
+   "CG-JWT-001": 1,
+   "CG-JWT-007": 2,
    "CG-LOG-001": 1,
    "CG-LX-CMDI": 3,
+   "CG-LX-DESER": 1,
+   "CG-LX-LDAPI": 2,
    "CG-LX-PATH": 3,
    "CG-LX-REDIR": 2,
    "CG-LX-SQLI": 9,
    "CG-LX-SSRF": 6,
    "CG-LX-XSS": 12,
+   "CG-LX-XXE": 1,
    "CG-SAST-009": 41,
    "CG-SEC-007": 1,
    "CG-SEC-008": 5,

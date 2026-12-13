@@ -116,9 +116,12 @@ JWT_RULES: tuple[Rule, ...] = (
          "Ignore these header fields; look the key up by kid in a fixed, server-side key set and pin the algorithm.",
          (_fx("a.ts", "const jwks = await this.httpClient.loadJSON(header.jku);\n", True),
           _fx("a.js", "const crt = await fetch(decoded.header['x5u']);\n", True),
-          _fx("A.java", "String url = header.get(\"jku\").toString();\n", False),
+          _fx("A.java", "String url = header.get(\"jku\").toString();\n", True),
+          _fx("A.java", "RSAKey k = RSAKey.parse(header.getJSONObject(JWTUtils.JSON_WEB_KEY_HEADER).toString());\n", True),
+          _fx("A.java", "String alg = header.getString(JWTUtils.JWT_ALGORITHM_KEY_HEADER);\n", False),
           _fx("a.ts", "const key = keys[header.kid];\n", False)),
-         pattern=r"""\b(?:header|hdr|jwtHeader|protectedHeader|decodedHeader|decoded\.header|jwt\.header|token\.header)\s*(?:\.|\[\s*['"])\s*(?:jku|x5u|jwk|x5c)\b"""),
+         pattern=r"""\b(?:header|hdr|jwtHeader|protectedHeader|decodedHeader|decoded\.header|jwt\.header|token\.header)\s*(?:\.|\[\s*['"])\s*(?:jku|x5u|jwk|x5c)\b|"""
+                 r"""\b(?:header|hdr|jwtHeader|protectedHeader)\s*\.\s*(?:has|get\w*|opt\w*)\s*\(\s*(?:["'](?:jku|x5u|jwk|x5c)["']|[\w.]*(?:JSON_WEB_KEY|JWK|JKU|X5U|X5C)\w*)\s*\)"""),
     Rule("CG-JWT-008", "Go JWT parser does not pin the signing method",
          "A key function that returns the key without checking token.Method accepts whichever algorithm the token names; an RSA "
          "public key used as an HMAC secret then verifies forged tokens.",

@@ -145,3 +145,54 @@ def test_php_close_tag_is_not_a_ternary(tmp_path: Path) -> None:
     code = ("<?php\n$q = mysql_query(\"select * from b where id=\" . $_GET['id']);\n$row = mysql_fetch_assoc($q);\n?>\n"
             "<input name=\"p\" value=\"<?php echo $row['price'] ?>\" style=\"width:100px;\" />\n")
     assert ("xss", 5) in _found(tmp_path, "b.php", code)
+
+
+LDAP = """import com.unboundid.ldap.sdk.*;
+import org.springframework.web.bind.annotation.*;
+@RestController
+public class L {
+    private LDAPConnection connection;
+    @GetMapping("/bad")
+    public Object bad(@RequestParam String username) throws Exception {
+        String f = "(uid=" + username + ")";
+        return connection.search("dc=x,dc=org", SearchScope.SUB, f);
+    }
+    @GetMapping("/good")
+    public Object good(@RequestParam String username) throws Exception {
+        String f = "(uid=" + Filter.encodeValue(username) + ")";
+        return connection.search("dc=x,dc=org", SearchScope.SUB, f);
+    }
+}
+"""
+
+
+def test_unboundid_ldap_search_is_a_sink_and_filter_encode_value_cleans(tmp_path: Path) -> None:
+    got = _found(tmp_path, "L.java", LDAP)
+    assert ("ldap_injection", 9) in got
+    assert ("ldap_injection", 14) not in got
+
+
+XXE = """import javax.xml.parsers.*;
+import org.springframework.web.bind.annotation.*;
+@RestController
+public class X {
+    @PostMapping("/a")
+    public String a(@RequestBody String xml) throws Exception {
+        DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+        return f.newDocumentBuilder().parse(new java.io.ByteArrayInputStream(xml.getBytes())).toString();
+    }
+    @PostMapping("/b")
+    public String b(@RequestBody String xml) throws Exception {
+        DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
+        f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        return f.newDocumentBuilder().parse(new java.io.ByteArrayInputStream(xml.getBytes())).toString();
+    }
+}
+"""
+
+
+def test_xxe_hardening_is_judged_per_method_that_builds_the_parser(tmp_path: Path) -> None:
+    got = _found(tmp_path, "X.java", XXE)
+    assert ("xxe", 8) in got
+    assert ("xxe", 14) not in got
+
