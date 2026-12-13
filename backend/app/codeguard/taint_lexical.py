@@ -172,6 +172,9 @@ JAVA = LangSpec(
         LexSink("xss", _c(r"\breturn\s+(?:new\s+ResponseEntity\s*(?:<[^>]*>)?\s*\(|ResponseEntity\s*\.\s*(?:ok|accepted)\s*\()|"
                           r"\breturn\b[^;]*?\.body\s*\("), "HTML response body", True,
                 _c(r"@\w*Controller\b|@ResponseBody")),
+        # `return s;` in a mapped handler that answers with the String itself (`@RestController` / `@ResponseBody`)
+        LexSink("xss", _c(r"\breturn\s+(?=[^;]*\w)"), "HTML response body (plain return)", True,
+                _c(r"@RestController\b|@ResponseBody")),
         LexSink("open_redirect", _c(r"sendRedirect\s*\(|new\s+RedirectView\s*\(|\"redirect:\"\s*\+"), "redirect"),
         LexSink("open_redirect", _c(r"\bnew\s+ResponseEntity\s*(?:<[^>]*>)?\s*\((?=[^;]*HttpStatus\.(?:FOUND|SEE_OTHER|MOVED_\w+|TEMPORARY_REDIRECT|PERMANENT_REDIRECT))|"
                                      r"\.location\s*\(\s*(?:URI\.create|new\s+URI)\s*\(|\bsetLocation\s*\("), "redirect response"),
@@ -1398,6 +1401,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
     pending_annotations = ""
     seen: set[tuple[str, int]] = set()
     html_ret = True  # Java: the current method returns a String body (not an object that is serialised)
+    html_plain = False  # Java: ... and it is a mapped handler whose String is the body itself
+    rest_class = sf.language == "java" and re.search(r"@RestController\b", sf.text) is not None
     comment_re = re.compile(r"^\s*(//|#(?!\[)|\*|\/\*)")
     # a call-summary body is padded with blank lines so line numbers stay absolute: do not split the padding again
     if pad is None:
@@ -1421,6 +1426,11 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             arith_vars = set()
             if sf.language == "java":
                 html_ret = _STRING_RETURN.search(stmt) is not None
+                ann = pending_annotations
+                html_plain = html_ret and re.search(r"(?<![\w<])String\s+\w+\s*\(", stmt) is not None \
+                    and not re.search(r"produces\s*=\s*[^)]*(?:TEXT_PLAIN|JSON|text/plain|application/json)", ann, re.I) \
+                    and re.search(r"@(?:Get|Post|Put|Delete|Patch|Request)Mapping\b|@\w*RequestMapping\b", ann) is not None \
+                    and (rest_class or re.search(r"@ResponseBody\b", ann) is not None)
             if js_stored is not None and not _LOCAL_CLOSURE.match(stmt):
                 fd = _parse_funcdef(stmt, sf.language)
                 cur_func, cur_params = (fd[0], fd[1]) if fd else ("", [])
@@ -1492,6 +1502,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                     if t is None or sk.vuln in t.sanitized:
                         continue
                     if sk.desc == "HTML response body" and not html_ret:
+                        continue
+                    if sk.desc == "HTML response body (plain return)" and not html_plain:
                         continue
                     if _is_safe_use(sk, sf, stmt, hay, file_text, lineno):
                         continue
@@ -2222,7 +2234,7 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str, file_text: st
         if mapper and re.search(rf"\b{re.escape(mapper)}\s*=\s*new\s+(?:ObjectMapper|JsonMapper)\s*\(\s*\)\s*;", whole) \
                 and not re.search(rf"\b{re.escape(mapper)}\s*\.\s*(?:activate|enable)DefaultTyping", whole):
             return True
-    if sk.desc == "HTML response body" and re.match(
+    if sk.desc.startswith("HTML response body") and re.match(
             r"\s*(?:Map\.(?:of|entry|ofEntries)|List\.of|Set\.of|Collections\.\w+|Arrays\.asList|new\s+(?!String\b|StringBuilder\b|StringBuffer\b)[A-Z]\w*)", hay):
         return True  # an object or collection body is serialised as JSON, not rendered as markup
     if sk.vuln == "open_redirect" and sf.language in ("java", "kotlin", "csharp") and re.match(r'\s*"(?:/(?!/)|[\w.-]+/)', hay):

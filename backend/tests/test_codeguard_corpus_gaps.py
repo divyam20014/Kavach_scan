@@ -196,3 +196,57 @@ def test_xxe_hardening_is_judged_per_method_that_builds_the_parser(tmp_path: Pat
     assert ("xxe", 8) in got
     assert ("xxe", 14) not in got
 
+
+PLAIN = """import org.springframework.web.bind.annotation.*;
+import org.springframework.stereotype.Controller;
+@RestController
+public class P {
+    @GetMapping("/a")
+    public String a(@RequestParam String name) {
+        String s = "<p>" + name + "</p>";
+        return s;
+    }
+    @GetMapping("/b")
+    public String b(@RequestParam String name) {
+        return org.springframework.web.util.HtmlUtils.htmlEscape(name);
+    }
+    @GetMapping("/c")
+    public int c(@RequestParam String name) {
+        return name.length();
+    }
+    private String helper(String name) {
+        return name;
+    }
+}
+"""
+
+VIEW = """import org.springframework.web.bind.annotation.*;
+import org.springframework.stereotype.Controller;
+@Controller
+public class V {
+    @GetMapping("/v")
+    public String v(@RequestParam String name) {
+        String view = name;
+        return view;
+    }
+    @GetMapping("/r")
+    @ResponseBody
+    public String r(@RequestParam String name) {
+        String s = name;
+        return s;
+    }
+}
+"""
+
+
+def test_plain_return_of_a_string_from_a_rest_handler_is_an_xss_sink(tmp_path: Path) -> None:
+    got = _found(tmp_path, "P.java", PLAIN)
+    assert ("xss", 8) in got
+    assert not {ln for v, ln in got if v == "xss" and ln > 8}
+
+
+def test_returning_a_view_name_from_a_plain_controller_is_not_xss_but_response_body_is(tmp_path: Path) -> None:
+    got = _found(tmp_path, "V.java", VIEW)
+    assert ("xss", 8) not in got
+    assert ("xss", 14) in got
+
