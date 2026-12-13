@@ -945,6 +945,16 @@ def _session_enforced(body: str) -> str:
 
 _PHP_REQUEST = re.compile(r"\$_(GET|POST|REQUEST|COOKIE|FILES)\b|(php://input)\b|\$_SERVER\[\s*['\"](?:QUERY_STRING|REQUEST_URI|PATH_INFO)['\"]")
 _WP_HOOK = re.compile(r"""\badd_action\s*\(\s*(['"])(wp_ajax_nopriv_|wp_ajax_|admin_post_nopriv_|admin_post_)([A-Za-z0-9_\-]+)\1\s*,""")
+_PHP_ROUTER_CALL = re.compile(
+    r"(?:\$(?:app|router|r|route|routes|klein|f3|collector|slim|group|api|dispatcher)\w*\s*->|\b(?:Flight|Klein)\s*::)\s*"
+    r"(?P<m>get|post|put|patch|delete|options|any|map|match|add|addRoute|route|respond|with)\s*\(")
+_PHP_DISPATCH_KEYS = frozenset({"page", "p", "pg", "action", "act", "do", "cmd", "command", "view", "module", "mod", "route", "r",
+                               "task", "op", "func", "controller", "c", "m", "screen", "section", "tab", "step", "mode", "content"})
+_PHP_AUTH_MIDDLEWARE = re.compile(r"(?i)auth|jwt|guard|login|session|bearer|apikey|api_key|protected")
+_PHP_ROUTE_ENTRY = re.compile(
+    r"""['"](?:(?P<v>GET|POST|PUT|PATCH|DELETE|ANY)\s+)?(?P<p>/[\w\-./{}:?*+]*)['"]\s*=>\s*(?P<h>['"][^'"]+['"]|\[[^\]]*\]|array\s*\([^)]*\))""")
+_PHP_SWITCH = re.compile(
+    r"\bswitch\s*\(\s*(?:\$_(?:GET|POST|REQUEST)\s*\[\s*['\"](?P<k>\w+)['\"]\s*\]|\$(?P<v>\w+))\s*\)")
 _WP_REST = re.compile(r"\bregister_rest_route\s*\(")
 _WP_DIRECT_GUARD = re.compile(
     r"defined\s*\(\s*['\"](?:ABSPATH|WPINC)['\"]\s*\)\s*(?:\|\||or\b)\s*(?:exit|die)|"
@@ -1077,6 +1087,7 @@ class _LexAnalyzer:
                 out.extend(self._laravel(sf))
                 out.extend(self._symfony(sf))
                 out.extend(self._wordpress(sf))
+                out.extend(self._php_router(sf))
             elif sf.language == "ruby" and sf.path.endswith("routes.rb"):
                 out.extend(self._rails(sf))
             elif sf.language == "go":
@@ -1092,6 +1103,7 @@ class _LexAnalyzer:
             elif sf.language == "objective-c":
                 out.extend(self._objc(sf))
         out.extend(self._php_scripts(framework_routes=any(r.framework in ("laravel", "symfony") for r in out)))
+        out.extend(self._php_switch_pages())
         return out
 
     def _objc(self, sf: SourceFile) -> list[_Route]:
@@ -2222,6 +2234,9 @@ class _LexAnalyzer:
         'Cls::m', [Cls::class, 'm']."""
         if re.match(r"\s*(?:static\s+)?(?:function\b|fn\s*\()", cb):
             return "", ""  # a closure: its body is not a name
+        sm = re.match(r"""\s*['"]([\w\\]+)\s*(?:@|->|:(?!:)|\#)\s*(\w+)['"]\s*$""", cb)
+        if sm:  # 'Ctrl@method', 'Ctrl:method', 'Ctrl->method', 'Ctrl#method'
+            return f"{sm.group(1).split(chr(92))[-1]}@{sm.group(2)}", sm.group(2)
         names = re.findall(r"""['"]([\w\\]+(?:::\w+)?)['"]""", cb)
         cls_before = re.findall(r"(?m)^\s*(?:abstract\s+|final\s+)*class\s+(\w+)", text[:pos])
         if "::" in (names[0] if names else ""):
@@ -2322,6 +2337,146 @@ class _LexAnalyzer:
                         r.public_evidence = "no permission_callback (WordPress treats the route as public)"
                     elif re.search(r"__return_true|return\s+true\s*;", spec + perm_body):
                         r.public_evidence = "permission_callback always returns true"
+                    out.append(r)
+        return out
+
+    @staticmethod
+    def _php_span_end(text: str, open_idx: int) -> int:
+        """Index just past the `)` that closes the `(` at `open_idx` (strings respected); the end of text if unbalanced."""
+        depth, quote = 0, ""
+        for i in range(open_idx, len(text)):
+            ch = text[i]
+            if quote:
+                if ch == quote and text[i - 1] != "\\":
+                    quote = ""
+            elif ch in "'\"":
+                quote = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+        return len(text)
+
+    def _php_router(self, sf: SourceFile) -> list[_Route]:
+        """Router libraries and hand-made route tables: `$app->get('/x', 'Ctrl:m')` (Slim, Bramus, Klein, FastRoute,
+        AltoRouter `map`, `addRoute`), `Flight::route('GET /x', ...)`, `$f3->route('GET /x', 'Ctrl->m')`, `->group('/api',
+        function () {...})` prefixes with `->add(AuthMiddleware)`, and arrays such as `$routes = ['/x' => 'Ctrl@m']` or
+        `'GET /x' => [Ctrl::class, 'm']`."""
+        t = sf.text
+        if not (_PHP_ROUTER_CALL.search(t) or _PHP_ROUTE_ENTRY.search(t)):
+            return []
+        groups: list[tuple[int, int, str, bool]] = []
+        for gm in re.finditer(r"->\s*group\s*\(", t):
+            op = gm.end() - 1
+            end = self._php_span_end(t, op)
+            ga = self._php_args(t, op)
+            prefix = re.sub(r"^['\"]|['\"]$", "", ga[0]) if ga and re.match(r"""['"]/""", ga[0]) else ""
+            tail = t[end:end + 200]
+            chain = re.match(r"(?:\s*->\s*\w+\s*\([^;]*?\))+", tail)
+            guarded = bool(chain and _PHP_AUTH_MIDDLEWARE.search(chain.group(0)))
+            groups.append((gm.start(), end, prefix, guarded))
+        out: list[_Route] = []
+
+        def add(pos: int, verbs: list[str], path: str, handler_cb: str, chain: str) -> None:
+            if not path.startswith("/"):
+                path = "/" + path
+            pre = "".join(g[2] for g in groups if g[0] < pos < g[1])
+            guarded = any(g[3] for g in groups if g[0] < pos < g[1]) or bool(_PHP_AUTH_MIDDLEWARE.search(chain))
+            handler, fname = self._php_callback(t, pos, handler_cb) if handler_cb else ("", "")
+            body = self._php_function_body(fname, sf.path) if fname else ""
+            full = re.sub(r"\{(\w+)(?::[^}]*)?\}|:(\w+)", lambda m: "{" + (m.group(1) or m.group(2)) + "}", (pre + path).replace("//", "/"))
+            line = t.count("\n", 0, pos) + 1
+            for verb in verbs or ["ANY"]:
+                r = _Route(verb, full, "php-router", sf.path, line, handler or f"route_{verb}_{full}")
+                r.params = sorted(set(re.findall(r"\{(\w+)\}", full)) | set(_PHP_PARAM.findall(body)))
+                self._body_evidence(r, body)
+                if guarded:
+                    r.auth_evidence.append("route group or route is behind an authentication middleware")
+                out.append(r)
+
+        for m in _PHP_ROUTER_CALL.finditer(t):
+            name = m.group("m").lower()
+            op = m.end() - 1
+            args = self._php_args(t, op)
+            strs = [re.sub(r"^['\"]|['\"]$", "", a) for a in args]
+            verbs: list[str] = []
+            path = ""
+            hi = -1
+            for i, a in enumerate(args):
+                lit = strs[i]
+                if re.match(r"""^['"]\s*(?:(?:GET|POST|PUT|PATCH|DELETE|OPTIONS|ANY)(?:\|(?:GET|POST|PUT|PATCH|DELETE))*\s+)?/""", a):
+                    vm = re.match(r"\s*((?:GET|POST|PUT|PATCH|DELETE|OPTIONS|ANY)(?:\|(?:GET|POST|PUT|PATCH|DELETE))*)\s+(/.*)$", lit)
+                    if vm:
+                        verbs = [v for v in vm.group(1).split("|") if v != "ANY"]
+                        path = vm.group(2)
+                    else:
+                        path = lit
+                    hi = i + 1
+                    break
+                if re.match(r"^(?:\[|array\s*\()?\s*['\"](?:GET|POST|PUT|PATCH|DELETE|OPTIONS)['\"]", a) or re.match(r"""^['"](?:GET|POST|PUT|PATCH|DELETE)(?:\|\w+)*['"]$""", a):
+                    verbs = re.findall(r"""['"]((?:GET|POST|PUT|PATCH|DELETE|OPTIONS))['"]""", a) or lit.split("|")
+            if not path or hi < 0:
+                continue
+            if name in ("get", "post", "put", "patch", "delete", "options"):
+                verbs = [name.upper()]
+            cb = args[hi] if hi < len(args) else ""
+            end = self._php_span_end(t, op)
+            chain_m = re.match(r"(?:\s*->\s*\w+\s*\([^;]*?\))+", t[end:end + 300])
+            add(m.start(), verbs, path, cb, chain_m.group(0) if chain_m else "")
+        for em in _PHP_ROUTE_ENTRY.finditer(t):
+            verb, path, hcb = em.group("v"), em.group("p"), em.group("h")
+            if not re.search(r"@|::|->|#|\w:\w|::class", hcb):
+                continue
+            add(em.start(), [verb] if verb and verb != "ANY" else [], path, hcb, "")
+        return out
+
+    def _php_switch_pages(self) -> list[_Route]:
+        """`switch ($_GET['page']) { case 'login': include 'login.php'; ... }` (or a variable assigned from the request
+        parameter): every case is a page of its own, `index.php?page=login`, with the file it includes."""
+        out: list[_Route] = []
+        for f in self.files:
+            if f.language != "php" or "switch" not in f.text:
+                continue
+            t = f.text
+            for sm in _PHP_SWITCH.finditer(t):
+                key, var = sm.group("k"), sm.group("v")
+                if var:
+                    am = re.search(rf"\${re.escape(var)}\s*=\s*(?:isset\s*\([^)]*\)\s*\?\s*)?\$_(?:GET|POST|REQUEST)\s*\[\s*['\"](\w+)['\"]\s*\]", t[:sm.start()])
+                    if am is None:
+                        continue
+                    key = am.group(1)
+                brace = t.find("{", sm.end())
+                if brace < 0:
+                    continue
+                depth, end = 0, len(t)
+                for i in range(brace, len(t)):
+                    depth += (t[i] == "{") - (t[i] == "}")
+                    if depth == 0:
+                        end = i
+                        break
+                body = t[brace + 1:end]
+                cases = [c for c in (re.finditer(r"""\bcase\s+['"]([\w\-./]+)['"]\s*:""", body)) if body[:c.start()].count("{") == body[:c.start()].count("}")]
+                for k, cm in enumerate(cases):
+                    seg = body[cm.end():cases[k + 1].start() if k + 1 < len(cases) else len(body)]
+                    inc = re.search(r"""\b(?:include|require)(?:_once)?\s*\(?\s*['"]([^'"$]+)['"]""", seg)
+                    incl = ""
+                    if inc:
+                        base = f.path.rsplit("/", 1)[0] + "/" if "/" in f.path else ""
+                        cand = (base + inc.group(1).lstrip("./")).replace("//", "/")
+                        incl = next((x.path for x in self.files if x.path == cand), "")
+                    if not incl and key.lower() not in _PHP_DISPATCH_KEYS:
+                        continue  # `switch ($_GET['security'])` picks a setting, not a page
+                    text = seg + ("\n" + next(x.text for x in self.files if x.path == incl) if incl else "")
+                    r = _Route("ANY", f"/{f.path}?{key}={cm.group(1)}", "php-script", f.path,
+                               t.count("\n", 0, brace + 1 + cm.start()) + 1, f.path, params=sorted({key, *_PHP_PARAM.findall(text)}))
+                    self._body_evidence(r, text)
+                    if incl:
+                        r.includes = [incl]
+                    guard = _PHP_AUTH_GUARD.search(text) or _PHP_AUTH_GUARD.search(t[:sm.start()][-1500:])
+                    if guard:
+                        r.auth_evidence.append(f"page guards itself: {guard.group(0).strip()[:60]}")
                     out.append(r)
         return out
 

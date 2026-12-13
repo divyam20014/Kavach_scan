@@ -306,6 +306,11 @@
     }
    ]
   },
+  "phpsec": {
+   "url": "https://github.com/sumardi/phpsec-training-materials",
+   "commit": "d05f6d9489585274f3c3502dce13e9ad112432a3",
+   "must_find": []
+  },
   "playsamples": {
    "url": "https://github.com/playframework/play-samples",
    "commit": "71396bc12122832f52d3e0159e30fb528786ba18",

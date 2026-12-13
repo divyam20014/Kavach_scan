@@ -435,10 +435,10 @@
   "failed_engines": []
  },
  "mutillidae": {
-  "total": 218,
+  "total": 222,
   "by_rule": {
    "CG-AUTH-011": 1,
-   "CG-AUTHN-001": 42,
+   "CG-AUTHN-001": 46,
    "CG-CFG-025": 23,
    "CG-CRYPTO-009": 11,
    "CG-DATA-001": 39,
@@ -460,7 +460,7 @@
    "CG-SESS-001": 3,
    "CG-TLS-002": 3
   },
-  "entry_points": 53,
+  "entry_points": 78,
   "attack_paths": 70,
   "failed_engines": []
  },
@@ -477,6 +477,20 @@
   },
   "entry_points": 20,
   "attack_paths": 5,
+  "failed_engines": []
+ },
+ "phpsec": {
+  "total": 57,
+  "by_rule": {
+   "CG-DATA-001": 12,
+   "CG-LX-PATH": 1,
+   "CG-LX-REDIR": 2,
+   "CG-LX-SQLI": 14,
+   "CG-LX-XSS": 27,
+   "CG-SESS-001": 1
+  },
+  "entry_points": 14,
+  "attack_paths": 44,
   "failed_engines": []
  },
  "playsamples": {
