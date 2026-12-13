@@ -90,3 +90,61 @@ def test_go_runs_through_the_full_engine_without_failed_engines(tmp_path: Path) 
     res = engine.run_scan(tmp_path, list(engine.ALL_ENGINES), checkpoint=lambda: None)
     assert res.failed_engines == []
     assert any(f.rule_id == "CG-LX-SQLI" and f.path == "main.go" for f in res.findings)
+
+
+DISPATCH = '''package sinks
+
+import "os/exec"
+
+type Sink struct {
+	Name    string
+	Handler func(mode string, in string, extra interface{}) (string, int)
+}
+
+var sinks = []*Sink{
+	{Name: "exec", Handler: runCmd},
+	{Name: "safe", Handler: echoOnly},
+}
+
+func runCmd(mode string, in string, _ interface{}) (string, int) {
+	out, _ := exec.Command("sh", "-c", in).Output()
+	return string(out), 200
+}
+
+func echoOnly(mode string, in string, _ interface{}) (string, int) {
+	out, _ := exec.Command("echo", in).Output()
+	return string(out), 200
+}
+'''
+
+SERVE = '''package server
+
+import "net/http"
+
+func serve(w http.ResponseWriter, r *http.Request, s *Sink) {
+	in := r.URL.Query().Get("input")
+	data, status := s.Handler("unsafe", in, nil)
+	w.WriteHeader(status)
+	w.Write([]byte(data))
+}
+'''
+
+
+def test_function_registered_in_a_struct_field_and_called_through_it(tmp_path: Path) -> None:
+    # go-test-bench: `Handler: execHandler` in a table, `s.Handler(mode, in, ...)` in a dispatcher. `_ interface{}` in the
+    # signature must not hide the function either.
+    (tmp_path / "sinks").mkdir(exist_ok=True)
+    (tmp_path / "server").mkdir(exist_ok=True)
+    _write(tmp_path, "sinks/sinks.go", DISPATCH)
+    _write(tmp_path, "server/serve.go", SERVE)
+    got = [(f.path, f.line, f.extra["vuln_class"]) for f in analyze(build_inventory(tmp_path).files)
+           if f.extra.get("interprocedural") == "true"]
+    assert got == [("sinks/sinks.go", 16, "command_injection")]
+
+
+def test_field_that_is_never_called_does_not_make_its_functions_handlers(tmp_path: Path) -> None:
+    (tmp_path / "sinks").mkdir(exist_ok=True)
+    (tmp_path / "server").mkdir(exist_ok=True)
+    _write(tmp_path, "sinks/sinks.go", DISPATCH)
+    _write(tmp_path, "server/serve.go", SERVE.replace("s.Handler(", "other(").replace("data, status :=", "data, status :="))
+    assert [f for f in analyze(build_inventory(tmp_path).files) if f.extra.get("interprocedural") == "true"] == []

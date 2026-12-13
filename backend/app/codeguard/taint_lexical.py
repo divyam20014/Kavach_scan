@@ -321,7 +321,7 @@ GO = LangSpec(
         (_c(r"\bfilepath\.Base\s*\(|\bpath\.Base\s*\("), frozenset({"path_traversal"})),
         (_c(r"\bldap\.EscapeFilter\s*\(|\bgoldap\.EscapeFilter\s*\("), frozenset({"ldap_injection"})),
     ),
-    func_start=_c(r"\bfunc\b[^{]*\{\s*$"),
+    func_start=_c(r"\bfunc\b(?:[^{]|\{\})*\{\s*$"),  # `_ interface{}` / `struct{}` in the signature
     assign=_c(rf"^\s*(?:var\s+)?({IDENT}(?:\s*,\s*{IDENT})*)\s*:?=(?!=)\s*(.+?);?\s*$"),
 )
 
@@ -2343,6 +2343,10 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
     return out
 
 
+_GO_FIELD_CALL = re.compile(r"[\w\])]\s*\.\s*([A-Za-z_]\w*)\s*\(")
+_GO_FIELD_FUNC = re.compile(r"(?m)(?:^|[{,])\s*([A-Za-z_]\w*)\s*:\s*(?:&?[A-Za-z_]\w*\{\}\s*\.\s*)?([A-Za-z_]\w*)\s*(?=[,}\n])")
+
+
 class _Inter:
     def __init__(self, summaries: dict[tuple[str, ...], _FuncSummary], texts: dict[str, str] | None = None) -> None:
         self.summaries = summaries
@@ -2355,6 +2359,27 @@ class _Inter:
             if len(key) >= 3:
                 stem = key[2].rsplit("/", 1)[-1].rsplit(".", 1)[0]
                 self._by_type.setdefault((key[0], key[1], stem), []).append((int(key[3]) if len(key) == 4 else None, summ))
+        self._go_fields: dict[str, list[_FuncSummary]] | None = None
+
+    def _go_handler_fields(self) -> dict[str, list[_FuncSummary]]:
+        """Go: functions stored in a struct field or map (`{Name: "exec", Handler: execHandler}`) and called through
+        that field elsewhere (`s.Handler(mode, in, p)`), the way a generic dispatcher runs them. Field name -> the
+        summaries of the functions registered under it, kept only for fields that are called somewhere."""
+        if self._go_fields is not None:
+            return self._go_fields
+        go_texts = {p: t for p, t in self._texts.items() if p.endswith(".go")}
+        called = {m.group(1) for t in go_texts.values() for m in _GO_FIELD_CALL.finditer(t)}
+        out: dict[str, list[_FuncSummary]] = {}
+        for path, text in go_texts.items():
+            for m in _GO_FIELD_FUNC.finditer(text):
+                field, fn = m.group(1), m.group(2)
+                if field not in called:
+                    continue
+                summ = self.summaries.get(("go", fn)) or self.summaries.get(("go", fn, path))
+                if summ is not None and summ not in out.setdefault(field, []):
+                    out[field].append(summ)
+        self._go_fields = out
+        return out
 
     def _visible(self, sf: SourceFile, summ: _FuncSummary) -> bool:
         """A callee in another file is only resolved when it is plausibly the one being called:
@@ -2481,6 +2506,8 @@ class _Inter:
             one = self._resolve(sf, stmt[:m.start()], m.group(1), len(args))
             targets = [one] if one is not None else (
                 self._implementations(sf, stmt[:m.start()], m.group(1), len(args)) if sf.language in ("java", "csharp", "kotlin") else [])
+            if sf.language == "go" and one is None and re.search(r"[\w\])]\s*\.\s*$", stmt[:m.start()]):
+                targets = targets + self._go_handler_fields().get(m.group(1), [])
             for summ in targets:
                 for i, arg in enumerate(args):
                     named = re.match(r"\s*([A-Za-z_]\w*)\s*[:=](?![=:])", arg)
