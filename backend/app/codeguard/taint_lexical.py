@@ -1338,7 +1338,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
         if not raw or comment_re.match(raw) or len(raw) > 4000:
             continue
         # function boundary: reset taint, seed handler parameters
-        is_func = bool(spec.func_start.search(stmt)) and not CONTROL.match(stmt)
+        is_func = bool(spec.func_start.search(stmt)) and (not CONTROL.match(stmt) or (sf.language == "go" and _GO_CLOSURE.match(stmt) is not None))
         js = sf.language in ("javascript", "typescript")
         if is_func and js and _is_callback(stmt):
             # `.then((rows) => {` / `.forEach(function (x) {`: a closure passed to a call still sees the enclosing
@@ -2203,6 +2203,8 @@ def _parse_funcdef(stmt: str, language: str) -> tuple[str, list[str]] | None:
     if language in ("javascript", "typescript") and m.group(1)[:1].isupper() and len(parts) == 1 and parts[0].lstrip().startswith("{"):
         return m.group(1), _destructured_props(parts[0])  # a React component: its props are the parameters
     names = [_param_name(p, language) for p in parts]
+    if language == "go":  # `func(_ interface{}, payload string)`: the blank still takes the first argument's place
+        names = [f"_{i}" if n == "_" else n for i, n in enumerate(names)]
     return m.group(1), [n for n in names if n and n not in _SKIP_PARAMS]
 
 
@@ -2268,6 +2270,23 @@ def _helper_rx(names: set[str]) -> re.Pattern[str]:
     return re.compile(r"\b(?:" + "|".join(re.escape(n) for n in sorted(names)) + r")\s*\(")
 
 
+_GO_CLOSURE = re.compile(r"^\s*(?:(return)\s+|([A-Za-z_]\w*)\s*:\s*)func\s*\(")
+
+
+def _go_closure_def(stmt: str, enclosing: str, lineno: int) -> tuple[str, list[str]] | None:
+    """A Go closure that is returned (`return func(safety Safety, payload string, ...) (...) {`) or stored in a field
+    (`VulnerableFnWrapper: func(_ interface{}, payload string) (...) {`) gets a summary of its own, named
+    `<function or field>#<line>`, so a dispatcher that calls the field can reach what the closure does."""
+    m = _GO_CLOSURE.match(stmt)
+    if m is None:
+        return None
+    base = enclosing if m.group(1) else m.group(2)
+    if not base:
+        return None
+    parsed = _parse_funcdef(re.sub(r"\bfunc\s*\(", "func __closure(", stmt, count=1), "go")
+    return (f"{base}#{lineno}", parsed[1]) if parsed else None
+
+
 def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: None
                      ) -> dict[tuple[str, ...], _FuncSummary]:
     comment_re = re.compile(r"^\s*(//|#|\*|/\*)")
@@ -2279,10 +2298,15 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
         lines = sf.text.splitlines()
         starts = [(ln, st) for ln, st in _statements(lines)
                   if st.strip() and not comment_re.match(st.strip())
-                  and spec.func_start.search(st) and not CONTROL.match(st)
+                  and spec.func_start.search(st) and (not CONTROL.match(st) or (sf.language == "go" and _GO_CLOSURE.match(st) is not None))
                   and not (sf.language in ("javascript", "typescript") and (_LOCAL_CLOSURE.match(st) or _is_callback(st)))]  # stays inside its parent
+        cur_named = ""
         for k, (lineno, stmt) in enumerate(starts):
             parsed = _parse_funcdef(stmt, sf.language)
+            if parsed is None and sf.language == "go":
+                parsed = _go_closure_def(stmt, cur_named, lineno)
+            elif parsed is not None:
+                cur_named = parsed[0]
             if parsed is None:
                 continue
             name, params = parsed
@@ -2344,6 +2368,7 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
 
 
 _GO_FIELD_CALL = re.compile(r"[\w\])]\s*\.\s*([A-Za-z_]\w*)\s*\(")
+_GO_FIELD_ASSIGN = re.compile(r"\.\s*([A-Za-z_]\w*)\s*(?:,\s*[\w.]+\s*)?:?=\s*(?:[\w.]*\.)?([A-Za-z_]\w*)\s*\(")
 _GO_FIELD_FUNC = re.compile(r"(?m)(?:^|[{,])\s*([A-Za-z_]\w*)\s*:\s*(?:&?[A-Za-z_]\w*\{\}\s*\.\s*)?([A-Za-z_]\w*)\s*(?=[,}\n])")
 
 
@@ -2370,14 +2395,30 @@ class _Inter:
         go_texts = {p: t for p, t in self._texts.items() if p.endswith(".go")}
         called = {m.group(1) for t in go_texts.values() for m in _GO_FIELD_CALL.finditer(t)}
         out: dict[str, list[_FuncSummary]] = {}
+        closures: dict[str, list[_FuncSummary]] = {}
+        for key, summ in self.summaries.items():
+            if key[0] == "go" and "#" in key[1]:
+                closures.setdefault(key[1].split("#")[0], []).append(summ)
+        for base, summs in closures.items():
+            for summ in summs:
+                head = (go_texts.get(summ.path, "").splitlines() or [""])[max(summ.line - 1, 0):summ.line]
+                if base in called and head and re.match(rf"\s*{re.escape(base)}\s*:\s*func\b", head[0]):
+                    out.setdefault(base, []).append(summ)  # an inline closure in a table
+        if closures:
+            for text in go_texts.values():
+                for am in _GO_FIELD_ASSIGN.finditer(text):
+                    if am.group(1) in called and am.group(2) in closures:
+                        for summ in closures[am.group(2)]:
+                            if summ not in out.setdefault(am.group(1), []):
+                                out[am.group(1)].append(summ)  # `s.Handler, err = GenericHandler(s)`: the closure it returns
         for path, text in go_texts.items():
             for m in _GO_FIELD_FUNC.finditer(text):
                 field, fn = m.group(1), m.group(2)
                 if field not in called:
                     continue
-                summ = self.summaries.get(("go", fn)) or self.summaries.get(("go", fn, path))
-                if summ is not None and summ not in out.setdefault(field, []):
-                    out[field].append(summ)
+                found = self.summaries.get(("go", fn)) or self.summaries.get(("go", fn, path))
+                if found is not None and found not in out.setdefault(field, []):
+                    out[field].append(found)
         self._go_fields = out
         return out
 

@@ -225,13 +225,14 @@
   "failed_engines": []
  },
  "gotb": {
-  "total": 13,
+  "total": 22,
   "by_rule": {
    "CG-AUTHN-001": 2,
    "CG-CFG-003": 2,
    "CG-CFG-004": 2,
    "CG-LX-CMDI": 1,
-   "CG-LX-REDIR": 1,
+   "CG-LX-PATH": 5,
+   "CG-LX-REDIR": 5,
    "CG-LX-SQLI": 1,
    "CG-LX-SSRF": 1,
    "CG-LX-XSS": 3

@@ -148,3 +148,79 @@ def test_field_that_is_never_called_does_not_make_its_functions_handlers(tmp_pat
     _write(tmp_path, "sinks/sinks.go", DISPATCH)
     _write(tmp_path, "server/serve.go", SERVE.replace("s.Handler(", "other(").replace("data, status :=", "data, status :="))
     assert [f for f in analyze(build_inventory(tmp_path).files) if f.extra.get("interprocedural") == "true"] == []
+
+
+WRAP = '''package common
+
+type Sink struct {
+	Handler             func(mode string, in string, extra interface{}) (string, int)
+	VulnerableFnWrapper func(opaque interface{}, payload string) (string, error)
+}
+
+func GenericHandler(s *Sink) (func(mode string, payload string, opaque interface{}) (string, int), error) {
+	return func(mode string, payload string, opaque interface{}) (string, int) {
+		res, err := s.VulnerableFnWrapper(opaque, payload)
+		if err != nil {
+			return "", 500
+		}
+		return res, 200
+	}, nil
+}
+'''
+
+TABLE = '''package fs
+
+import (
+	"os"
+	"os/exec"
+)
+
+var sink = common.Sink{
+	VulnerableFnWrapper: func(_ interface{}, payload string) (string, error) {
+		b, err := os.ReadFile(payload)
+		return string(b), err
+	},
+}
+
+var other = common.Sink{VulnerableFnWrapper: runIt}
+
+func runIt(_ interface{}, cmd string) (string, error) {
+	out, err := exec.Command("sh", "-c", cmd).Output()
+	return string(out), err
+}
+'''
+
+DISPATCH2 = '''package server
+
+import "net/http"
+
+func serve(w http.ResponseWriter, r *http.Request, s *common.Sink) {
+	s.Handler, _ = common.GenericHandler(s)
+	in := r.URL.Query().Get("input")
+	data, status := s.Handler("unsafe", in, nil)
+	w.WriteHeader(status)
+	w.Write([]byte(data))
+}
+'''
+
+
+def test_closure_returned_by_a_factory_and_inline_closures_in_a_table(tmp_path: Path) -> None:
+    # go-test-bench: `s.Handler, err = GenericHandler(s)` returns a closure that calls `s.VulnerableFnWrapper(opaque, payload)`,
+    # whose implementations are named functions or closures written inline in the table (one with a blank first parameter).
+    for d in ("common", "fs", "server"):
+        (tmp_path / d).mkdir()
+    _write(tmp_path, "common/wrap.go", WRAP)
+    _write(tmp_path, "fs/table.go", TABLE)
+    _write(tmp_path, "server/serve.go", DISPATCH2)
+    got = sorted((f.path, f.line, f.extra["vuln_class"]) for f in analyze(build_inventory(tmp_path).files)
+                 if f.extra.get("interprocedural") == "true")
+    assert got == [("fs/table.go", 10, "path_traversal"), ("fs/table.go", 18, "command_injection")]
+
+
+def test_returned_closure_is_not_a_handler_unless_its_factory_is_assigned_to_a_called_field(tmp_path: Path) -> None:
+    for d in ("common", "fs", "server"):
+        (tmp_path / d).mkdir()
+    _write(tmp_path, "common/wrap.go", WRAP)
+    _write(tmp_path, "fs/table.go", TABLE)
+    _write(tmp_path, "server/serve.go", DISPATCH2.replace("s.Handler, _ = common.GenericHandler(s)", "_ = s"))
+    assert [f for f in analyze(build_inventory(tmp_path).files) if f.extra.get("interprocedural") == "true"] == []
