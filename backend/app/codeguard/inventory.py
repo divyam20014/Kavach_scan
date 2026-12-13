@@ -211,8 +211,8 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
             lang = EXT_LANG.get(ext, "")
             if ext in OBJC_EXT:
                 lang = "objective-c"
-            if not lang and (ext in TEMPLATE_EXT or (ext in (".html", ".htm") and _TEMPLATE_DIR.search(rel.lower()))):
-                lang = "template"
+            if not lang and (ext in TEMPLATE_EXT or (ext in (".html", ".htm") and (_TEMPLATE_DIR.search(rel.lower()) or lower.endswith(".component.html")))):
+                lang = "template"  # (an Angular component's template is read for the `@Input()` bindings it holds)
             if (lower == "routes" and full.parent.name == "conf") or lower.endswith(".routes"):
                 lang = "play-routes"  # Play route table: read for the API inventory, not a counted language
             is_config = (

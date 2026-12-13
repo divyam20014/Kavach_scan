@@ -13,6 +13,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
+from app.codeguard import taint_angular
 from app.codeguard.model import EngineFinding, SourceFile, TraceStep
 from app.codeguard.taint_python import VULN_CLASSES
 
@@ -924,6 +925,7 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
     blade_idx = _BladeIdx()
     inter = _Inter(_build_summaries(files, checkpoint), {f.path: f.text for f in files})
     helpers = _source_helpers(files)
+    ng_seeds = _angular_seeds(files, checkpoint)
     for sf in files:
         spec = _spec_for(sf)
         if spec is None:
@@ -934,7 +936,8 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
         out.extend(_analyze_file(sf, spec, inter=inter if inter.summaries else None,
                                  writes=writes.setdefault(sf.language, {}) if sf.language in _STORED_LANGS else None,
                                  js_stored=js_idx if sf.language in _JS_LANGS and not spec.browser else None,
-                                 blade=blade_idx if sf.language == "php" else None))
+                                 blade=blade_idx if sf.language == "php" else None,
+                                 ng=_NgClass(dict(ng_seeds.get(sf.path, {}))) if spec.browser and sf.language == "typescript" else None))
     out.extend(_blade_pass(files, blade_idx))
     js_fields = js_idx.fields(writes.get("javascript", {}), writes.get("typescript", {}))
     for lang in _JS_LANGS:
@@ -958,6 +961,55 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
             seen.add(key)
         unique.append(f)
     return unique
+
+
+_NG_ROUNDS = 5
+
+
+def _angular_seeds(files: list[SourceFile], checkpoint: Callable[[], None]) -> dict[str, dict[str, _Var]]:
+    """`this.x` taint per Angular component file. A property the component fills from request data (`this.q = params.q`)
+    is tainted in all of its methods; an `@Input()` is tainted when a parent template binds such a property to it
+    (`<app-child [q]="q">`). Iterated until nothing new is found, so a value can pass through several components."""
+    comps = taint_angular.components(files)
+    if not comps:
+        return {}
+    by_path = {f.path: f for f in files}
+    by_selector = {c.selector: c for c in comps if re.fullmatch(r"[a-z][\w]*-[\w-]*", c.selector)}
+    seeds: dict[str, dict[str, _Var]] = {c.path: {} for c in comps}
+    dirty = {c.path for c in comps}
+    for _ in range(_NG_ROUNDS):
+        changed: set[str] = set()
+        for path in sorted(dirty):
+            checkpoint()
+            sf = by_path[path]
+            spec = _spec_for(sf)
+            if spec is None or not spec.browser:
+                continue
+            ng = _NgClass(dict(seeds[path]))
+            _analyze_file(sf, spec, ng=ng)
+            for key, var in ng.props.items():
+                if key not in seeds[path]:
+                    seeds[path][key] = var
+                    changed.add(path)
+        dirty = set()
+        for c in comps:
+            tainted = {k.removeprefix("this."): v for k, v in seeds[c.path].items()}
+            for b in c.bindings:
+                child = by_selector.get(b.child)
+                prop = child.inputs.get(b.input) if child is not None else None
+                if child is None or prop is None or f"this.{prop}" in seeds[child.path]:
+                    continue
+                src = next((tainted[n] for n in sorted(taint_angular.expr_names(b.expr)) if n in tainted), None)
+                if src is None:
+                    continue
+                seeds[child.path][f"this.{prop}"] = _Var(
+                    f"@Input '{prop}' of <{b.child}>, bound as [{b.input}]=\"{b.expr}\" at {b.path}:{b.line} ({src.origin})",
+                    0, src.sanitized, src.code)
+                dirty.add(child.path)
+        dirty |= changed
+        if not dirty:
+            break
+    return {p: s for p, s in seeds.items() if s}
 
 
 _JS_LANGS = ("javascript", "typescript")
@@ -1120,7 +1172,7 @@ def _template_stored(files: list[SourceFile], fields: dict[str, tuple[str, int]]
     sk = LexSink("xss", re.compile("(?!)"), "unescaped template output")
     out: list[EngineFinding] = []
     for sf in files:
-        if sf.language != "template":
+        if sf.language != "template" or sf.path.endswith(".component.html"):  # (Angular escapes by default)
             continue
         for lineno, line in enumerate(sf.text.splitlines(), 1):
             for rx in _TPL_UNESCAPED:
@@ -1310,7 +1362,7 @@ _LOCAL_CLOSURE = re.compile(r"^\s+(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?::[^=
 def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] = (),
                   inter: _Inter | None = None, writes: dict[str, tuple[str, int]] | None = None,
                   file_text: str | None = None, js_stored: _JsStored | None = None, pad: int | None = None,
-                  blade: _BladeIdx | None = None) -> list[EngineFinding]:
+                  blade: _BladeIdx | None = None, ng: _NgClass | None = None) -> list[EngineFinding]:
     """Intraprocedural pass over one file.
 
     `seed_params` marks the first function's parameters tainted (used to build call summaries);
@@ -1346,7 +1398,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             is_func = False
         if is_func:
             if not (js and env and (_LOCAL_CLOSURE.match(stmt) or (spec.browser and _LOCAL_CLOSURE_ANY.match(stmt)))):  # a local `const f = () => {` still sees the enclosing scope
-                env = {}
+                env = dict(ng.seeds) if ng is not None else {}
             guarded = {}
             c_bounds = set()
             arith_vars = set()
@@ -1478,6 +1530,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                     env[n] = _Var(ft.origin, ft.line, ft.sanitized, ft.code or raw)
                 else:
                     env.pop(n, None)
+        if spec.browser and sf.language == "typescript" and not is_func and (pm := _THIS_PROP.match(stmt)):
+            _note_this_prop(pm.group(1), pm.group(2), spec, env, ng, lineno, raw, lines)
         # assignment propagation
         am = spec.assign.match(_go_init(stmt) if sf.language == "go" else stmt)
         if am is not None and not is_func:
@@ -1495,6 +1549,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             t = _taint_in(rhs, spec, env)
             if t is not None:
                 san = _sanitizer_classes(rhs, spec)
+                if sf.language in _JS_LANGS and _fixed_url_prefix(rhs, spec, env):
+                    san = san | {"open_redirect"}
                 if san:
                     t = _Var(t.origin, t.line, t.sanitized | san, t.code)
                 destructured = (len(lhs_names) > 1 or t.part or not _whole_expr(sf.language, rhs)
@@ -1505,6 +1561,50 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                 for n in lhs_names:
                     env.pop(n, None)
     return findings
+
+
+@dataclass
+class _NgClass:
+    """Angular: `this.x` values every method of a component starts with, and the ones the file's methods assign."""
+    seeds: dict[str, _Var] = field(default_factory=dict)
+    props: dict[str, _Var] = field(default_factory=dict)
+
+
+_TEMPLATE_HEAD = re.compile(r"^\s*`(?P<lit>[^`$]*)(?:\$\{(?P<expr>[^}]*)\})?")
+
+
+def _fixed_url_prefix(rhs: str, spec: LangSpec, env: dict[str, _Var]) -> bool:
+    """A template literal that starts with text or an untainted `${base}`: request data after it lands in the path or
+    query of a fixed host, which is not an open redirect."""
+    m = _TEMPLATE_HEAD.match(rhs)
+    if m is None:
+        return False
+    if m.group("lit").strip():
+        return True
+    expr = m.group("expr")
+    return bool(expr) and _taint_in(expr, spec, env) is None
+
+
+_THIS_PROP = re.compile(r"^\s*this\.([A-Za-z_$][\w$]*)\s*=(?!=)\s*(.+?);?\s*$", re.S)
+
+
+def _note_this_prop(name: str, rhs: str, spec: LangSpec, env: dict[str, _Var], ng: _NgClass | None, lineno: int,
+                    raw: str, lines: list[str]) -> None:
+    """`this.query = params.q`: the property holds request data for the rest of the method and, via `ng`, for the
+    component's other methods and the child components its template binds it to."""
+    key = f"this.{name}"
+    t = _taint_in(rhs, spec, env)
+    if t is None:
+        if not _under_branch(lines, lineno):
+            env.pop(key, None)
+        return
+    san = _sanitizer_classes(rhs, spec)
+    if _fixed_url_prefix(rhs, spec, env):
+        san = san | {"open_redirect"}
+    v = _Var(t.origin, t.line or lineno, t.sanitized | san, t.code or raw)
+    env[key] = v
+    if ng is not None:
+        ng.props[key] = v
 
 
 _TYPE_GUARD = re.compile(r"\btypeof\s+([\w$]+(?:\.[\w$]+)*)\s*(?:!==|!=|===|==)\s*['\"]string['\"]")
