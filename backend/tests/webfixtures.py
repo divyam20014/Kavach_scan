@@ -127,7 +127,7 @@ class LabHandler(_Logged):
                 '<script src="/static/jquery-3.5.1.min.js"></script>'
                 '<a href="/about">About</a> <a href="/listing/">Files</a> '
                 '<a href="/default">Default</a> <a href="/error">Error</a> '
-                '<a href="/dberror?id=1">Item</a> '
+                '<a href="/dberror?id=1">Item</a> <a href="/sqli?id=2">Product</a> '
                 '<a href="/echo?msg=%3Cb%3Ehello%3C%2Fb%3E">Echo</a> '
                 '<a href="/echo-safe?msg=%3Ci%3Esafe%3C%2Fi%3E">Safe echo</a> '
                 f'<a href="/go?next=http%3A%2F%2Fvictim.test%3A{cls.victim_port}%2Fsteal">Go</a> '
@@ -192,6 +192,17 @@ class LabHandler(_Logged):
                 _page(
                     "Item",
                     "Warning: You have an error in your SQL syntax; check the manual near ''",
+                ),
+            )
+        elif path == "/sqli":  # the error appears only when the quote breaks the query
+            broken = "'" in query.get("id", [""])[0]
+            self._send(
+                200,
+                _page(
+                    "Product",
+                    "Warning: You have an error in your SQL syntax; check the manual near ''"
+                    if broken
+                    else "<p>product 2</p>",
                 ),
             )
         elif path == "/echo":

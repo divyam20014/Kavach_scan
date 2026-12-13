@@ -179,6 +179,12 @@ class ActiveProbeToggles(StrictModel):
 
     sqli_error_differential: bool = False
     xss_reflection: bool = False
+    # Further web probes, all off by default and each sent only to parameters the crawl already
+    # observed:
+    # a true and a false condition appended to the original value, compared with its response
+    sqli_boolean_differential: bool = False
+    open_redirect: bool = False  # an off-site URL in a redirect-looking parameter; never followed
+    form_post_probes: bool = False  # also probe fields of POST forms (a POST may write data)
     api_mutating_operations: bool = False
     api_idor: bool = False
     api_rate_limit_probe: bool = False

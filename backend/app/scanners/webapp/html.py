@@ -20,6 +20,12 @@ class FormInfo:
     has_password: bool = False
     autocomplete: str = ""  # the <form> tag's own autocomplete attribute, lowercased
     password_autocomplete: str = ""  # the autocomplete attribute on a password <input>
+    values: dict[str, str] = field(
+        default_factory=dict
+    )  # field name -> the value the page pre-fills
+    types: dict[str, str] = field(
+        default_factory=dict
+    )  # field name -> input type (text, hidden, file, ...)
 
 
 @dataclass
@@ -97,6 +103,14 @@ class _Extractor(HTMLParser):
             name = a.get("name", "")
             if name and len(self._form.fields) < MAX_FIELDS and name not in self._form.fields:
                 self._form.fields.append(name[:100])
+                self._form.types[name[:100]] = (a.get("type", "") or tag).lower()[:20]
+                if tag == "input" and a.get("type", "").lower() not in (
+                    "checkbox",
+                    "radio",
+                    "file",
+                    "password",
+                ):
+                    self._form.values[name[:100]] = a.get("value", "")[:200]
             if a.get("type", "").lower() == "password":
                 self._form.has_password = True
                 self._form.password_autocomplete = a.get("autocomplete", "").strip().lower()[:20]

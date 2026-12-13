@@ -74,6 +74,8 @@ class FormRecord:
     method: str
     fields: list[str]
     login_form: bool  # contains a password input (key avoids the redactor's 'pass')
+    values: dict[str, str] = field(default_factory=dict)
+    types: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -234,6 +236,8 @@ class Crawler:
                         method=form.method,
                         fields=form.fields,
                         login_form=form.has_password,
+                        values=dict(form.values),
+                        types=dict(form.types),
                     )
                 )
             base = (

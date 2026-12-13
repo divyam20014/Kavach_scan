@@ -156,7 +156,10 @@ function ProjectDetail({ overview }: { overview: ProjectOverview }) {
             <Text size="sm">
               Active injection confirmation: SQLi{" "}
               {project.scan_policy.active_probes.sqli_error_differential ? "on" : "off"} · XSS{" "}
-              {project.scan_policy.active_probes.xss_reflection ? "on" : "off"}
+              {project.scan_policy.active_probes.xss_reflection ? "on" : "off"} · SQLi boolean{" "}
+              {project.scan_policy.active_probes.sqli_boolean_differential ? "on" : "off"} · Redirect{" "}
+              {project.scan_policy.active_probes.open_redirect ? "on" : "off"} · POST forms{" "}
+              {project.scan_policy.active_probes.form_post_probes ? "on" : "off"}
             </Text>
           </Card>
           <Card withBorder component="section" aria-labelledby="last-h">

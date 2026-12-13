@@ -202,7 +202,8 @@ def test_active_probes_confirm_by_default_opt_out_and_only_when_enabled(
     findings_on = _findings(repo, on_pid)
     sqli = [f for f in findings_on if f.rule_id == "WEB-SQLI-001"]
     xss = [f for f in findings_on if f.rule_id == "WEB-XSS-001"]
-    assert len(sqli) == 1 and "/dberror" in (sqli[0].url or "")
+    # /dberror prints its error for every request (so the quote adds nothing); /sqli errors only on the quote
+    assert len(sqli) == 1 and "/sqli" in (sqli[0].url or "")
     assert len(xss) == 1 and "/echo?" in (xss[0].url or "")
     for finding in sqli + xss:
         assert finding.evidence_ids
@@ -212,6 +213,28 @@ def test_active_probes_confirm_by_default_opt_out_and_only_when_enabled(
     summary_on = _output(repo, on_pid, done_on.scan_id, "summary.json")
     summary_off = _output(repo, off_pid, done_off.scan_id, "summary.json")
     assert summary_on["requests_sent"] > summary_off["requests_sent"]
+
+
+def test_open_redirect_and_boolean_probes_are_opt_in_and_never_follow_the_redirect(
+    repo: StorageRepository, settings: RuntimeSettings, ports: tuple[int, int]
+) -> None:
+    lab, victim = ports
+    pid = repo.create_project(
+        lab_project([lab], active_probes={"open_redirect": True, "xss_reflection": True})
+    ).project_id
+    done = _scan(repo, _manager(repo, settings), pid, [f"http://lab.test:{lab}/"])
+    findings = _findings(repo, pid)
+    redirect = [f for f in findings if f.rule_id == "WEB-REDIR-001"]
+    assert len(redirect) == 1 and "/go?" in (redirect[0].url or "")
+    assert any(f.rule_id == "WEB-XSS-001" and "HTML text" in f.technical_detail for f in findings)
+    assert not any(f.rule_id == "WEB-SQLI-002" for f in findings)  # its own toggle stayed off
+    assert VictimHandler.hits == []  # the probe URL is never fetched, and neither is the lab's own target
+    coverage = {
+        (r["rule_id"], r["outcome"])
+        for r in _output(repo, pid, done.scan_id, "coverage.json")["results"]
+    }
+    assert ("WEB-SQLI-002", "skipped") in coverage and ("WEB-REDIR-001", "finding") in coverage
+    assert victim
 
 
 def test_scan_never_requests_out_of_scope_or_disallowed_urls(

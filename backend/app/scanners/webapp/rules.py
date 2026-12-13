@@ -569,11 +569,53 @@ RULES: dict[str, Rule] = {
             "A single syntax-breaking character sent in a query parameter produced a database "
             "error signature that was not present in the unmodified response. Opt-in "
             "(project scan policy active_probes.sqli_error_differential, disabled by default, "
-            "TBD-115): exactly one confirmation request per already-crawled parameter, never a "
-            "payload-fuzzing loop, never blind/time-based injection.",
+            "TBD-115): at most two confirmation requests (a quote, then a double "
+            "quote) per parameter, never a payload-fuzzing loop, never blind/time-based injection.",
             "Use parameterized queries or prepared statements; never build SQL from unsanitized "
             "input; return generic errors to the client and log details server-side.",
             (_CS + "SQL_Injection_Prevention_Cheat_Sheet.html",),
+            aggregate=False,
+        ),
+        Rule(
+            "WEB-SQLI-002",
+            "SQL injection indicated by boolean-condition differential (opt-in)",
+            "injection-indicators",
+            Kind.ACTIVE,
+            S.HIGH,
+            C.PROBABLE,
+            (89,),
+            "A05",
+            "Appending an always-true condition left the response the same as the "
+            "original, while an "
+            "always-false condition changed it, and the always-true result repeated on a "
+            "second request. "
+            "Opt-in (project scan policy active_probes.sqli_boolean_differential): at most four "
+            "read-only requests per parameter; no time-based or data-extracting payloads. A "
+            "differential is evidence of injection, not proof: confirm manually.",
+            "Use parameterized queries or prepared statements; never build SQL from "
+            "unsanitized input.",
+            (_CS + "SQL_Injection_Prevention_Cheat_Sheet.html",),
+            aggregate=False,
+        ),
+        Rule(
+            "WEB-REDIR-001",
+            "Open redirect confirmed by off-site URL probe (opt-in)",
+            "injection-indicators",
+            Kind.ACTIVE,
+            S.MEDIUM,
+            C.CONFIRMED,
+            (601,),
+            "A01",
+            "A parameter that looks like a redirect target answered with a redirect (or a "
+            "meta refresh) "
+            "to an off-site URL that the scanner supplied. Opt-in (project scan policy "
+            "active_probes.open_redirect): the redirect is observed, never followed, and "
+            "the probe host "
+            "uses the reserved .invalid top-level domain.",
+            "Redirect only to relative paths or to destinations on an allow-list; reject "
+            "or map any "
+            "user-supplied absolute URL.",
+            (_CS + "Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html",),
             aggregate=False,
         ),
         Rule(
@@ -585,10 +627,14 @@ RULES: dict[str, Rule] = {
             C.CONFIRMED,
             (79,),
             "A05",
-            "A unique, non-executing marker sent in a query parameter was reflected unencoded "
-            "in the response body. Opt-in (project scan policy active_probes.xss_reflection, "
-            "disabled by default, TBD-115): exactly one confirmation request per "
-            "already-crawled parameter; the marker never executes script and is not a payload.",
+            "A unique, non-executing marker was reflected with the characters needed to "
+            "leave its HTML "
+            "context (a quote in an attribute, an angle bracket in text, a quote in a "
+            "script) still "
+            "unencoded. Opt-in (project scan policy active_probes.xss_reflection, disabled "
+            "by default, "
+            "TBD-115): one confirmation request per already-crawled query or form parameter; the "
+            "probe contains no script and nothing that executes.",
             "Encode output for its HTML context; add a restrictive Content-Security-Policy.",
             (_CS + "Cross_Site_Scripting_Prevention_Cheat_Sheet.html",),
             aggregate=False,

@@ -173,6 +173,18 @@ GROUPS: list[tuple[str, str, list[str], str | None]] = [
         ["WEB-XSS-001"],
         None,
     ),
+    (
+        "active_sqli_boolean",
+        "Active SQL injection boolean-differential check (opt-in, project scan policy)",
+        ["WEB-SQLI-002"],
+        None,
+    ),
+    (
+        "active_redirect",
+        "Active open-redirect probe (opt-in, project scan policy)",
+        ["WEB-REDIR-001"],
+        None,
+    ),
 ]
 ALWAYS_SKIPPED = {
     "cve": "Runs only when a local CVE catalog is imported (none imported in this build)",
@@ -266,6 +278,18 @@ def build_profile(params: dict[str, Any], policy: ScanPolicy) -> WebScanProfile:
                     "Disabled: enable active_probes.xss_reflection in the project's scan "
                     "policy to opt in"
                 ),
+            )
+        elif group == "active_sqli_boolean" and not policy.active_probes.sqli_boolean_differential:
+            enabled, reason = (
+                False,
+                "Disabled: enable active_probes.sqli_boolean_differential in the project's "
+                "scan policy to opt in",
+            )
+        elif group == "active_redirect" and not policy.active_probes.open_redirect:
+            enabled, reason = (
+                False,
+                "Disabled: enable active_probes.open_redirect in the project's scan policy "
+                "to opt in",
             )
         elif toggle is not None and not _bool(params, toggle):
             enabled, reason = False, "Disabled for this scan"

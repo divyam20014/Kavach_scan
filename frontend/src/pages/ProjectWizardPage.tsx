@@ -73,6 +73,9 @@ export interface WizardValues {
   evidence_retention_days: number | "";
   active_sqli: boolean;
   active_xss: boolean;
+  active_sqli_boolean: boolean;
+  active_redirect: boolean;
+  active_form_post: boolean;
 }
 
 const EMPTY: WizardValues = {
@@ -113,6 +116,9 @@ const EMPTY: WizardValues = {
   evidence_retention_days: "",
   active_sqli: false,
   active_xss: false,
+  active_sqli_boolean: false,
+  active_redirect: false,
+  active_form_post: false,
 };
 
 function fromProject(p: Project): WizardValues {
@@ -157,6 +163,9 @@ function fromProject(p: Project): WizardValues {
     evidence_retention_days: p.scan_policy.evidence_retention_days ?? "",
     active_sqli: p.scan_policy.active_probes.sqli_error_differential,
     active_xss: p.scan_policy.active_probes.xss_reflection,
+    active_sqli_boolean: p.scan_policy.active_probes.sqli_boolean_differential,
+    active_redirect: p.scan_policy.active_probes.open_redirect,
+    active_form_post: p.scan_policy.active_probes.form_post_probes,
   };
 }
 
@@ -218,6 +227,9 @@ function buildPolicy(v: WizardValues) {
     active_probes: {
       sqli_error_differential: v.active_sqli,
       xss_reflection: v.active_xss,
+      sqli_boolean_differential: v.active_sqli_boolean,
+      open_redirect: v.active_redirect,
+      form_post_probes: v.active_form_post,
       // Not managed by this wizard yet (API scanner's own opt-in probes).
       api_mutating_operations: false,
       api_idor: false,
@@ -544,8 +556,8 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
               <Card withBorder padding="sm">
                 <Title order={3} size="h5" mb={4}>Active injection confirmation (opt-in)</Title>
                 <Text size="sm" c="dimmed" mb={8}>
-                  Disabled by default. When enabled, the web scanner sends exactly one bounded
-                  confirmation request per already-crawled parameter per probe type — never a
+                  Disabled by default. When enabled, the web scanner sends a small, bounded
+                  number of confirmation requests per already-crawled parameter per probe type — never a
                   payload-fuzzing loop, never blind/time-based injection. Still gated by scope
                   and authorization like every other request.
                 </Text>
@@ -562,9 +574,27 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
                     checked={values.active_xss}
                     onChange={(e) => set("active_xss", e.currentTarget.checked)}
                   />
+                  <Checkbox
+                    label="SQL injection boolean differential"
+                    description="Sends a true and a false condition and reports (as probable) when only the false one changes the page."
+                    checked={values.active_sqli_boolean}
+                    onChange={(e) => set("active_sqli_boolean", e.currentTarget.checked)}
+                  />
+                  <Checkbox
+                    label="Open redirect confirmation"
+                    description="Sends a reserved .invalid URL to redirect-style parameters and checks the Location header. The redirect is never followed."
+                    checked={values.active_redirect}
+                    onChange={(e) => set("active_redirect", e.currentTarget.checked)}
+                  />
+                  <Checkbox
+                    label="Also probe POST forms"
+                    description="Applies the enabled probes to non-login POST form fields. Forms may change server state, so use only on test environments."
+                    checked={values.active_form_post}
+                    onChange={(e) => set("active_form_post", e.currentTarget.checked)}
+                  />
                 </Stack>
               </Card>
-              <Text size="sm" c="dimmed">Active injection probes (SQLi/XSS) are not built into the web scanner (safe mode); API write, IDOR and rate-limit probes stay disabled by default and require explicit test identities, fixtures and acknowledgement.</Text>
+              <Text size="sm" c="dimmed">Web injection probes above are opt-in; API write, IDOR and rate-limit probes stay disabled by default and require explicit test identities, fixtures and acknowledgement.</Text>
             </Stack>
           )}
 

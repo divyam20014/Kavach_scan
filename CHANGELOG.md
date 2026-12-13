@@ -7,6 +7,7 @@ This file is updated at the end of each implementation phase. See `docs/IMPLEMEN
 ## [Unreleased] — 0.0.1 (Phase 13)
 
 ### Added
+- Active web checks extended (TBD-116, all opt-in and off by default): context-aware reflected XSS, two-step error-based SQLi, new `WEB-SQLI-002` boolean differential and `WEB-REDIR-001` open redirect, and optional probing of non-login POST forms. Three new policy toggles with wizard checkboxes.
 - Packaging and release documentation: `docs/USER_GUIDE.md`, `docs/SAFE_SCAN_RUNBOOK.md`, `docs/REPORTING.md`, `docs/TROUBLESHOOTING.md`, `docs/RELEASE_CHECKLIST.md`, `docs/LIMITATIONS.md`, `.env.example`, `CHANGELOG.md` (this file), and a GitHub Actions CI workflow (`.github/workflows/ci.yml`).
 - A diagnostic **support bundle** export (`GET /api/diagnostics/support-bundle`, `python -m app support-bundle`): a redacted ZIP (version/storage info, settings, recent audit events, integration status, per-project record counts) for troubleshooting — never a restorable backup, never includes evidence blobs, and full (still redacted) finding records only when explicitly requested.
 - A local **demo data generator** (`backend/scripts/generate_demo_project.py`) that creates a project with synthetic findings/assets/a scan record for UI evaluation — no network access, no credentials, every target an RFC 2606 reserved domain.

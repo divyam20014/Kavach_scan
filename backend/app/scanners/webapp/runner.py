@@ -221,15 +221,20 @@ class WebAppRunner:
         ctx.stage("active checks", 70)
         sqli_on = profile.enabled("active_sqli")
         xss_on = profile.enabled("active_xss")
-        if sqli_on or xss_on:
+        boolean_on = profile.enabled("active_sqli_boolean")
+        redirect_on = profile.enabled("active_redirect")
+        if sqli_on or xss_on or boolean_on or redirect_on:
             active = ActiveChecks(
                 crawl_service,
                 lambda: ctx.guard.policy,
                 sqli_enabled=sqli_on,
                 xss_enabled=xss_on,
                 max_requests=ctx.policy.max_active_probe_requests_per_target,
+                boolean_enabled=boolean_on,
+                redirect_enabled=redirect_on,
+                post_forms=ctx.policy.active_probes.form_post_probes,
             )
-            active.run(state.crawl.pages)
+            active.run(state.crawl.pages, state.crawl.forms)
             state.results += active.results
 
         ctx.stage("cors", 72)

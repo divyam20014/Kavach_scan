@@ -121,6 +121,7 @@ def _out(repo: StorageRepository, pid: str, sid: str, name: str) -> Any:
 
 LINKED_QUERIES = {
     "/dberror?id=1",
+    "/sqli?id=2",
     "/echo?msg=%3Cb%3Ehello%3C%2Fb%3E",
     "/echo-safe?msg=%3Ci%3Esafe%3C%2Fi%3E",
 }
@@ -156,14 +157,21 @@ def test_active_rules_exist_only_as_opt_in_and_passive_rule_stays_unconfirmed() 
     never reachable via a scan-start parameter."""
     web = [r for r in RULES.values() if r.rule_id.startswith("WEB-")]
     active = [r for r in web if r.kind == Kind.ACTIVE]
-    assert {r.rule_id for r in active} == {"WEB-SQLI-001", "WEB-XSS-001"}
+    assert {r.rule_id for r in active} == {
+        "WEB-SQLI-001",
+        "WEB-SQLI-002",
+        "WEB-XSS-001",
+        "WEB-REDIR-001",
+    }
 
     default_profile = build_profile({}, ScanPolicy())
     assert not default_profile.enabled("active_sqli")
     assert not default_profile.enabled("active_xss")
-    bypass_attempt = build_profile({"active_sqli": True, "active_xss": True}, ScanPolicy())
-    assert not bypass_attempt.enabled("active_sqli")
-    assert not bypass_attempt.enabled("active_xss")
+    groups = ("active_sqli", "active_xss", "active_sqli_boolean", "active_redirect")
+    bypass_attempt = build_profile(dict.fromkeys(groups, True), ScanPolicy())
+    for group in groups:
+        assert not default_profile.enabled(group)
+        assert not bypass_attempt.enabled(group)
 
     refl = RULES["WEB-REFL-001"]
     assert refl.confidence == Confidence.POTENTIAL and "passive" in refl.title.lower()

@@ -96,6 +96,9 @@ export interface ScopeDefinition {
 export interface ActiveProbeToggles {
   sqli_error_differential: boolean;
   xss_reflection: boolean;
+  sqli_boolean_differential: boolean;
+  open_redirect: boolean;
+  form_post_probes: boolean;
   api_mutating_operations: boolean;
   api_idor: boolean;
   api_rate_limit_probe: boolean;

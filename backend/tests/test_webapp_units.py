@@ -45,9 +45,19 @@ def test_profile_defaults_are_safe_and_explicit() -> None:
     profile = build_profile({}, ScanPolicy())
     assert profile.safe_mode is True and profile.auth_scheme == "none"
     disabled = {c.group: c.reason for c in profile.checks if not c.enabled}
-    assert set(disabled) == {"cve", "active_sqli", "active_xss", "sensitive_files"}
+    assert set(disabled) == {
+        "cve",
+        "active_sqli",
+        "active_xss",
+        "active_sqli_boolean",
+        "active_redirect",
+        "sensitive_files",
+    }
     assert "not built in" in disabled["sensitive_files"].lower()
-    assert all("enable active_probes" in disabled[g] for g in ("active_sqli", "active_xss"))
+    assert all(
+        "enable active_probes" in disabled[g]
+        for g in ("active_sqli", "active_xss", "active_sqli_boolean", "active_redirect")
+    )
     assert profile.budgets.max_pages == 200 and profile.respect_robots and profile.tls_verify
     assert any("injection" in limit.lower() for limit in profile.limitations)
 
