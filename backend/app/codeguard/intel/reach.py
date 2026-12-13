@@ -26,7 +26,7 @@ from typing import Any
 from app.codeguard.intel.symbols import (
     Func,
     Symbols,
-    build_symbols,
+    build_symbols_shared,
     call_end,
     with_anonymous_routes,
 )
@@ -399,7 +399,7 @@ def symbols_and_roots(files: list[SourceFile], endpoints: list[Endpoint],
     """Build the symbol table and join routes to handlers. Routes still unjoined in a lexical language get a synthetic
     inline-handler function at their registration line (closures such as `app.post('/x', (req, res) => {...})`)."""
     texts = {f.path: f.text for f in files}
-    sym = build_symbols(files, checkpoint)
+    sym = build_symbols_shared(files, checkpoint)
     roots, unresolved = join_routes(sym, endpoints, texts)
     lang = {f.path: f.language for f in files}
     anon: dict[str, list[tuple[str, int]]] = {}

@@ -15,6 +15,7 @@ Nothing here executes repository code.
 from __future__ import annotations
 
 import ast
+import dataclasses
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -554,6 +555,37 @@ def build_symbols(files: list[SourceFile], checkpoint: Callable[[], None] = lamb
     for fids in sym.by_file.values():
         fids.sort(key=lambda f: sym.funcs[f].start)
     return sym
+
+
+_SHARED: list[tuple[tuple[tuple[str, int], ...], Symbols]] = []  # one entry: (identity of the code files, their symbol table)
+
+
+def clear_shared_symbols() -> None:
+    _SHARED.clear()
+
+
+def build_symbols_shared(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: None) -> Symbols:
+    """`build_symbols(files)` for callers that run on the same scan (the logic engine and the intelligence pass hand over
+    different file lists but the same code files): the expensive extraction of the files in a language with a function
+    model runs once and is reused; dynamic-dispatch markers of the remaining files are added to a copy. Callers must not
+    mutate the result (`with_anonymous_routes` builds a new table)."""
+    code = [f for f in files if f.language == "python" or f.language in tl.SPECS]
+    key = tuple((f.path, id(f.text)) for f in code)
+    if _SHARED and _SHARED[0][0] == key:
+        base = _SHARED[0][1]
+    else:
+        base = build_symbols(code, checkpoint)
+        _SHARED[:] = [(key, base)]
+    extra: dict[str, list[str]] = {}
+    for sf in files:
+        if sf.language == "python" or sf.language in tl.SPECS:
+            continue
+        found = [name for name, rx in DYNAMIC_MARKERS if any(h in sf.text for h in MARKER_HINTS[name]) and rx.search(sf.text)]
+        if found:
+            extra[sf.path] = found
+    if not extra:
+        return base
+    return dataclasses.replace(base, dynamic={**base.dynamic, **extra})
 
 
 def _call_path(caller: str) -> str:

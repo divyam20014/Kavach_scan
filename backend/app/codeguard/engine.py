@@ -36,6 +36,7 @@ from app.codeguard.intel import build as intel_build
 from app.codeguard.intel import dataflow
 from app.codeguard.intel import sbom as sbom_mod
 from app.codeguard.intel.policy import Policy, build_policy
+from app.codeguard.intel.symbols import clear_shared_symbols
 from app.codeguard.inventory import Inventory, build_inventory
 from app.codeguard.model import Endpoint, EngineFinding, EngineStatus, SourceFile
 from app.codeguard.rules import CATALOG_VERSION, RULES, Rule, run_rules
@@ -306,6 +307,7 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
              on_stage: Callable[[str], None] = lambda _s: None, exclude: tuple[str, ...] = (),
              git_history_max_commits: int = gitlog.MAX_COMMITS, data_policy: Any = None,
              intelligence: bool = True, sbom: bool = True) -> ScanResult:
+    clear_shared_symbols()
     on_stage("inventory")
     inv = build_inventory(root, checkpoint=checkpoint, exclude=exclude)
     res = ScanResult(inventory=inv)
@@ -358,6 +360,7 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
         except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError, RecursionError, MemoryError, IndexError) as exc:
             res.intel_error = f"{exc.__class__.__name__}: {str(exc)[:300]}"
             log.warning("codeguard intelligence layer failed: %s", res.intel_error)
+    clear_shared_symbols()  # the table is only shared between the logic engine and the intelligence pass
     if sbom:
         on_stage("sbom")
         try:
