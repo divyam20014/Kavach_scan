@@ -22,6 +22,11 @@ _CLASS = re.compile(r"\bexport\s+(?:default\s+)?(?:abstract\s+)?class\s+([A-Za-z
 _INPUT = re.compile(
     r"""@Input\s*\(\s*(?:['"]([\w-]+)['"]|\{[^}]*\})?\s*\)\s*(?:(?:public|protected|private|readonly)\s+)*(?:set\s+)?"""
     r"""([A-Za-z_$][\w$]*)\s*(?:\(\s*\w+\s*(?::\s*([^)]+))?\)|[!?]?\s*(?::\s*([\w<>\[\]|'\" .]+?))?\s*(?:[=;\n]|$))""")
+# `query = input<string>()`, `query = input.required<string>({ alias: 'q' })`: a signal, read as `this.query()`
+_SIGNAL_INPUT = re.compile(
+    r"""(?m)^\s*(?:(?:public|protected|private|readonly)\s+)*([A-Za-z_$][\w$]*)\s*=\s*input(?:\.required)?\s*(?:<([^>\n]*)>)?\s*\(([^)\n]*)\)""")
+_ALIAS = re.compile(r"""\balias\s*:\s*['"]([\w-]+)['"]""")
+_INPUTS_LIST = re.compile(r"\binputs\s*:\s*\[([^\]]*)\]")
 _NON_TEXT_TYPE = re.compile(r"^\s*(?:number|boolean|bigint|Date|\d+|true|false)(?:\s*\|\s*(?:undefined|null))*\s*$")
 _ELEMENT = re.compile(r"<([a-z][\w]*-[\w-]*)\b((?:[^<>\"']|\"[^\"]*\"|'[^']*')*)>", re.S)
 _BOUND = re.compile(r"""\[(?!\()([\w.-]+)\]\s*=\s*(?:"([^"]*)"|'([^']*)')""")
@@ -93,6 +98,14 @@ def components(files: list[SourceFile]) -> list[Component]:
             if _NON_TEXT_TYPE.match(typ):
                 continue  # a number or boolean cannot carry markup
             comp.inputs[im.group(1) or im.group(2)] = im.group(2)
+        for sm in _SIGNAL_INPUT.finditer(sf.text):
+            if not _NON_TEXT_TYPE.match(sm.group(2) or ""):
+                am = _ALIAS.search(sm.group(3))
+                comp.inputs[am.group(1) if am else sm.group(1)] = sm.group(1) + "()"  # read as a call
+        lm = _INPUTS_LIST.search(head)
+        for entry in re.findall(r"""['"]([^'"]+)['"]""", lm.group(1)) if lm else []:
+            prop, _, alias = entry.partition(":")
+            comp.inputs[alias.strip() or prop.strip()] = prop.strip()
         um = _TEMPLATE_URL.search(head)
         if um is not None:
             tpath = posixpath.normpath(posixpath.join(posixpath.dirname(sf.path), um.group(1)))

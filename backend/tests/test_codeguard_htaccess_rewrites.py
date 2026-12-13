@@ -45,3 +45,23 @@ def test_rewrite_rules_become_routes(tmp_path: Path) -> None:
 def test_no_htaccess_means_no_extra_routes(tmp_path: Path) -> None:
     eps = _routes(tmp_path, {"site/profile.php": PROFILE})
     assert [e.path for e in eps] == ["/site/profile.php"]
+
+
+def _auth(tmp_path: Path, htaccess: str) -> dict[str, str]:
+    eps = _routes(tmp_path, {"admin/.htaccess": htaccess, "admin/tool.php": FIND, "pub/tool.php": FIND})
+    return {e.path: e.auth_evidence for e in eps}
+
+
+def test_private_network_restriction_counts_as_access_evidence(tmp_path: Path) -> None:
+    got = _auth(tmp_path, "Order Deny,Allow\nDeny from all\nAllow from 127.0.0.0/8\nAllow from 192.168.0.0/16\n")
+    assert "private networks" in got["/admin/tool.php"] and ".htaccess" not in got["/pub/tool.php"]
+
+
+def test_basic_authentication_counts_and_public_allow_does_not(tmp_path: Path) -> None:
+    got = _auth(tmp_path, "AuthType Basic\nAuthUserFile /x/.htpasswd\nRequire valid-user\n")
+    assert "HTTP authentication" in got["/admin/tool.php"]
+    assert ".htaccess" not in _auth(tmp_path, "Order Deny,Allow\nDeny from all\nAllow from 203.0.113.0/24\n")["/admin/tool.php"]
+
+
+def test_rules_inside_files_blocks_do_not_cover_the_directory(tmp_path: Path) -> None:
+    assert ".htaccess" not in _auth(tmp_path, "<Files secret.php>\nRequire all denied\n</Files>\n")["/admin/tool.php"]

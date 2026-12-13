@@ -2448,12 +2448,21 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
     # Round 1 sees only sinks inside each body; every further round also resolves calls with the
     # previous round's summaries, so a chain of N calls needs N rounds. Stop when nothing changes.
     texts = {sf.path: sf.text for sf in files}
+    # A function's summary depends on the summaries of the names its body mentions. From the second round on, only a
+    # function that mentions a name whose summary changed in the previous round is analysed again; the others keep
+    # their result. (Go resolves calls through variables, maps and fields as well, so Go is always analysed again.)
+    words = {ukey: frozenset(re.findall(r"[A-Za-z_$][\w$]*", "\n".join(u[2][u[3] - 1:u[4]]))) for ukey, u in unique.items()}
+    changed: set[str] | None = None
     for _round in range(MAX_CALL_DEPTH):
         inter = _Inter(out, texts) if out else None
         nxt: dict[tuple[str, ...], _FuncSummary] = {}
         for ukey, (sf, spec, lines, lineno, end, params) in unique.items():
             language, name = ukey[0], ukey[1]
             checkpoint()
+            if changed is not None and language != "go" and not (words[ukey] & changed):
+                if ukey in out:
+                    nxt[ukey] = out[ukey]
+                continue
             body = "\n".join([""] * (lineno - 1) + lines[lineno - 1:end])
             synth = SourceFile(sf.path, language, body, len(body))
             reach: dict[str, dict[tuple[str, str, int], _SinkReach]] = {}
@@ -2472,6 +2481,7 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
             {k: sum(len(v) for v in x.reach.values()) for k, x in nxt.items()}
             == {k: sum(len(v) for v in x.reach.values()) for k, x in out.items()}
         )
+        changed = {k[1] for k in {*nxt, *out} if nxt.get(k) != out.get(k)}
         out = nxt
         if unchanged:
             break

@@ -1,6 +1,6 @@
 name: CodeGuard corpus regression
 
-# Scans 49 pinned third-party repositories (vulnerable-by-design applications and clean projects) with the full CodeGuard
+# Scans 54 pinned third-party repositories (vulnerable-by-design applications and clean projects) with the full CodeGuard
 # engine and compares the result with backend/tests/codeguard_corpus/baseline.json. The corpora are cloned from GitHub at
 # the commits pinned in manifest.json, so this job needs network access: it is deliberately separate from ci.yml, whose
 # tests run behind an offline guard. A scheduled run catches a rule or engine change that removes a known true positive or

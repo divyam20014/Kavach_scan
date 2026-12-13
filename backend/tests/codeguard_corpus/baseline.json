@@ -435,10 +435,9 @@
   "failed_engines": []
  },
  "mutillidae": {
-  "total": 222,
+  "total": 176,
   "by_rule": {
    "CG-AUTH-011": 1,
-   "CG-AUTHN-001": 46,
    "CG-CFG-025": 23,
    "CG-CRYPTO-009": 11,
    "CG-DATA-001": 39,

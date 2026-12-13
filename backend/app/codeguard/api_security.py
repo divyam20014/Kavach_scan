@@ -984,6 +984,26 @@ def _php_definitions_only(text: str) -> bool:
 _HT_REWRITE = re.compile(r"^[ \t]*RewriteRule[ \t]+(?P<pat>\S+)[ \t]+(?P<target>\S+)(?:[ \t]+\[(?P<flags>[^\]\n]*)\])?", re.M | re.I)
 
 
+_HT_BLOCK = re.compile(r"<(Files|FilesMatch|Limit|LimitExcept|Location|LocationMatch)\b[^>]*>.*?</\1>", re.S | re.I)
+_HT_PRIVATE = re.compile(r"^(?:localhost|::1|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|fe80:|local\b)", re.I)
+
+
+def _htaccess_access(text: str) -> str:
+    """Access evidence a directory-level .htaccess gives every script below it, or ''."""
+    body = "\n".join(ln for ln in _HT_BLOCK.sub("", text).splitlines() if not ln.lstrip().startswith("#"))
+    if re.search(r"(?im)^\s*AuthType\s+(?:Basic|Digest)\b", body) and re.search(r"(?im)^\s*Require\s+(?:valid-user|user\s|group\s)", body):
+        return "HTTP authentication required by .htaccess (AuthType + Require valid-user)"
+    allowed = [a.strip() for m in re.finditer(r"(?im)^\s*(?:Allow\s+from|Require\s+ip|Require\s+host)\s+(.+)$", body) for a in m.group(1).split()]
+    if re.search(r"(?im)^\s*Require\s+all\s+denied\b", body) or re.search(r"(?im)^\s*Deny\s+from\s+all\b", body):
+        if not allowed:
+            return "all requests denied by .htaccess"
+        if all(_HT_PRIVATE.match(a) for a in allowed):
+            return "access limited to local and private networks by .htaccess"
+    elif re.search(r"(?im)^\s*Require\s+local\b", body):
+        return "access limited to local and private networks by .htaccess"
+    return ""
+
+
 def _htaccess_url(pattern: str) -> str | None:
     """The URL a RewriteRule pattern matches, with each capture group as `{n}`; None for patterns that match everything
     or nothing in particular (`.*`, `^$`, a bare group)."""
@@ -1128,6 +1148,7 @@ class _LexAnalyzer:
         out.extend(self._php_switch_pages())
         out.extend(self._php_include_pages())
         out.extend(self._htaccess_rewrites())
+        self._apply_htaccess_access(out)
         self._apply_vapor_collections(out)
         return out
 
@@ -2530,6 +2551,26 @@ class _LexAnalyzer:
                         r.auth_evidence.append(f"page guards itself: {guard.group(0).strip()[:60]}")
                     out.append(r)
         return out
+
+    def _apply_htaccess_access(self, routes: list[_Route]) -> None:
+        """Directory-wide access rules in `.htaccess` count as access evidence for the PHP scripts below it: HTTP
+        authentication (`AuthType Basic` with `Require valid-user`) and network limits (`Deny from all` or `Require ip`
+        with only loopback and private ranges allowed). Rules inside `<Files>`, `<FilesMatch>` and `<Limit>` blocks only
+        cover some files or methods and are ignored."""
+        rules: dict[str, str] = {}
+        for ht in (f for f in self.files if f.language == "htaccess"):
+            ev = _htaccess_access(ht.text)
+            if ev:
+                rules[ht.path.rsplit("/", 1)[0] + "/" if "/" in ht.path else ""] = ev
+        if not rules:
+            return
+        for r in routes:
+            if r.framework != "php-script":
+                continue
+            target = r.includes[0] if r.file.endswith(".htaccess") and r.includes else r.file
+            for d in sorted((d for d in rules if target.startswith(d)), key=len, reverse=True)[:1]:
+                if rules[d] not in r.auth_evidence:
+                    r.auth_evidence.append(rules[d])
 
     def _htaccess_rewrites(self) -> list[_Route]:
         """`RewriteRule ^user/([0-9]+)$ user.php?id=$1 [L]`: the pretty URL is a route to the script it rewrites to, with the

@@ -137,3 +137,23 @@ def test_request_data_in_the_path_of_a_fixed_host_is_not_a_redirect(tmp_path: Pa
     assert _scan(tmp_path, {"src/app/x/x.component.ts": ts}) == []
     open_url = ts.replace("`${this.host}/ftp/order_${this.orderId}.pdf`", "this.orderId")
     assert [(v, ln) for v, _, ln, _ in _scan(tmp_path, {"src/app/x/x.component.ts": open_url})] == [("open_redirect", 6)]
+
+
+def test_signal_inputs_and_the_decorator_inputs_list(tmp_path: Path) -> None:
+    child = ("import { Component, ElementRef, input } from '@angular/core'\n"
+             "@Component({ selector: 'app-result-box', template: '', inputs: ['legacy: old'] })\n"
+             "export class ResultBoxComponent {\n  heading = input<string>()\n  total = input.required<number>()\n"
+             "  caption = input('', { alias: 'label' })\n  legacy: string\n"
+             "  constructor (private readonly el: ElementRef) {}\n"
+             "  a () {\n    this.el.nativeElement.innerHTML = this.heading()\n  }\n"
+             "  b () {\n    this.el.nativeElement.innerHTML = this.total()\n  }\n"
+             "  c () {\n    this.el.nativeElement.innerHTML = this.caption()\n  }\n"
+             "  d () {\n    this.el.nativeElement.innerHTML = this.legacy\n  }\n}\n")
+    html = '<app-result-box [heading]="term" [total]="term" [label]="term" [old]="term"></app-result-box>'
+    found = _scan(tmp_path, {
+        "src/app/search-page/search-page.component.ts": PARENT_TS,
+        "src/app/search-page/search-page.component.html": html,
+        "src/app/result-box/result-box.component.ts": child,
+    })
+    lines = sorted(ln for v, p, ln, _ in found if p.endswith("result-box.component.ts"))
+    assert lines == [10, 16, 19]  # heading(), caption() (alias) and legacy (inputs list); the number-typed signal is skipped
