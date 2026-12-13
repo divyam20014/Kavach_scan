@@ -118,3 +118,29 @@ def components(files: list[SourceFile]) -> list[Component]:
                 comp.bindings = _bindings(sf.path, tm.group(gi), _line_of(sf.text, cm.end() + tm.start(gi)))
         out.append(comp)
     return out
+
+
+_INJECTABLE = re.compile(r"@Injectable\s*\([^)]*\)\s*export\s+class\s+([A-Za-z_$][\w$]*)")
+_CTOR_PARAM = re.compile(r"\b(?:private|public|protected)\s+(?:readonly\s+)?([A-Za-z_$][\w$]*)\s*:\s*([A-Za-z_$][\w$]*)")
+_INJECT_FIELD = re.compile(
+    r"\b(?:private|public|protected)\s+(?:readonly\s+)?([A-Za-z_$][\w$]*)\s*(?::[^=;]+)?=\s*inject\s*\(\s*([A-Za-z_$][\w$]*)\s*\)")
+
+
+def injectables(files: list[SourceFile]) -> dict[str, str]:
+    """`@Injectable()` class name -> the file that declares it."""
+    return {m.group(1): f.path for f in files if f.language == "typescript" and "@Injectable" in f.text
+            for m in _INJECTABLE.finditer(f.text)}
+
+
+def injected(text: str, known: dict[str, str]) -> dict[str, str]:
+    """Property name -> service class for the services a class receives through its constructor or `inject()`."""
+    out = {m.group(1): m.group(2) for m in _CTOR_PARAM.finditer(text) if m.group(2) in known}
+    out.update({m.group(1): m.group(2) for m in _INJECT_FIELD.finditer(text) if m.group(2) in known})
+    return out
+
+
+def setter_property(service_text: str, method: str) -> str | None:
+    """The property a service method stores its first argument in (`setQuery(q) { this.query = q }`)."""
+    m = re.search(rf"\b{re.escape(method)}\s*\(\s*([A-Za-z_$][\w$]*)[^)]*\)\s*(?::\s*[\w<>\[\]|]+\s*)?\{{\s*this\.([A-Za-z_$][\w$]*)\s*=\s*\1\s*;?",
+                  service_text)
+    return m.group(2) if m else None

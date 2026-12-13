@@ -157,3 +157,83 @@ def test_signal_inputs_and_the_decorator_inputs_list(tmp_path: Path) -> None:
     })
     lines = sorted(ln for v, p, ln, _ in found if p.endswith("result-box.component.ts"))
     assert lines == [10, 16, 19]  # heading(), caption() (alias) and legacy (inputs list); the number-typed signal is skipped
+
+
+SERVICE_TS = """import { Injectable } from '@angular/core'
+
+@Injectable({ providedIn: 'root' })
+export class SearchState {
+  public term: string = ''
+  public page: number = 1
+  private last: string = ''
+
+  setLast (value: string) {
+    this.last = value
+  }
+}
+"""
+
+WRITER_TS = """import { Component, OnInit } from '@angular/core'
+import { ActivatedRoute } from '@angular/router'
+import { SearchState } from '../search-state'
+
+@Component({ selector: 'app-writer', template: '<p></p>' })
+export class WriterComponent implements OnInit {
+  constructor (private readonly route: ActivatedRoute, private readonly state: SearchState) {}
+
+  ngOnInit () {
+    this.route.queryParams.subscribe((params) => {
+      this.state.term = params.q
+      this.state.page = 2
+      this.state.setLast(params.last)
+    })
+  }
+}
+"""
+
+READER_TS = """import { Component, ElementRef } from '@angular/core'
+import { SearchState } from '../search-state'
+
+@Component({ selector: 'app-reader', template: '<div></div>' })
+export class ReaderComponent {
+  constructor (private readonly el: ElementRef, private readonly state: SearchState) {}
+
+  showTerm () {
+    this.el.nativeElement.innerHTML = '<b>' + this.state.term + '</b>'
+  }
+
+  showPage () {
+    this.el.nativeElement.innerHTML = this.state.page
+  }
+}
+"""
+
+
+def test_value_stored_in_a_shared_service_reaches_another_component(tmp_path: Path) -> None:
+    found = _scan(tmp_path, {
+        "src/app/search-state.ts": SERVICE_TS,
+        "src/app/writer/writer.component.ts": WRITER_TS,
+        "src/app/reader/reader.component.ts": READER_TS,
+    })
+    reader = [(v, ln) for v, p, ln, _ in found if p.endswith("reader.component.ts")]
+    assert reader == [("xss", 9)]
+
+
+def test_service_property_nobody_fills_from_a_request_stays_quiet(tmp_path: Path) -> None:
+    found = _scan(tmp_path, {
+        "src/app/search-state.ts": SERVICE_TS,
+        "src/app/writer/writer.component.ts": WRITER_TS.replace("params.q", "'fixed'"),
+        "src/app/reader/reader.component.ts": READER_TS,
+    })
+    assert not [1 for _, p, _, _ in found if p.endswith("reader.component.ts")]
+
+
+
+def test_service_setter_that_stores_its_argument_carries_the_value(tmp_path: Path) -> None:
+    found = _scan(tmp_path, {
+        "src/app/search-state.ts": SERVICE_TS.replace("private last", "public last"),
+        "src/app/writer/writer.component.ts": WRITER_TS,
+        "src/app/reader/reader.component.ts": READER_TS.replace("this.state.page", "this.state.last"),
+    })
+    reader = sorted(ln for v, p, ln, _ in found if p.endswith("reader.component.ts"))
+    assert reader == [9, 13]

@@ -986,16 +986,29 @@ _NG_ROUNDS = 5
 
 
 def _angular_seeds(files: list[SourceFile], checkpoint: Callable[[], None]) -> dict[str, dict[str, _Var]]:
-    """`this.x` taint per Angular component file. A property the component fills from request data (`this.q = params.q`)
+    """`this.x` taint per Angular class file. A property a component fills from request data (`this.q = params.q`)
     is tainted in all of its methods; an `@Input()` is tainted when a parent template binds such a property to it
-    (`<app-child [q]="q">`). Iterated until nothing new is found, so a value can pass through several components."""
+    (`<app-child [q]="q">`); a value a component stores in an injected service (`this.shared.q = params.q`, or
+    `this.shared.setQuery(params.q)` for a setter that stores its argument) is tainted wherever the same service is
+    injected (`this.shared.q`). Iterated until nothing new is found, so a value can pass through several components."""
     comps = taint_angular.components(files)
-    if not comps:
-        return {}
+    known = taint_angular.injectables(files)
     by_path = {f.path: f for f in files}
+    users: dict[str, dict[str, str]] = {}  # file -> {injected property: service class}
+    for f in files:
+        if f.language == "typescript" and known and not f.path.endswith((".spec.ts", ".d.ts")):
+            inj = taint_angular.injected(f.text, known)
+            if inj:
+                users[f.path] = inj
+    if not comps and not users:
+        return {}
     by_selector = {c.selector: c for c in comps if re.fullmatch(r"[a-z][\w]*-[\w-]*", c.selector)}
+    service_of_file = {path: cls for cls, path in known.items()}
+    shared: dict[tuple[str, str], _Var] = {}
     seeds: dict[str, dict[str, _Var]] = {c.path: {} for c in comps}
-    dirty = {c.path for c in comps}
+    for path in users:
+        seeds.setdefault(path, {})
+    dirty = set(seeds)
     for _ in range(_NG_ROUNDS):
         changed: set[str] = set()
         for path in sorted(dirty):
@@ -1004,13 +1017,31 @@ def _angular_seeds(files: list[SourceFile], checkpoint: Callable[[], None]) -> d
             spec = _spec_for(sf)
             if spec is None or not spec.browser:
                 continue
-            ng = _NgClass(dict(seeds[path]))
+            ng = _NgClass(dict(seeds[path]), services=users.get(path, {}))
             _analyze_file(sf, spec, ng=ng)
             for key, var in ng.props.items():
                 if key not in seeds[path]:
                     seeds[path][key] = var
                     changed.add(path)
+                parts = key.removeprefix("this.").split(".")
+                if len(parts) == 2 and parts[0] in ng.services:
+                    shared.setdefault((ng.services[parts[0]], parts[1]), var)
+                elif len(parts) == 1 and path in service_of_file:
+                    shared.setdefault((service_of_file[path], parts[0]), var)
+            for prop_name, method, var in ng.calls:
+                cls = ng.services[prop_name]
+                svc_file = by_path.get(known[cls])
+                field_name = taint_angular.setter_property(svc_file.text, method) if svc_file is not None else None
+                if field_name:
+                    shared.setdefault((cls, field_name), var)
         dirty = set()
+        for path, inj in users.items():
+            for (cls, field_name), var in shared.items():
+                for prop_name, svc in inj.items():
+                    key = f"this.{prop_name}.{field_name}"
+                    if svc == cls and key not in seeds[path]:
+                        seeds[path][key] = _Var(f"service property '{field_name}' of {cls} ({var.origin})", 0, var.sanitized, var.code)
+                        dirty.add(path)
         for c in comps:
             tainted = {k.removeprefix("this."): v for k, v in seeds[c.path].items()}
             for b in c.bindings:
@@ -1587,7 +1618,12 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             if pt is not None:
                 env[ps.group(2)] = _Var(pt.origin, lineno, pt.sanitized, raw)
         if spec.browser and sf.language == "typescript" and not is_func and (pm := _THIS_PROP.match(stmt)):
-            _note_this_prop(pm.group(1), pm.group(2), spec, env, ng, lineno, raw, lines)
+            if "." not in pm.group(1) or (ng is not None and pm.group(1).split(".")[0] in ng.services):
+                _note_this_prop(pm.group(1), pm.group(2), spec, env, ng, lineno, raw, lines)
+        if ng is not None and ng.services and not is_func and (sm := _THIS_SERVICE_CALL.match(stmt)) and sm.group(1) in ng.services:
+            st = _taint_in(_first_arg("(" + sm.group(3), 0)[0], spec, env)
+            if st is not None:
+                ng.calls.append((sm.group(1), sm.group(2), _Var(st.origin, st.line or lineno, st.sanitized, st.code or raw)))
         # assignment propagation
         am = spec.assign.match(_go_init(stmt) if sf.language == "go" else stmt)
         if am is not None and not is_func:
@@ -1624,6 +1660,8 @@ class _NgClass:
     """Angular: `this.x` values every method of a component starts with, and the ones the file's methods assign."""
     seeds: dict[str, _Var] = field(default_factory=dict)
     props: dict[str, _Var] = field(default_factory=dict)
+    services: dict[str, str] = field(default_factory=dict)  # injected property -> service class
+    calls: list[tuple[str, str, _Var]] = field(default_factory=list)  # (service property, method, tainted first argument)
 
 
 _TEMPLATE_HEAD = re.compile(r"^\s*`(?P<lit>[^`$]*)(?:\$\{(?P<expr>[^}]*)\})?")
@@ -1663,7 +1701,8 @@ def _note_container_taint(stmt: str, lineno: int, raw: str, spec: LangSpec, env:
 
 
 _PHP_PARSE_STR = re.compile(r"\b(?:mb_)?parse_str\s*\(\s*(.+?)\s*,\s*(\$[A-Za-z_]\w*)\s*\)")
-_THIS_PROP = re.compile(r"^\s*this\.([A-Za-z_$][\w$]*)\s*=(?!=)\s*(.+?);?\s*$", re.S)
+_THIS_PROP = re.compile(r"^\s*this\.([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*=(?!=)\s*(.+?);?\s*$", re.S)
+_THIS_SERVICE_CALL = re.compile(r"^\s*this\.([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)\s*\((.*)\)\s*;?\s*$", re.S)
 
 
 def _note_this_prop(name: str, rhs: str, spec: LangSpec, env: dict[str, _Var], ng: _NgClass | None, lineno: int,

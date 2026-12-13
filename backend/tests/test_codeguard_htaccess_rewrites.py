@@ -52,9 +52,9 @@ def _auth(tmp_path: Path, htaccess: str) -> dict[str, str]:
     return {e.path: e.auth_evidence for e in eps}
 
 
-def test_private_network_restriction_counts_as_access_evidence(tmp_path: Path) -> None:
-    got = _auth(tmp_path, "Order Deny,Allow\nDeny from all\nAllow from 127.0.0.0/8\nAllow from 192.168.0.0/16\n")
-    assert "private networks" in got["/admin/tool.php"] and ".htaccess" not in got["/pub/tool.php"]
+def test_network_restrictions_are_not_authentication(tmp_path: Path) -> None:
+    for rules in ("Order Deny,Allow\nDeny from all\nAllow from 127.0.0.0/8\n", "Require local\n", "Require all denied\n"):
+        assert ".htaccess" not in _auth(tmp_path, rules)["/admin/tool.php"]
 
 
 def test_basic_authentication_counts_and_public_allow_does_not(tmp_path: Path) -> None:
