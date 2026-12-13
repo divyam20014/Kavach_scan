@@ -23,8 +23,8 @@ Later the same day: 49-corpus regression check, C/C++ memory safety (format stri
 | C / C++ | Memory safety is covered for the patterns that are visible in one function (unbounded copies, format strings, input-sized allocations, input lengths and indexes, use-after-free and double free). Not covered: use-after-free across threads or through stored pointers (a function that frees its parameter is followed), type confusion, an out-of-bounds read of a fixed record, heap overflows caused by a size estimator that disagrees with the code that fills the buffer, races (`/tmp` files, TOCTOU), and `new`/`delete` ownership through smart-pointer misuse. Zip-slip is found for miniz, minizip, libarchive, kuba--/zip and libzip. | damn-vulnerable-web-server: 7 of the 14 planted bugs reported (see LIMITATIONS). |
 | C / C++ | Route inventory covers cpp-httplib, Crow, Drogon, Pistache, Oat++ and hand-written `strcmp` dispatchers and function-pointer tables; libmicrohttpd, mongoose (`mg_http_match_uri`), CivetWeb, Wt and routers that dispatch on an `std::map<std::string, handler>` filled at run time are not read; dispatcher routes carry no HTTP method. | DVWS has 11 entry points, mongoose 0. |
 | Swift / Objective-C | iOS categories are covered by rules (UserDefaults secrets, keychain accessibility, ATS, certificate validation, UIWebView, WKWebView file access, local-authentication result, pasteboard, weak CommonCrypto, file protection, cleartext URLs, URL-scheme handlers). Not covered: jailbreak and anti-debug checks, binary protections, certificate pinning bypasses, secrets left in memory or snapshots, anything only visible at run time; a UserDefaults write is judged by names only. | DVIA 1 to 13 findings, DVIA-v2 5 to 14, iGoat-Swift 11 to 19. |
-| Swift (Vapor) | Taint engine and routes are unvalidated on a vulnerable server: no deliberately vulnerable Vapor application was found. | Only a clean Vapor template was scanned. |
-| Kotlin | No deliberately vulnerable Spring/Ktor backend was found, so recall is unmeasured; precision was checked on the Ktor samples and PetClinic. | Two false positives fixed. |
+| Swift (Vapor) | Recall was measured on one fixture written for the purpose (19 planted bugs, all reported); no independent vulnerable Vapor application exists to confirm it, and Leaf templates and route groups defined across files are not read. | `backend/tests/codeguard_fixtures/vapor_shop`. |
+| Kotlin | Recall was measured on two fixtures written for the purpose (a Ktor and a Spring-Kotlin shop, 39 planted bugs, all reported, no safe twin reported) but not on a backend written by someone else; coroutine data flow across helpers and Spring Data derived queries are not followed. | `backend/tests/codeguard_fixtures/`. |
 | Rust | Hard-coded `age` and `camellia` keys (4 of the benchmark's 10 key programs); file reads other than a literal path are not sources; SQL built in one function and run in another is found only when the callee name is unique. | `rust-benchmark1` suite. |
 | JS / TS | Stored taint matches fields by name across the repository; ORM calls that take the whole body (`Model.create(req.body)`) name no field and are not recorded; escapes applied in an unresolved helper are not seen. | NodeGoat memos found; design limits listed in CODEGUARD_LIMITATIONS. |
 | JS / TS | Prototype pollution, ReDoS and e-mail header injection are covered (CG-LX-PROTO, CG-INJ-004, CG-LX-REDOS, CG-DOS-002, CG-LX-MAIL). Not covered: client-side prototype pollution in browser code, patterns held in a database or configuration, header injection through a raw `headers` map, LDAP injection through query strings built for another service, CSRF tied to application logic. | BrokenCrystals documented issues. |
@@ -63,7 +63,7 @@ Later the same day: 49-corpus regression check, C/C++ memory safety (format stri
 | Rust | 17 repositories incl. a 24-program benchmark | validated; gaps in section 2 |
 | Scala (Play) | HelloShiftLeft, play-webgoat, Play samples | validated; gaps in section 2 |
 | Kotlin (Android) | Goatlin, InsecureShop | validated |
-| Kotlin (Spring, Ktor) | Ktor samples, PetClinic | precision only, no vulnerable backend |
+| Kotlin (Spring, Ktor) | Ktor samples, PetClinic, two written fixtures | precision on real code, recall on fixtures only |
 | C / C++ | DVWS, CGI login, buffer-overflow demo, mongoose, cpp-httplib | second pass; single-function memory-safety classes and dispatcher routes done, cross-function lifetime bugs missing |
 | Swift / Objective-C | DVIA, DVIA-v2, iGoat-Swift, Swift.nV, Vapor template | second pass; iOS rules and URL-handler taint done, no injection-class corpus, run-time categories missing |
 
@@ -76,8 +76,8 @@ Later the same day: 49-corpus regression check, C/C++ memory safety (format stri
 5. Patches beyond the five existing fixers.
 6. Performance measurement on a genuinely idle host (earlier runs were taken with Docker Desktop, an editor and a browser open).
 7. Corpus regression check in CI: the workflow exists (`.github/workflows/codeguard-corpus.yml`, weekly and on demand, GitHub Actions) but has not run yet; the first run will show whether the runner's time limit (120 minutes) and the cache are enough for the 49 corpora, and the baseline was recorded on Windows, so a different line-ending or path handling on Linux may show up as differences to investigate.
-8. A vulnerable Kotlin Spring/Ktor backend, a vulnerable Swift/Vapor server and an Objective-C server-side example for recall
-   measurement; none was found.
+8. An independently written vulnerable Kotlin Spring/Ktor backend, Swift/Vapor server and Objective-C server-side example for
+   recall measurement; none was found, so the fixtures under `backend/tests/codeguard_fixtures/` stand in for them.
 9. Validation of route reachability on further non-Express repositories (Rust, Scala, C/C++ route inventories are shallow).
 
 ## 6. Corpus regression check (built 2026-12-13)

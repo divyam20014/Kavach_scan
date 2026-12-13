@@ -152,11 +152,11 @@ JAVA = LangSpec(
                                     r"batchUpdate|rawQuery|execSQL|rawQueryWithFactory|compileStatement)\s*\("),
                 "SQL execution", True),
         LexSink("command_injection", _c(r"Runtime\.getRuntime\(\)\.exec\s*\(|new\s+ProcessBuilder\s*\("), "shell command"),
-        LexSink("code_injection", _c(r"ScriptEngine\w*\.eval\s*\(|\.eval\s*\(|GroovyShell\w*\.evaluate\s*\("), "dynamic code"),
+        LexSink("code_injection", _c(r"\.parseExpression\s*\(|ScriptEngine\w*\.eval\s*\(|\.eval\s*\(|GroovyShell\w*\.evaluate\s*\("), "dynamic code"),
         LexSink("path_traversal", _c(r"new\s+File(InputStream|OutputStream|Reader|Writer)?\s*\(|Paths\.get\s*\(|"
                                      r"Files\.(read\w*|write\w*|newInputStream|newOutputStream|delete\w*|copy|move)\s*\(|"
                                      r"new\s+FileSystemResource\s*\(|[cC]ontentResolver(?:\(\))?\.open\w+\s*\("), "file access"),
-        LexSink("ssrf", _c(r"new\s+URL\s*\(|URI\.create\s*\(|restTemplate\.\w+\s*\(|\.uri\s*\(|HttpRequest\.newBuilder\s*\(|"
+        LexSink("ssrf", _c(r"new\s+URL\s*\(|URI\.create\s*\(|restTemplate\.\w+\s*\(|\.uri\s*\(|\.(?:getForObject|getForEntity|postForObject|postForEntity|postForLocation)\s*\(|HttpRequest\.newBuilder\s*\(|"
                            r"new\s+HttpGet\s*\(|new\s+HttpPost\s*\("), "outbound HTTP request"),
         LexSink("xss", _c(r"getWriter\(\)\.(print|println|write|append)\s*\(|response\.getOutputStream\(\)\.(print|write)\s*\("),
                 "HTML response"),
@@ -363,7 +363,7 @@ RUBY = LangSpec(
 KOTLIN = LangSpec(
     sources=_c(r"\b(request|req)\.(getParameter|getParameterValues|getHeader|getCookies|getQueryString|getInputStream|getReader|"
                r"getRequestURI|getPathInfo|getParameterMap)\s*\(|\bcall\.(parameters|receive\w*|receiveText|receiveParameters)\b|"
-               r"\bcall\.request\.(queryParameters|headers|cookies|uri|path\(\))|\bcall\.receive<"
+               r"\bcall\.request\.(queryParameters|headers?|cookies|uri|path\(\))|\bcall\.receive<"
                # Android: data another app puts into the Intent that starts a component
                r"|\b(?:intent|getIntent\(\))\??\.(?:get(?:String|Int|Long|Boolean|Bundle|CharSequence|Parcelable|Serializable|StringArrayList)?Extras?|"
                r"getData|getDataString|extras|data|dataString)\b"),
@@ -372,24 +372,33 @@ KOTLIN = LangSpec(
                                     r"prepareStatement|queryForObject|queryForList|queryForMap|query|update|batchUpdate|exec|rawQuery|"
                                     r"execSQL|rawQueryWithFactory|compileStatement)\s*\("),
                 "SQL execution", True),
+        LexSink("sql_injection", _c(r"(?<![.\w])(?:exec|execute)\s*\("), "SQL execution (Exposed)", True,
+                needs_file=_c(r"org\.jetbrains\.exposed|exposed\.sql")),
         LexSink("command_injection", _c(r"Runtime\.getRuntime\(\)\.exec\s*\(|\bProcessBuilder\s*\("), "shell command"),
-        LexSink("code_injection", _c(r"ScriptEngine\w*\.eval\s*\(|\.eval\s*\(|GroovyShell\w*\.evaluate\s*\("), "dynamic code"),
+        LexSink("code_injection", _c(r"\.parseExpression\s*\(|ScriptEngine\w*\.eval\s*\(|\.eval\s*\(|GroovyShell\w*\.evaluate\s*\("), "dynamic code"),
         LexSink("path_traversal", _c(r"\bFile(InputStream|OutputStream|Reader|Writer)?\s*\(|Paths\.get\s*\(|"
                                      r"Files\.(read\w*|write\w*|newInputStream|newOutputStream|delete\w*|copy|move)\s*\(|"
                                      r"\bFileSystemResource\s*\(|[cC]ontentResolver(?:\(\))?\.open\w+\s*\("), "file access"),
         LexSink("ssrf", _c(r"\bURL\s*\(|URI\.create\s*\(|restTemplate\.\w+\s*\(|HttpRequest\.newBuilder\s*\(|\.url\s*\(|"
-                           r"\bclient\.(get|post|put|delete|request)\s*\(|webClient\.\w+\s*\("), "outbound HTTP request"),
+                           r"\bclient\.(get|post|put|delete|request)\s*\(|webClient\.\w+\s*\(|\.uri\s*\(|"
+                           r"\.(?:getForObject|getForEntity|postForObject|postForEntity|postForLocation|exchange)\s*\("), "outbound HTTP request"),
         LexSink("xss", _c(r"getWriter\(\)\.(print|println|write|append)\s*\(|"
-                          r"respondText\s*\([^)]*ContentType\.Text\.Html|\.respondHtml\s*\("), "HTML response"),
+                          r"respondText\s*\((?=[^\n]*ContentType\.Text\.Html)|\.respondHtml\s*\("), "HTML response"),
         LexSink("open_redirect", _c(r"sendRedirect\s*\(|\bRedirectView\s*\(|respondRedirect\s*\(|\"redirect:\s*(\"\s*\+|\$)"),
                 "redirect"),
-        LexSink("deserialization", _c(r"\.readObject\s*\(|\bYaml\s*\(\s*\)\s*\.load\s*\(|\.fromXML\s*\("), "deserialization"),
+        LexSink("deserialization", _c(r"\.readObject\s*\(|\bObjectInputStream\s*\(|\bYaml\s*\(\s*\)\s*\.load\s*\(|\.fromXML\s*\("), "deserialization"),
+        LexSink("xxe", _c(r"\.unmarshal\s*\(|\.createXML(?:Stream|Event)Reader\s*\(|\.newDocumentBuilder\s*\(\s*\)\s*\.parse\s*\(|"
+                          r"\b(?:builder|db|documentBuilder|saxParser|xmlReader)\.parse\s*\("), "XML parser",
+                needs_file=_c(r"DocumentBuilderFactory|XMLInputFactory|SAXParserFactory|JAXBContext|XMLReaderFactory")),
         LexSink("webview_injection", _c(r"\.(?:loadUrl|loadData|loadDataWithBaseURL|evaluateJavascript)\s*\("), "WebView load",
                 needs_file=_c(r"android\.webkit|WebView")),
         LexSink("intent_redirection", _c(r"\b(?:startActivity|startActivityForResult|startService|startForegroundService|sendBroadcast|"
                                          r"bindService)\s*\("), "component launch", needs_file=_c(r"android\.")),
         LexSink("mass_assignment", _c(r"(?i:\w*(?:repo|repository|dao|service|manager|store|session|entityManager|em))\.(?:save|saveAndFlush|saveAll|persist|merge|update|insert)\s*\("),
                 "entity persist"),
+        # Spring Data: any receiver (`accounts.save(account)`) once the file is a Spring/JPA one
+        LexSink("mass_assignment", _c(r"\b\w+\.(?:save|saveAndFlush|saveAll)\s*\("), "entity persist",
+                needs_file=_c(r"org\.springframework\.data|jakarta\.persistence|javax\.persistence|JpaRepository|CrudRepository|@RestController|@Controller")),
     ),
     sanitizers=(
         (_c(r"\.to(Int|Long|Double|Float|Short|Boolean|Byte)(OrNull)?\s*\(\s*\)|UUID\.fromString\s*\(|"
@@ -520,7 +529,7 @@ SWIFT = LangSpec(
     sinks=(
         LexSink("sql_injection", _c(r"\.(execute|query|prepare|run|executeQuery|scalar|exec)\s*\(|"
                                     r"(?<![.\w])sqlite3_(exec|prepare\w*)\s*\("), "SQL execution", True),
-        LexSink("sql_injection", _c(r"\\\(unsafeRaw:"), "unescaped SQL interpolation"),
+        LexSink("sql_injection", _c(r"\\\((?:unsafeRaw|raw):"), "unescaped SQL interpolation"),
         LexSink("command_injection", _c(r"(?<![.\w])(system|popen|posix_spawn\w*|execv\w*)\s*\(|"
                                         r"\bProcess\.(run|launchedProcess)\s*\("), "shell command"),
         LexSink("command_injection", _c(r"\.(launchPath|executableURL|arguments)\s*="), "process invocation",
@@ -538,6 +547,11 @@ SWIFT = LangSpec(
                                     r"UIApplication\.shared\.open\s*\("), "redirect"),
         LexSink("deserialization", _c(r"\bNSKeyedUnarchiver\.(unarchiveObject|unarchiveTopLevelObjectWithData)\w*\s*\("),
                 "deserialization"),
+        # an HTML string in a response body (Vapor): the file also sets an HTML content type
+        LexSink("xss", _c(r"\bbody\s*:\s*(?:\.init|Response\.Body)\s*\(\s*string\s*:"), "HTML response body",
+                needs_file=_c(r"contentType\s*=\s*\.html|text/html")),
+        # Fluent: the object decoded from the request is the object saved
+        LexSink("mass_assignment", _c(r"\.(?:save|create|update)\s*\(\s*on\s*:"), "model write", receiver=True),
     ),
     sanitizers=(
         (_c(_SWIFT_NUM), _NUM),
@@ -1169,6 +1183,10 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
         # assignment propagation
         am = spec.assign.match(_go_init(stmt) if sf.language == "go" else stmt)
         if am is not None and not is_func:
+            if _ALLOWLIST_PICK.match(re.sub(r"\s*(?://|#).*$", "", am.group(2)).strip().rstrip(";")):
+                env.pop(am.group(1).strip(), None)  # `if (x == "/a" || x == "/b") x else "/a"`: only literals can come out
+                am = None
+        if am is not None and not is_func:
             if sf.language in ("c", "c++"):
                 if _taint_in(am.group(2), spec, env) is not None and _unchecked_arith(am.group(2)):
                     arith_vars.add(am.group(1).strip())
@@ -1221,6 +1239,11 @@ _C_NAME = re.compile(r"[A-Za-z_][\w.>-]*")
 
 
 _C_MEMORY_CLASSES = frozenset({"buffer_overflow", "out_of_bounds", "integer_overflow", "format_string"})
+
+
+_ALLOWLIST_PICK = re.compile(
+    r"""(?:if\s*\(\s*|\(?\s*)(\w+)\s*(?:===?|==)\s*["'][^"']*["'](?:\s*\|\|\s*\1\s*(?:===?|==)\s*["'][^"']*["'])*\s*\)?\s*"""
+    r"""(?:\?\s*\1\s*:\s*|\1\s+else\s+)["'][^"']*["']$""")
 
 
 def _unchecked_arith(expr: str) -> bool:
@@ -1631,15 +1654,24 @@ def _mass_whole(sf: SourceFile, hay: str, env: dict[str, _Var]) -> bool:
                     and not re.match(r"\s*(?:const|let|var)\s*[\{\[]", code)):
                 return True
         return False
+    if lang == "swift":  # Vapor: `let user = try req.content.decode(User.self)` then `user.save(on: db)`
+        for v, ev in env.items():
+            dm = re.search(r"\.(?:content|query)\.decode\(\s*([A-Z]\w*)\.self", ev.code or "")
+            if dm and _bare_use(v, hay, lang) and not _MASS_DTO.search(dm.group(1)):
+                return True
+        return False
     if lang in ("java", "kotlin", "csharp"):
         first = hay.split(",")[0].strip(" )\t")
         m = re.fullmatch(r"(?:this\.)?(" + IDENT + r")", first)
         t = env.get(m.group(1)) if m else None
-        if t is None or not re.search(r"RequestBody|ModelAttribute|FromBody|FromForm|action parameter", t.origin):
+        if t is None or not re.search(r"RequestBody|ModelAttribute|FromBody|FromForm|action parameter|call\.receive", t.origin):
             return False
         if "[Bind(" in (t.code or ""):
             return False
         tm = re.search(r"([\w.]+(?:<[^>()]*>)?)\??\s+" + re.escape(m.group(1)) + r"\b" if m else "", t.code or "")
+        if lang == "kotlin" and m and (tm is None or tm.group(1) in ("val", "var")):
+            tm = re.search(r"\b" + re.escape(m.group(1)) + r"\s*:\s*([\w.]+(?:<[^>()]*>)?)", t.code or "") \
+                or re.search(r"receive<\s*([\w.]+)", t.code or "")
         if tm is None:
             return False
         typ = tm.group(1)
@@ -1659,6 +1691,9 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
             return True
         if sf.language == "ruby" and re.match(r"\s*\w+:\s", h):  # hash conditions are parameterised
             return True
+    if sk.vuln == "path_traversal" and sf.language in ("java", "kotlin") and hay.strip() \
+            and re.search(re.escape(hay.strip()) + r"\s*\)\s*\.\s*(?:name\b|getName\s*\(\s*\))", stmt):
+        return True  # `File(x).name` is the last path component: the parent directory is not reachable through it
     if sk.vuln == "sql_injection" and sf.language in ("java", "kotlin", "csharp"):
         # `signature.update(bytes)`, `digest.update(...)`, `mac.update(...)`: a crypto/checksum object, not a JDBC call
         rm = re.search(r"\b(\w+)\s*\.\s*update\s*\(", stmt)
@@ -1666,7 +1701,7 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
             return True
     if sk.vuln in ("path_traversal", "ssrf") and sf.language == "php" and re.fullmatch(r"\s*['\"]php://(?:input|stdin)['\"]\s*", hay):
         return True  # reading the request body is not a file path chosen by the client
-    if sk.vuln == "xxe" and sf.language == "java" and _xxe_hardened(sf.text):
+    if sk.vuln == "xxe" and sf.language in ("java", "kotlin", "scala") and _xxe_hardened(sf.text):
         return True
     if sk.vuln == "open_redirect" and sf.language == "ruby" and re.search(r"only_path:\s*true", stmt):
         return True

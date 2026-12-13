@@ -29,6 +29,8 @@ _DIRECT: dict[str, tuple[re.Pattern[str], ...]] = {
            re.compile(rf"\bchacha20poly1305\.New\w*\s*\(\s*\[\]byte\s*\(\s*{_Q}")),
     "php": (re.compile(rf"\bopenssl_(?:en|de)crypt\s*\([^,]+,[^,]+,\s*{_Q}"), re.compile(rf"\bhash_hmac\s*\([^,]+,[^,]+,\s*{_Q}")),
     "ruby": (re.compile(rf"\bOpenSSL::HMAC\.\w+\s*\([^,]+,\s*{_Q}"), re.compile(rf"\bcipher\.key\s*=\s*{_Q}")),
+    "swift": (re.compile(rf"\.hs(?:256|384|512)\s*\(\s*key\s*:\s*{_Q}"), re.compile(rf"\bSymmetricKey\s*\(\s*data\s*:\s*{_Q}"),
+              re.compile(rf"\bJWTSigner\.hs\d+\s*\(\s*key\s*:\s*{_Q}")),
     "rust": (re.compile(rf"\b(?:Hmac::<[^>]*>|Aes\d*(?:Gcm|Siv)?|ChaCha20(?:Poly1305)?|Key|SecretKey|Mac|Orion\w*)::(?:new_from_slice|from_slice|new)\s*\(\s*&?{_Q}"),
              re.compile(r"\b(?:Hmac::<[^>]*>|Aes\d*(?:Gcm)?|ChaCha20Poly1305)::(?:new_from_slice|from_slice|new)\s*\(\s*&?\[\s*\d")),
 }

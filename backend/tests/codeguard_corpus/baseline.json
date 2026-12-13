@@ -364,10 +364,11 @@
   "failed_engines": []
  },
  "ktorsamples": {
-  "total": 28,
+  "total": 29,
   "by_rule": {
    "CG-AND-001": 1,
    "CG-AND-002": 1,
+   "CG-API-002": 1,
    "CG-AUTHN-001": 14,
    "CG-AUTHZ-002": 3,
    "CG-CFG-023": 2,

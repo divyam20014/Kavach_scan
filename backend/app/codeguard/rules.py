@@ -218,16 +218,17 @@ RULES: tuple[Rule, ...] = (
          pattern=r"anyRequest\(\)\s*\.\s*permitAll\(\)|ignoring\(\)\s*\.\s*(antMatchers|requestMatchers)\(\s*\"/\*\*\"\s*\)"),
     Rule("CG-AUTH-008", "CSRF protection disabled",
          "Disabling CSRF defences on cookie-authenticated applications enables forged requests.",
-         "authentication", "medium", "potential", ("java", "python", "csharp", "javascript", "typescript"),
+         "authentication", "medium", "potential", ("java", "python", "csharp", "javascript", "typescript", "kotlin"),
          "regex", (352,), ("A01:2021-Broken Access Control",),
          "Keep CSRF protection enabled for browser sessions; disable only for stateless token APIs.",
          (_fx("A.java", "http.csrf().disable();\n", True),
+          _fx("A.kt", "http.csrf { it.disable() }\n", True),
           _fx("A.java", "http.csrf(Customizer.withDefaults());\n", False),
           _fx("v.py", "from django.views.decorators.csrf import csrf_exempt\n@csrf_exempt\ndef pay(request):\n    pass\n", True),
           _fx("A.cs", "[IgnoreAntiforgeryToken]\npublic IActionResult Pay() { return Ok(); }\n", True)),
          pattern=r"csrf\(\)\s*\.\s*disable\(\)|csrf\(\s*\w+\s*->\s*\w+\.disable\(\)\s*\)|"
                  r"csrf\(\s*AbstractHttpConfigurer::disable\s*\)|^\s*@csrf_exempt\b|\[IgnoreAntiforgeryToken\]|"
-                 r"WTF_CSRF_ENABLED\s*=\s*False"),
+                 r"WTF_CSRF_ENABLED\s*=\s*False|csrf\s*\{\s*it\.disable\(\)\s*\}"),
     # ---------------------------------------------------------------- injection / dangerous API
     Rule("CG-SAST-001", "Dynamic code evaluation with non-constant input",
          "eval/exec/Function on computed strings enables code injection if any part is attacker-influenced.",
@@ -386,17 +387,22 @@ RULES: tuple[Rule, ...] = (
                  r"allowedOrigins\(\s*\"\*\"\s*\).*allowCredentials\(\s*true"),
     Rule("CG-API-002", "CORS allows any origin",
          "Any website can read unauthenticated responses; verify nothing sensitive is exposed.",
-         "api_security", "low", "potential", ("python", "javascript", "typescript", "java", "csharp", "php", "rust"),
+         "api_security", "low", "potential", ("python", "javascript", "typescript", "java", "csharp", "php", "rust", "kotlin", "swift"),
          "regex", (942,), ("A05:2021-Security Misconfiguration",), "Restrict to the origins that need access.",
          (_fx("a.js", "app.use(cors());\n", True), _fx("a.js", "app.use(cors({ origin: 'https://a.example' }));\n", False),
           _fx("a.py", "CORSMiddleware, allow_origins=['*']\n", True),
           _fx("a.php", "header('Access-Control-Allow-Origin: *');\n", True),
           _fx("a.rs", "let cors = warp::cors().allow_any_origin();\n", True),
-          _fx("a.rs", "let cors = warp::cors().allow_origin(\"https://a.example\");\n", False)),
+          _fx("a.rs", "let cors = warp::cors().allow_origin(\"https://a.example\");\n", False),
+          _fx("a.kt", "install(CORS) {\n    anyHost()\n}\n", True),
+          _fx("a.kt", "@CrossOrigin(origins = [\"*\"])\nclass C\n", True),
+          _fx("a.swift", "CORSMiddleware(configuration: .init(allowedOrigin: .all, allowedMethods: [.GET]))\n", True),
+          _fx("a.kt", "install(CORS) {\n    allowHost(\"shop.example.com\")\n}\n", False)),
          pattern=r"(?<!:)\bcors\(\s*\)|allow_origins\s*=\s*\[\s*['\"]\*['\"]\s*\]|Access-Control-Allow-Origin['\"]?\s*[:,]\s*['\"]?\*|"
                  r"@CrossOrigin(\(\s*origins\s*=\s*\"\*\"\s*\))?\s*$|AllowAnyOrigin\(\)|"
                  r"\ballow_any_origin\(\)|AccessControlAllowOrigin::Any|CorsLayer::permissive\(\)|\ballow_origin\(\s*(?:tower_http::cors::)?Any\s*\)|"
-                 r"\ballow_origin\(\s*\"\*\"",
+                 r"\ballow_origin\(\s*\"\*\"|\banyHost\(\)|\ballowedOrigin\s*:\s*\.all\b|"
+                 r"@CrossOrigin\(\s*origins\s*=\s*\[\s*\"\*\"\s*\]",
          unless=r"allow_credentials\s*=\s*True|credentials\s*:\s*true|AllowCredentials"),
     Rule("CG-API-003", "Mass assignment: whole request body bound to a model",
          "Binding the raw request body to a persistent object lets clients set privileged fields.",
