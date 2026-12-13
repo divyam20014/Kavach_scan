@@ -1,0 +1,367 @@
+{
+ "_note": "Pinned corpora for the CodeGuard regression check (backend/scripts/codeguard_corpus_check.py). Commits are the abbreviated revisions the baseline was recorded at.",
+ "corpora": {
+  "axumrepo": {
+   "url": "https://github.com/tokio-rs/axum",
+   "commit": "7b4c83c96fd596f61ca787d0b64cc79b542b5b59",
+   "must_find": []
+  },
+  "brokencrystals": {
+   "url": "https://github.com/BrightSec/brokencrystals",
+   "commit": "1765acfddec1437f4f37c51469eba1b7d9a33ed5",
+   "must_find": [
+    {
+     "rule": "CG-LX-SSTI",
+     "path": "src/app.controller.ts"
+    },
+    {
+     "rule": "CG-JWT-001",
+     "path": "jwt.token.with.hmac.keys.processor.ts"
+    },
+    {
+     "rule": "CG-LX-CMDI",
+     "path": "src/app.service.ts"
+    },
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "src/products/products.service.ts"
+    },
+    {
+     "rule": "CG-LX-REDIR",
+     "path": "src/app.controller.ts"
+    }
+   ]
+  },
+  "cgilogin": {
+   "url": "https://github.com/r888800009/vulnerable-cgi-login-example",
+   "commit": "418af3e952f0b5b7fc7ca42756376af325aecfac",
+   "must_find": [
+    {
+     "rule": "CG-LX-BOF",
+     "path": "login.c"
+    }
+   ]
+  },
+  "djangonv": {
+   "url": "https://github.com/nVisium/django.nV",
+   "commit": "a48901f106da4888417339b7b44b8ed56b64c63f",
+   "must_find": []
+  },
+  "dvcsa": {
+   "url": "https://github.com/codeFather2/dvcsa",
+   "commit": "8d6d842f8532dd66b951e90f55f2dd53edb08ad8",
+   "must_find": []
+  },
+  "dvia": {
+   "url": "https://github.com/prateek147/DVIA",
+   "commit": "c40ec2b7707f562844946c127759422de9352005",
+   "must_find": []
+  },
+  "dviav2": {
+   "url": "https://github.com/prateek147/DVIA-v2",
+   "commit": "96466ab85569dbcd37c69b2d15d22ff666f57031",
+   "must_find": []
+  },
+  "dvnest": {
+   "url": "https://github.com/kbzowski/damn-vulnerable-nestjs",
+   "commit": "baf9e98921f51ca22d8fe756268bda0c4d20c1c1",
+   "must_find": [
+    {
+     "rule": "CG-NEST-001",
+     "path": "src/users/dto/user.dto.ts"
+    },
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "src/orders/orders.service.ts"
+    }
+   ]
+  },
+  "dvwa": {
+   "url": "https://github.com/digininja/DVWA",
+   "commit": "5c41a21910ff71d9aabfa356193c2fb9af035661",
+   "must_find": []
+  },
+  "dvws": {
+   "url": "https://github.com/snoopysecurity/damn-vulnerable-web-server",
+   "commit": "78ed7e49955b007d45896fd4e2c461f85f6a7d10",
+   "must_find": [
+    {
+     "rule": "CG-LX-BOF",
+     "path": "src/http/request.cpp"
+    }
+   ]
+  },
+  "goatlin": {
+   "url": "https://github.com/Checkmarx/Goatlin",
+   "commit": "dc62113b72c1868763578e279a2de0d2be94b3b0",
+   "must_find": []
+  },
+  "gotb": {
+   "url": "https://github.com/Contrast-Security-OSS/go-test-bench",
+   "commit": "92445700823205281369911a72b7127f18c8c9ed",
+   "must_find": []
+  },
+  "hellosl": {
+   "url": "https://github.com/ShiftLeftSecurity/HelloShiftLeft-Scala",
+   "commit": "ecaf9e9b2818582322bf7ef4912b23b0a3ff8022",
+   "must_find": [
+    {
+     "rule": "CG-LX-PATH",
+     "path": "CustomerController.scala"
+    },
+    {
+     "rule": "CG-LX-XPATHI",
+     "path": "CustomerController.scala"
+    },
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "CustomerController.scala"
+    }
+   ]
+  },
+  "httplib": {
+   "url": "https://github.com/yhirose/cpp-httplib",
+   "commit": "0625e7fd0e6c4d67f5daca872f5f6ae4779d39c5",
+   "must_find": []
+  },
+  "igoatswift": {
+   "url": "https://github.com/nstarke/iGoat-Swift",
+   "commit": "0639dff22a8f59ffa9ba650b85e303495d086ca8",
+   "must_find": []
+  },
+  "insecureshop": {
+   "url": "https://github.com/optiv/InsecureShop",
+   "commit": "b7db35458d67c0c5dde19c77c3cbce80adc2ab13",
+   "must_find": []
+  },
+  "juice-shop": {
+   "url": "https://github.com/juice-shop/juice-shop",
+   "commit": "9fdb1f8f09d13bf12b18219ace3d8f7c3d77222f",
+   "must_find": [
+    {
+     "rule": "CG-CRYPTO-010",
+     "path": "lib/insecurity.ts"
+    }
+   ]
+  },
+  "kpetclinic": {
+   "url": "https://github.com/secure-software-engineering/spring-petclinic-kotlin",
+   "commit": "3206fed5d8d827ffa85eb73d5e31a5136cf18519",
+   "must_find": []
+  },
+  "ktorsamples": {
+   "url": "https://github.com/ktorio/ktor-samples",
+   "commit": "17cc63e648867530a4646386b21ba6ea4e3f9a0c",
+   "must_find": []
+  },
+  "laravelctf": {
+   "url": "https://github.com/appelsiini/laravel-ctf-exercise",
+   "commit": "52a9505cb359078a02516beadccd097530d7c0d5",
+   "must_find": []
+  },
+  "mongoose": {
+   "url": "https://github.com/cesanta/mongoose",
+   "commit": "4e5b6a07988e5420adc1e987a6765a024613008e",
+   "must_find": []
+  },
+  "nodegoat": {
+   "url": "https://github.com/OWASP/NodeGoat",
+   "commit": "c5cb68a7084e4ae7dcc60e6a98768720a81841e8",
+   "must_find": [
+    {
+     "rule": "CG-LX-XSS",
+     "path": "app/views/memos.html"
+    },
+    {
+     "rule": "CG-LX-NOSQLI",
+     "path": "app/data/allocations-dao.js"
+    },
+    {
+     "rule": "CG-LX-SSRF",
+     "path": "app/routes/research.js"
+    }
+   ]
+  },
+  "playsamples": {
+   "url": "https://github.com/playframework/play-samples",
+   "commit": "71396bc12122832f52d3e0159e30fb528786ba18",
+   "must_find": []
+  },
+  "playwebgoat": {
+   "url": "https://github.com/playframework/play-webgoat",
+   "commit": "ac5783e50b313b9baf020a00ce26bf3f91c1df43",
+   "must_find": []
+  },
+  "pygoat": {
+   "url": "https://github.com/adeyosemanputra/pygoat",
+   "commit": "2aa4cc14f251e4a780e94e200aed6b36a5b15c21",
+   "must_find": []
+  },
+  "railsgoat": {
+   "url": "https://github.com/OWASP/railsgoat",
+   "commit": "f5951f13089d85c979de09e7da3c8c0fb982f94a",
+   "must_find": [
+    {
+     "rule": "CG-MASS-001",
+     "path": "app/controllers/users_controller.rb"
+    }
+   ]
+  },
+  "rb_ISEP_A3-vulnerable_dummy_website": {
+   "url": "https://github.com/rust-benchmark1/ISEP_A3-vulnerable_dummy_website",
+   "commit": "bbec1a4dd22be14588ce823dba204b68e262f3f5",
+   "must_find": []
+  },
+  "rb_Insecure-Password-Download": {
+   "url": "https://github.com/rust-benchmark1/Insecure-Password-Download",
+   "commit": "896cce4e206b96ff8d545c191a287e25f358a54e",
+   "must_find": []
+  },
+  "rb_app-pinger-vulnerable": {
+   "url": "https://github.com/rust-benchmark1/app-pinger-vulnerable",
+   "commit": "ac4be599ea5f547c47b7187fc668b8411cf5a581",
+   "must_find": [
+    {
+     "rule": "CG-LX-CMDI",
+     "path": "src/main.rs"
+    }
+   ]
+  },
+  "rb_dom_xss": {
+   "url": "https://github.com/rust-benchmark1/dom_xss",
+   "commit": "3078264a6b3199f919a7ff632320fe3cb6d5cb63",
+   "must_find": []
+  },
+  "rb_hikae-vulnerable-rust": {
+   "url": "https://github.com/rust-benchmark1/hikae-vulnerable-rust",
+   "commit": "d27f962cacf090a33753c622d2e0036fecb2cbd4",
+   "must_find": []
+  },
+  "rb_microbin": {
+   "url": "https://github.com/rust-benchmark1/microbin",
+   "commit": "34fa15496ec1625e0627ae1bbecd146f68b851ed",
+   "must_find": []
+  },
+  "rb_rust-vulnerable-apps": {
+   "url": "https://github.com/rust-benchmark1/rust-vulnerable-apps",
+   "commit": "5ab5da022f76c7bea7d9971ae5d3ac80e97e9bec",
+   "must_find": [
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "sqli_bad_009_sqlx"
+    },
+    {
+     "rule": "CG-LX-SSRF",
+     "path": "ssrf_002_bad_reqwest_client"
+    },
+    {
+     "rule": "CG-LX-XSS",
+     "path": "xss_001_bad_warp"
+    },
+    {
+     "rule": "CG-API-002",
+     "path": "cors_003_bad_axum_tower_http"
+    }
+   ]
+  },
+  "rb_sqli": {
+   "url": "https://github.com/rust-benchmark1/sqli",
+   "commit": "a841783eea01a66127954c2ffceb376283b13ada",
+   "must_find": []
+  },
+  "rb_vuln_rust_app": {
+   "url": "https://github.com/rust-benchmark1/vuln_rust_app",
+   "commit": "6835a90474a72db110fe0aee352b33e3f12e1ab7",
+   "must_find": []
+  },
+  "rb_vulnerable-rust-app": {
+   "url": "https://github.com/rust-benchmark1/vulnerable-rust-app",
+   "commit": "4ab3dccc4ecb7ee5e6cda99468424d6165e01745",
+   "must_find": []
+  },
+  "rustctf": {
+   "url": "https://github.com/poppyseedDev/appsec_ctf_playground",
+   "commit": "75be35873aee47923e4008ec6a5e69617353b587",
+   "must_find": []
+  },
+  "rustxpath": {
+   "url": "https://github.com/rust-benchmark1/xpath_injection",
+   "commit": "022e7fc315e3ddb4a6db380a689276adf4a59d11",
+   "must_find": [
+    {
+     "rule": "CG-LX-XPATHI",
+     "path": "src/main.rs"
+    }
+   ]
+  },
+  "rwaxum": {
+   "url": "https://github.com/launchbadge/realworld-axum-sqlx",
+   "commit": "f1b25654773228297e35c292f357d33b7121a101",
+   "must_find": []
+  },
+  "sbos": {
+   "url": "https://github.com/art049/simple-buffer-overflow-server",
+   "commit": "35264d4b18a5485547a3421ccd5492705eaf4dbe",
+   "must_find": [
+    {
+     "rule": "CG-LX-BOF",
+     "path": "main.c"
+    }
+   ]
+  },
+  "securebank": {
+   "url": "https://github.com/M-Abubakar24/SecureBank-OWASP-Vulnerability-Lab",
+   "commit": "03c7123c3d1849e5129b7ecf3dec762175939723",
+   "must_find": []
+  },
+  "swiftnv": {
+   "url": "https://github.com/NetSPI/Swift.nV",
+   "commit": "a76ecadf7fdb0b49e3c32d05bacbed36e1a7e090",
+   "must_find": []
+  },
+  "vaportemplate": {
+   "url": "https://github.com/vapor/template",
+   "commit": "cd62b4602b97b7c88649b9a46dcd690fb67f6ca9",
+   "must_find": []
+  },
+  "vcoreapp": {
+   "url": "https://github.com/zsusac/VulnerableCoreApp",
+   "commit": "1ae87f8648c71ae2dcf0eee3bd6cf3c7114e9e15",
+   "must_find": []
+  },
+  "vuldap": {
+   "url": "https://github.com/digininja/vuLnDAP",
+   "commit": "4bf0d0cfffd3424109126547505cb2e3ed5e2911",
+   "must_find": []
+  },
+  "vulnapi": {
+   "url": "https://github.com/vkj-007/vulnerable-api-lab",
+   "commit": "78d741a6077fbe8a5e2b80a9988968e29153ba86",
+   "must_find": []
+  },
+  "webgoat": {
+   "url": "https://github.com/WebGoat/WebGoat",
+   "commit": "7a3122451cabbddd1a424240642b2a708d363cfc",
+   "must_find": [
+    {
+     "rule": "CG-MASS-001",
+     "path": "lessons/idor/UserProfile.java"
+    },
+    {
+     "rule": "CG-MASS-001",
+     "path": "lessons/missingac/User.java"
+    }
+   ]
+  },
+  "webgoatnet": {
+   "url": "https://github.com/OWASP/WebGoat.NET",
+   "commit": "e9603b9d5f401a8894d786540998f28508849140",
+   "must_find": []
+  },
+  "zero2prod": {
+   "url": "https://github.com/LukeMathWalker/zero-to-production",
+   "commit": "970987c5f793af6fc8e557731c9bbb23b620451e",
+   "must_find": []
+  }
+ }
+}

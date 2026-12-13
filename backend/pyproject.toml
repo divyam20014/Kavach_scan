@@ -49,6 +49,7 @@ ignore = ["UP046", "UP047"]
 [tool.ruff.lint.per-file-ignores]
 "app/codeguard/**" = ["E501", "S101"]  # dense rule/pattern tables; wrapping them hurts readability
 "app/api/codeguard.py" = ["E501"]
+"scripts/codeguard_corpus_check.py" = ["E501"]  # long docstring and report lines
 "app/api/codeguard_report.py" = ["E501"]
 "app/api/codeguard_intel.py" = ["E501"]
 "app/codeguard/intel/dataflow.py" = ["E501", "S101", "B023"]  # emit() closure is only called inside the loop iteration that defines it

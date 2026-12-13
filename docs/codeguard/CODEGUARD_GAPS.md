@@ -76,9 +76,24 @@ guards, CORS) and Scala (Play, Ebean, XPath, helper functions that return reques
 4. 7z and rar uploads.
 5. Patches beyond the five existing fixers.
 6. Performance measurement on a genuinely idle host (earlier runs were taken with Docker Desktop, an editor and a browser open).
-7. A corpus-regression harness inside the repository: the validation scans and the Juice Shop injection key run from scratch
-   files outside the repo, so a regression is caught only when someone runs them. Turning the key and the per-corpus finding
-   counts into a CI check needs the corpora to be fetchable in CI.
+7. Corpus regression check in CI: the harness exists (section 6) but nothing runs it automatically, because the 49 corpora are
+   third-party clones (1.3 GB on disk, including the 49 corpora and their git metadata, shallow) that CI would have to fetch with `--fetch`; a scheduled job is the open item. The baseline
+   also stores counts only for the corpora present when it was recorded.
 8. A vulnerable Kotlin Spring/Ktor backend, a vulnerable Swift/Vapor server and an Objective-C server-side example for recall
    measurement; none was found.
 9. Validation of route reachability on further non-Express repositories (Rust, Scala, C/C++ route inventories are shallow).
+
+## 6. Corpus regression check (built 2026-12-13)
+
+`backend/scripts/codeguard_corpus_check.py` scans the pinned corpora with the full engine and compares the result with
+`backend/tests/codeguard_corpus/baseline.json` (findings in total and per rule, entry points, attack paths, failed engines, and
+the Juice Shop injection key, which must stay at 14 of 15). `manifest.json` pins each of the 49 corpora to a URL and a full commit
+and lists `must_find` items, known true positives that must never disappear (for example the NodeGoat memo stored XSS, the
+BrokenCrystals `none` validators, the RailsGoat `permit(:admin)`, the Rust XPath lab). Any difference is printed and the exit
+status is 1; `--update` accepts a deliberate change and refuses to while a `must_find` item is missing. `--fetch` clones missing
+corpora at the pinned commit (a shallow fetch; the code is never built or run). The check is opt-in: set `CODEGUARD_CORPORA` to
+the folder of corpora, otherwise the pytest wrapper is skipped. Run it before and after any change to a taint spec, a route
+reader or a rule.
+
+    python -I scripts/codeguard_corpus_check.py --corpora D:/corpora          # compare
+    python -I scripts/codeguard_corpus_check.py --corpora D:/corpora --update # accept
