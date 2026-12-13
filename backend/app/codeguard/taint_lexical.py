@@ -1418,7 +1418,20 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             # `.then((rows) => {` / `.forEach(function (x) {`: a closure passed to a call still sees the enclosing
             # function's variables, so taint is kept; the statement itself may hold a sink (`.find(q).then(...)`)
             is_func = False
-        if is_func:
+        go_local = False
+        if is_func and sf.language == "go" and env:
+            go_lit = _GO_LITERAL.match(stmt)
+            if go_lit and not _GO_HANDLER_PARAM.search(go_lit.group(2)):
+                # `fn(in, func(s string) {` / `go func() {` / `defer func() {`: an inline closure sees the enclosing function's
+                # variables; its string-like parameters carry the taint of the other arguments of the call it is passed to
+                go_local = True
+                carried = next(iter(_tainted_vars(go_lit.group(1), env).values()), None)
+                if carried is not None:
+                    for gp in _GO_STRINGY_PARAM.finditer(go_lit.group(2)):
+                        env[gp.group(1) or gp.group(2)] = carried
+        if is_func and go_local:
+            pass
+        elif is_func:
             if not (js and env and (_LOCAL_CLOSURE.match(stmt) or (spec.browser and _LOCAL_CLOSURE_ANY.match(stmt)))):  # a local `const f = () => {` still sees the enclosing scope
                 env = dict(ng.seeds) if ng is not None else {}
             guarded = {}
@@ -2498,6 +2511,9 @@ def _helper_rx(names: set[str]) -> re.Pattern[str]:
     return re.compile(r"\b(?:" + "|".join(re.escape(n) for n in sorted(names)) + r")\s*\(")
 
 
+_GO_LITERAL = re.compile(r"^(?!\s*func\b)(?!\s*(?:return|[A-Za-z_]\w*\s*:)\s*func\b)(.*?)\bfunc\s*\(([^()]*)\)", re.S)
+_GO_HANDLER_PARAM = re.compile(r"\*?\bhttp\.(?:Request|ResponseWriter)\b|\*\s*\w+\.(?:Context|Ctx|Request)\b|\bgin\.Context\b|\becho\.Context\b|\bfasthttp\.")
+_GO_STRINGY_PARAM = re.compile(r"\b([A-Za-z_]\w*)\s+(?:\[\])?(?:string|byte|any|interface\{\})\b|\b([A-Za-z_]\w*)\s+\.\.\.string\b")
 _GO_CLOSURE = re.compile(r"^\s*(?:(return)\s+|([A-Za-z_]\w*)\s*:\s*)func\s*\(")
 
 

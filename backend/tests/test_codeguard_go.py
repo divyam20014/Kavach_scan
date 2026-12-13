@@ -348,3 +348,58 @@ def test_go_functions_kept_in_a_slice_and_called_in_a_loop_are_followed(tmp_path
 def test_go_function_passed_as_argument_but_never_called_is_quiet(tmp_path: Path) -> None:
     code = CALLBACKS.replace("return h(in)", "return in").replace("for _, step := range pipeline {\n\t\tin = step(in)\n\t}\n", "")
     assert _call_lines(tmp_path, code) == set()
+
+
+INLINE = '''package app
+
+import (
+	"net/http"
+	"os/exec"
+)
+
+func each(items []string, fn func(string)) {
+	for _, it := range items {
+		fn(it)
+	}
+}
+
+func withInput(in string, fn func(string) string) string {
+	return fn(in)
+}
+
+func viaInlineClosure(w http.ResponseWriter, r *http.Request) {
+	in := r.URL.Query().Get("c")
+	out := withInput(in, func(s string) string {
+		o, _ := exec.Command("sh", "-c", s).Output()
+		return string(o)
+	})
+	w.Write([]byte(out))
+}
+
+func viaLoopClosure(w http.ResponseWriter, r *http.Request) {
+	parts := []string{r.URL.Query().Get("c")}
+	each(parts, func(p string) {
+		exec.Command("sh", "-c", p).Run()
+	})
+}
+
+func viaGoroutine(w http.ResponseWriter, r *http.Request) {
+	in := r.URL.Query().Get("c")
+	go func() {
+		exec.Command("sh", "-c", in).Run()
+	}()
+}
+
+func safe(w http.ResponseWriter, r *http.Request) {
+	each([]string{"a"}, func(p string) {
+		exec.Command("sh", "-c", p).Run()
+	})
+}
+'''
+
+
+def test_inline_closures_see_the_enclosing_taint_and_take_it_through_their_parameters(tmp_path: Path) -> None:
+    _write(tmp_path, "app.go", INLINE)
+    got = {f.line for f in analyze(build_inventory(tmp_path).files) if f.extra["vuln_class"] == "command_injection"}
+    assert got == {21, 30, 37}
+
