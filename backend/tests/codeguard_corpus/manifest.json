@@ -135,7 +135,20 @@
   "dvwa": {
    "url": "https://github.com/digininja/DVWA",
    "commit": "5c41a21910ff71d9aabfa356193c2fb9af035661",
-   "must_find": []
+   "must_find": [
+    {
+     "rule": "CG-AUTHN-001",
+     "path": "vulnerabilities/authbypass/get_user_data.php"
+    },
+    {
+     "rule": "CG-AUTHN-001",
+     "path": "setup.php"
+    },
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "vulnerabilities/sqli/source/low.php"
+    }
+   ]
   },
   "dvws": {
    "url": "https://github.com/snoopysecurity/damn-vulnerable-web-server",
@@ -247,7 +260,18 @@
   "laravelctf": {
    "url": "https://github.com/appelsiini/laravel-ctf-exercise",
    "commit": "52a9505cb359078a02516beadccd097530d7c0d5",
-   "must_find": []
+   "must_find": [
+    {
+     "rule": "CG-LX-XSS",
+     "path": "resources/views/home.blade.php",
+     "line": 38
+    },
+    {
+     "rule": "CG-LX-XSS",
+     "path": "resources/views/home.blade.php",
+     "line": 39
+    }
+   ]
   },
   "mongoose": {
    "url": "https://github.com/cesanta/mongoose",

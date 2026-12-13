@@ -324,7 +324,7 @@ def join_routes(sym: Symbols, endpoints: list[Endpoint], texts: dict[str, str]) 
     for r in roots:
         fn = sym.funcs[r.fid]
         text = texts.get(fn.path)
-        if _is_empty_synthetic(fn, lines_of.setdefault(fn.path, text.splitlines()) if text is not None else None):
+        if r.entry.framework != "php-script" and _is_empty_synthetic(fn, lines_of.setdefault(fn.path, text.splitlines()) if text is not None else None):
             unresolved.append(r.entry)
         else:
             joined.append(r)
@@ -535,6 +535,13 @@ def classify(findings: list[EngineFinding], sym: Symbols, res: Resolved, reaches
     root_fids = {r.fid for r in roots}
     by_path = {f.path: f for f in files}
     strong_dynamic = {p for p, ms in sym.dynamic.items() if {"reflection", "eval", "plugin-loading"} & set(ms)}
+    # script-per-URL PHP: a page is its own file, and the files it includes run as part of it
+    script_of: dict[str, tuple[Endpoint, bool]] = {}
+    for ep in endpoints:
+        if ep.framework == "php-script":
+            script_of.setdefault(ep.file, (ep, True))
+            for inc in ep.includes:
+                script_of.setdefault(inc, (ep, False))
     reg_at: dict[tuple[str, int], Endpoint] = {}
     for ep in endpoints:
         reg_at.setdefault((ep.file, ep.line), ep)
@@ -553,6 +560,17 @@ def classify(findings: list[EngineFinding], sym: Symbols, res: Resolved, reaches
         if sf is not None and sf.language not in supported_languages and fn is None:
             out.append(FindingReach(fp, "unknown", f"{sf.language or 'this file type'} is not covered by the call graph", source_to_sink=s2s))
             continue
+        hit_script = script_of.get(f.path)
+        if hit_script is not None and f.line:
+            sep, direct = hit_script
+            if direct and (fn is None or fn.name.startswith("<route")):
+                out.append(FindingReach(fp, "confirmed_reachable", "the file is a script requested directly by URL, so its top-level code runs on every request",
+                                        fn.qual if fn else "", _entry_dict(sep), exposure_of(sep), [], 0, 0, s2s))
+                continue
+            if not direct and fn is None:
+                out.append(FindingReach(fp, "potentially_reachable", f"file included by the page {sep.path}; the include may be conditional or chosen at run time",
+                                        "", _entry_dict(sep), exposure_of(sep), [], 0, 0, s2s))
+                continue
         if fn is None:
             reason = ("finding is not inside an analysed function (configuration, dependency, secret, module-level code or "
                       "unsupported language), so call-graph reachability does not apply")

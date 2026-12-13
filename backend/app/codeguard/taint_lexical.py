@@ -917,6 +917,7 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
     out: list[EngineFinding] = []
     writes: dict[str, dict[str, tuple[str, int]]] = {}
     js_idx = _JsStored()
+    blade_idx = _BladeIdx()
     inter = _Inter(_build_summaries(files, checkpoint), {f.path: f.text for f in files})
     helpers = _source_helpers(files)
     for sf in files:
@@ -928,7 +929,9 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
             spec = replace(spec, sources=re.compile(spec.sources.pattern + "|" + _helper_rx(helpers[sf.language]).pattern))
         out.extend(_analyze_file(sf, spec, inter=inter if inter.summaries else None,
                                  writes=writes.setdefault(sf.language, {}) if sf.language in _STORED_LANGS else None,
-                                 js_stored=js_idx if sf.language in _JS_LANGS and not spec.browser else None))
+                                 js_stored=js_idx if sf.language in _JS_LANGS and not spec.browser else None,
+                                 blade=blade_idx if sf.language == "php" else None))
+    out.extend(_blade_pass(files, blade_idx))
     js_fields = js_idx.fields(writes.get("javascript", {}), writes.get("typescript", {}))
     for lang in _JS_LANGS:
         writes[lang] = js_fields
@@ -1129,6 +1132,125 @@ def _template_stored(files: list[SourceFile], fields: dict[str, tuple[str, int]]
     return out
 
 
+class _BladeIdx:
+    """What PHP controllers hand to Blade views, and which model attributes they fill from the request."""
+
+    def __init__(self) -> None:
+        self.views: dict[str, dict[str, tuple[str, int, _Var]]] = {}  # view name -> variable -> (controller file, line, taint)
+        self.fields: dict[str, tuple[str, int]] = {}  # lower-cased attribute -> where the request fills it
+
+
+_PHP_VIEW = re.compile(r"(?<![\w$>:])(?:view|View::make)\s*\(")
+_PHP_WITH = re.compile(r"->\s*with\s*\(")
+_PHP_STORE = re.compile(r"(?:\b[A-Z]\w*::(?:create|forceCreate|updateOrCreate|firstOrCreate|insert)|->(?:update|fill|forceFill|create))\s*\(")
+
+
+def _php_array_pairs(expr: str) -> list[tuple[str, str]]:
+    """`['a' => $x, 'b' => $y->z]` -> [(a, $x), (b, $y->z)]."""
+    inner = expr.strip()
+    if inner.startswith("[") and inner.endswith("]"):
+        inner = inner[1:-1]
+    elif inner.lower().startswith("array(") and inner.endswith(")"):
+        inner = inner[6:-1]
+    out: list[tuple[str, str]] = []
+    for part in _split_top(inner):
+        km = re.match(r"""\s*['"]([\w-]+)['"]\s*=>\s*(.+)$""", part, re.S)
+        if km:
+            out.append((km.group(1), km.group(2).strip()))
+    return out
+
+
+def _php_note_blade(stmt: str, spec: LangSpec, env: dict[str, _Var], path: str, lineno: int, idx: _BladeIdx) -> None:
+    def tainted(expr: str) -> _Var | None:
+        v = _taint_in(expr, spec, env)
+        return v if v is not None and "xss" not in v.sanitized and not v.origin.startswith("stored field") else None
+
+    for vm in _PHP_VIEW.finditer(stmt):
+        args = _split_top(_first_arg(stmt, vm.end() - 1)[1])
+        nm = re.fullmatch(r"""\s*['"]([\w.\-/]+)['"]\s*""", args[0]) if args else None
+        if nm is None:
+            continue
+        name = nm.group(1)
+        vars_: list[tuple[str, str]] = []
+        if len(args) > 1:
+            if args[1].strip().startswith("compact"):
+                vars_ = [(n, f"${n}") for n in re.findall(r"""['"](\w+)['"]""", args[1])]
+            else:
+                vars_ = _php_array_pairs(args[1])
+        tail = stmt[vm.end():]
+        for wm in _PHP_WITH.finditer(tail):
+            wargs = _split_top(_first_arg(tail, wm.end() - 1)[1])
+            if len(wargs) >= 2 and (k := re.fullmatch(r"""\s*['"](\w+)['"]\s*""", wargs[0])):
+                vars_.append((k.group(1), wargs[1]))
+            elif wargs:
+                vars_.extend(_php_array_pairs(wargs[0]))
+        for var, expr in vars_:
+            tv = tainted(expr)
+            if tv is not None:
+                idx.views.setdefault(name, {}).setdefault(var, (path, lineno, tv))
+    for sm in _PHP_STORE.finditer(stmt):
+        args_text = _first_arg(stmt, sm.end() - 1)[1]
+        for key in re.findall(r"""->only\s*\(\s*\[([^\]]*)\]""", args_text):
+            for fld in re.findall(r"""['"](\w+)['"]""", key):
+                if tainted("$request->only") is not None or "$request" in args_text or "request(" in args_text:
+                    idx.fields.setdefault(fld.lower(), (path, lineno))
+        for fld, expr in _php_array_pairs(args_text):
+            if tainted(expr) is not None:
+                idx.fields.setdefault(fld.lower(), (path, lineno))
+    am = re.match(r"\s*\$\w+->(\w+)\s*=(?!=)\s*(.+?);?\s*$", stmt)
+    if am and tainted(am.group(2)) is not None and am.group(1) not in ("password",):
+        idx.fields.setdefault(am.group(1).lower(), (path, lineno))
+
+
+_BLADE_RAW = re.compile(r"\{!!\s*(.+?)\s*!!\}|<\?=\s*(.+?)\s*\?>")
+_BLADE_ESCAPED = re.compile(r"\{\{\s*(.+?)\s*\}\}")
+_BLADE_REQUEST = re.compile(r"\$_(?:GET|POST|REQUEST|COOKIE)\b|\$request->|\brequest\s*\(|\bRequest::(?:input|get|query)\b|\bold\s*\(|\bInput::get\b")
+_BLADE_DANGEROUS_ATTR = re.compile(r"""(?i)\bon\w+\s*=\s*(?:"[^"]*|'[^']*)$|\b(?:href|src|action|formaction|srcdoc)\s*=\s*["']\s*$""")
+
+
+def _blade_pass(files: list[SourceFile], idx: _BladeIdx) -> list[EngineFinding]:
+    """Blade views: raw output (`{!! !!}`, `<?= ?>`) of a value a controller passed in, of an attribute the request fills, or of the
+    request itself; and escaped output (`{{ }}`) where escaping is not enough (an event handler or the start of a URL attribute)."""
+    sk = LexSink("xss", re.compile("(?!)"), "unescaped Blade output")
+    out: list[EngineFinding] = []
+    for sf in files:
+        if sf.language != "php" or not sf.path.endswith(".blade.php"):
+            continue
+        vm = re.search(r"(?:^|/)views/(.+)\.blade\.php$", sf.path)
+        inputs = idx.views.get(vm.group(1).replace("/", ".") if vm else "", {})
+        for lineno, line in enumerate(sf.text.splitlines(), 1):
+            candidates: list[tuple[str, str, bool]] = []  # (expression, kind, raw)
+            for m in _BLADE_RAW.finditer(line):
+                candidates.append((m.group(1) or m.group(2), "raw", True))
+            for m in _BLADE_ESCAPED.finditer(line):
+                before = line[:m.start()]
+                if _BLADE_DANGEROUS_ATTR.search(before):
+                    candidates.append((m.group(1), "escaped output inside an event handler or URL attribute", False))
+            for expr, _kind, raw in candidates:
+                if re.search(r"\be\s*\(|\bhtmlspecialchars\s*\(|\bstrip_tags\s*\(|\bjson_encode\s*\(|Purifier|\bclean\s*\(", expr):
+                    continue
+                v = None
+                if _BLADE_REQUEST.search(expr):
+                    v = _Var(f"request input in the view ({expr[:40]})", lineno, frozenset(), line.strip())
+                else:
+                    for name in re.findall(r"\$(\w+)", expr):
+                        if name in inputs:
+                            cpath, cline, tv = inputs[name]
+                            v = _Var(f"{tv.origin} (passed to this view as ${name} at {cpath}:{cline})", cline, frozenset(), tv.code)
+                            break
+                    if v is None and raw:
+                        for fld in re.findall(r"->(\w+)", expr):
+                            if fld.lower() in idx.fields:
+                                fpath, fline = idx.fields[fld.lower()]
+                                v = _Var(f"stored field '{fld}' (filled from request data at {fpath}:{fline})", fline, frozenset(), "")
+                                break
+                if v is not None:
+                    f = _finding(sf, sk, v, lineno, line.strip())
+                    f.extra["source_kind"] = "stored" if v.origin.startswith("stored field") else "http"
+                    out.append(f)
+    return out
+
+
 def _stored_pass(files: list[SourceFile], spec: LangSpec, lang: str, writes: dict[str, tuple[str, int]],
                  checkpoint: Callable[[], None]) -> list[EngineFinding]:
     """Second pass: reads of the recorded fields are sources, reported as second-order (`stored`) findings."""
@@ -1183,7 +1305,8 @@ _LOCAL_CLOSURE = re.compile(r"^\s+(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?::[^=
 
 def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] = (),
                   inter: _Inter | None = None, writes: dict[str, tuple[str, int]] | None = None,
-                  file_text: str | None = None, js_stored: _JsStored | None = None, pad: int | None = None) -> list[EngineFinding]:
+                  file_text: str | None = None, js_stored: _JsStored | None = None, pad: int | None = None,
+                  blade: _BladeIdx | None = None) -> list[EngineFinding]:
     """Intraprocedural pass over one file.
 
     `seed_params` marks the first function's parameters tainted (used to build call summaries);
@@ -1267,6 +1390,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             rhs_taint = min(tainted_here.values(), key=lambda v: len(v.sanitized))
         if writes is not None and rhs_taint is not None and not is_func and not _TEST_FILE.search(sf.path):
             _note_writes(stmt, sf.language, spec, env, sf.path, lineno, writes)
+        if blade is not None and not is_func and not _TEST_FILE.search(sf.path):
+            _php_note_blade(stmt, spec, env, sf.path, lineno, blade)
         if js_stored is not None and writes is not None and not is_func and not _TEST_FILE.search(sf.path):
             _js_note_writes(stmt, spec, env, sf.path, lineno, js_stored, cur_func, cur_params, js_objs, writes)
         for sk in spec.sinks:

@@ -84,3 +84,4 @@ class Endpoint:
     authz: str  # role-check | ownership-check | none-detected
     params: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
+    includes: tuple[str, ...] = ()  # script-per-URL PHP: the repository files this page pulls in (not shown in the inventory)

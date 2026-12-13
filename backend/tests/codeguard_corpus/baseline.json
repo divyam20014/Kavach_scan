@@ -162,10 +162,11 @@
   "failed_engines": []
  },
  "dvwa": {
-  "total": 125,
+  "total": 135,
   "by_rule": {
    "CG-API-002": 2,
    "CG-AUTH-011": 3,
+   "CG-AUTHN-001": 10,
    "CG-CFG-003": 1,
    "CG-CFG-020": 1,
    "CG-CRYPTO-003": 1,
@@ -184,8 +185,8 @@
    "CG-SESS-001": 1,
    "CG-XSS-006": 1
   },
-  "entry_points": 0,
-  "attack_paths": 0,
+  "entry_points": 47,
+  "attack_paths": 73,
   "failed_engines": []
  },
  "dvws": {
@@ -276,8 +277,9 @@
   "failed_engines": []
  },
  "igoatswift": {
-  "total": 19,
+  "total": 23,
   "by_rule": {
+   "CG-AUTHN-001": 4,
    "CG-CFG-003": 2,
    "CG-DATA-001": 2,
    "CG-DATA-008": 1,
@@ -289,7 +291,7 @@
    "CG-SEC-014": 3,
    "CG-SEC-015": 1
   },
-  "entry_points": 0,
+  "entry_points": 4,
   "attack_paths": 0,
   "failed_engines": []
  },
@@ -389,11 +391,12 @@
   "failed_engines": []
  },
  "laravelctf": {
-  "total": 8,
+  "total": 10,
   "by_rule": {
    "CG-AUTHN-001": 4,
    "CG-CFG-003": 1,
    "CG-LX-SQLI": 1,
+   "CG-LX-XSS": 2,
    "CG-SAST-013": 2
   },
   "entry_points": 10,

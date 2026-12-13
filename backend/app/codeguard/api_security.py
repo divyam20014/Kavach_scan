@@ -76,6 +76,7 @@ class _Route:
     body: str = ""
     param_use: list[str] = field(default_factory=list)  # id params that reach a data-access call
     notes: list[str] = field(default_factory=list)
+    includes: list[str] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------------- helpers
@@ -942,6 +943,39 @@ def _session_enforced(body: str) -> str:
 
 
 
+_PHP_REQUEST = re.compile(r"\$_(GET|POST|REQUEST|COOKIE|FILES)\b|(php://input)\b|\$_SERVER\[\s*['\"](?:QUERY_STRING|REQUEST_URI|PATH_INFO)['\"]")
+_PHP_PARAM = re.compile(r"\$_(?:GET|POST|REQUEST|COOKIE)\s*\[\s*['\"](\w+)['\"]\s*\]")
+_PHP_INCLUDE = re.compile(r"\b(?:include|require)(?:_once)?\b\s*\(?\s*([^;]+?)\s*\)?\s*;")
+_PHP_NOT_A_PAGE = re.compile(r"(?i)(?:^|/)(?:vendor|tests?|spec|migrations?|database|config|configs?|cache|storage|node_modules|"
+                             r"lang|languages|locales?|\.git)/|(?:^|/)(?:composer|autoload|bootstrap|artisan)\.php$")
+_PHP_AUTH_GUARD = re.compile(
+    r"(?:isset|empty)\s*\(\s*\$_SESSION\s*\[[^\]]+\]\s*\)[^;]{0,200}?(?:header\s*\(\s*['\"]\s*location|die\s*\(|exit\b|wp_redirect)|"
+    r"!\s*(?:isset\s*\(\s*)?\$_SESSION\s*\[[^\]]+\]\s*\)?\s*\)\s*\{?\s*(?:header|die|exit)|"
+    r"\bdvwaPageStartup\s*\(\s*array\s*\(\s*['\"]authenticated|"
+    r"\b(?:require_login|requireLogin|check_login|checkLogin|is_logged_in|isLoggedIn|"
+    r"auth_check|authenticate|require_auth|ensure_logged_in|verify_session|session_check|protect_page|login_required|current_user_can|is_user_logged_in)\s*\(|"
+    r"\$_SERVER\s*\[\s*['\"]PHP_AUTH_USER['\"]\s*\]|"
+    r"\b(?:include|require)(?:_once)?\b[^;]*['\"][^'\"]*(?:auth|login_?check|check_?login|session|security|protect)[^'\"]*\.php['\"]")
+
+
+def _php_include_regex(expr: str) -> re.Pattern[str] | None:
+    """A path pattern for an `include`/`require` operand: literals stay, constants, variables and `{$x}` become `*`."""
+    parts: list[str] = []
+    for m in re.finditer(r"""(['"])((?:\\.|(?!\1).)*)\1|[^\s.'"()]+""", expr):
+        if m.group(1):
+            lit = re.sub(r"\{\$[^}]*\}|\$\w+", "*", m.group(2))
+            parts.append(lit)
+        else:
+            parts.append("*")
+    pat = "".join(parts)
+    pat = re.sub(r"\*+", "*", pat)
+    pat = re.sub(r"^(?:\*|\.{1,2}/|/)+", "", pat)
+    literal = pat.replace("*", "")
+    if len(literal) < 5 or not literal.strip("/."):
+        return None
+    return re.compile(r"(?:^|/)" + re.escape(pat).replace(r"\*", "[^/]*") + "$")
+
+
 class _LexAnalyzer:
     def __init__(self, files: list[SourceFile]) -> None:
         self.files = files
@@ -1029,6 +1063,7 @@ class _LexAnalyzer:
                 out.extend(self._cpp(sf))
             elif sf.language == "objective-c":
                 out.extend(self._objc(sf))
+        out.extend(self._php_scripts(framework_routes=any(r.framework in ("laravel", "symfony") for r in out)))
         return out
 
     def _objc(self, sf: SourceFile) -> list[_Route]:
@@ -2056,6 +2091,62 @@ class _LexAnalyzer:
             out.append(r)
         return out
 
+    def _php_scripts(self, framework_routes: bool) -> list[_Route]:
+        """Script-per-URL PHP (DVWA, legacy sites, WordPress-style plugins): every PHP file that reads the request is its own
+        URL. A file that other scripts `include` is part of the page that includes it, so the route is that page, with the
+        parameters and the authentication evidence of everything it pulls in (to three levels)."""
+        php = [f for f in self.files if f.language == "php" and not f.path.endswith(".blade.php")
+               and not _PHP_NOT_A_PAGE.search(f.path)]
+        if not php:
+            return []
+        by_path = {f.path: f for f in php}
+        reads = {f.path: _PHP_REQUEST.findall(f.text) for f in php}
+        includes: dict[str, set[str]] = {f.path: set() for f in php}
+        included_by: dict[str, set[str]] = {f.path: set() for f in php}
+        for f in php:
+            for m in _PHP_INCLUDE.finditer(f.text):
+                rx = _php_include_regex(m.group(1))
+                if rx is None:
+                    continue
+                for other in php:
+                    if other.path != f.path and rx.search(other.path):
+                        includes[f.path].add(other.path)
+                        included_by[other.path].add(f.path)
+
+        def pulled(path: str, depth: int = 3, seen: frozenset[str] = frozenset()) -> list[str]:
+            out_: list[str] = []
+            for inc in sorted(includes.get(path, ())):
+                if inc not in seen:
+                    out_.append(inc)
+                    if depth > 1:
+                        out_.extend(pulled(inc, depth - 1, seen | {path, inc}))
+            return out_
+
+        routes: list[_Route] = []
+        for f in php:
+            parts = [f.path, *pulled(f.path)]
+            read_any = any(reads.get(p_) for p_ in parts)
+            if not read_any:
+                continue
+            if included_by[f.path] and reads.get(f.path):
+                continue  # part of a page that includes it: the includer is the URL
+            if framework_routes and (re.match(r"(?:app|routes|database|bootstrap|config|storage|resources|tests?)/", f.path)
+                                     or f.path in ("server.php", "public/index.php")):
+                continue  # framework internals and the front controller: the framework's own routes are the URLs
+            body = "\n".join(by_path[p_].text[:60_000] for p_ in parts)
+            params = sorted({m for p_ in parts for m in _PHP_PARAM.findall(by_path[p_].text)})
+            methods = {"GET" if k in ("GET",) else "POST" if k in ("POST", "FILES", "input") else "ANY" for p_ in parts for k in reads.get(p_, [])}
+            method = methods.pop() if len(methods) == 1 else "ANY"
+            r = _Route(method, "/" + f.path, "php-script", f.path, 1, f.path, params=list(params))
+            self._body_evidence(r, body)
+            r.includes = [p_ for p_ in parts if p_ != f.path]
+            head = "\n".join(by_path[p_].text for p_ in parts)
+            guard = _PHP_AUTH_GUARD.search(head)
+            if guard:
+                r.auth_evidence.append(f"script guards itself: {guard.group(0).strip()[:60]}")
+            routes.append(r)
+        return routes
+
     def _cpp_dispatch(self, sf: SourceFile) -> list[_Route]:
         """A hand-written server: `if (strcmp(req.clean_path, "/status") == 0) handlers::status(...)` chains and
         route tables (`{"/admin/upload_file", handlers::upload_file}`), with the auth call that guards the block."""
@@ -2329,7 +2420,7 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
         if AUTH_ENDPOINT.search(r.path) and "rate-limited" not in notes:
             notes.append("auth endpoint: verify brute-force protection")
         endpoints.append(Endpoint(r.method, r.path, r.framework, r.file, r.line, r.handler, auth, evidence, authz,
-                                  tuple(r.params), tuple(notes)))
+                                  tuple(r.params), tuple(notes), tuple(r.includes)))
         if _DEMO_CODE.search(r.file):
             continue  # a missing guard in a sample server is the sample's point, not the project's exposure
         findings.extend(_endpoint_findings(r, auth, evidence, authz))
