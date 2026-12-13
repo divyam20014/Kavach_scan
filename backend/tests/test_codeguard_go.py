@@ -403,3 +403,61 @@ def test_inline_closures_see_the_enclosing_taint_and_take_it_through_their_param
     got = {f.line for f in analyze(build_inventory(tmp_path).files) if f.extra["vuln_class"] == "command_injection"}
     assert got == {21, 30, 37}
 
+
+STRUCT_ROUTES = '''package app
+
+import (
+	"net/http"
+	"github.com/go-chi/chi/v5"
+)
+
+type Handlers struct {
+	Admin func(w http.ResponseWriter, r *http.Request)
+	Open  http.HandlerFunc
+}
+
+func NewHandlers() *Handlers {
+	return &Handlers{Admin: adminHandler, Open: func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("open"))
+	}}
+}
+
+func adminHandler(w http.ResponseWriter, r *http.Request) {
+	user := r.Context().Value("user")
+	if user == nil {
+		http.Error(w, "no", 401)
+		return
+	}
+	w.Write([]byte("admin"))
+}
+
+var table = []struct {
+	Method  string
+	Path    string
+	Handler http.HandlerFunc
+}{
+	{"GET", "/t/status", adminHandler},
+	{Method: "POST", Path: "/t/update", Handler: adminHandler},
+}
+
+func routes(r chi.Router, h *Handlers) {
+	r.Get("/admin", h.Admin)
+	r.Get("/open", h.Open)
+	for _, e := range table {
+		r.HandleFunc(e.Path, e.Handler)
+	}
+}
+'''
+
+
+def test_handlers_held_in_struct_fields_and_route_tables_are_joined_to_routes(tmp_path: Path) -> None:
+    from app.codeguard import api_security
+    _write(tmp_path, "app.go", STRUCT_ROUTES)
+    eps, _ = api_security.analyze(build_inventory(tmp_path).files)
+    got = {(e.method, e.path): e.handler for e in eps}
+    assert got[("GET", "/admin")].startswith("adminHandler (app.go:")
+    assert got[("GET", "/open")].startswith("Open (closure at app.go:")
+    assert got[("GET", "/t/status")].startswith("adminHandler")
+    assert got[("POST", "/t/update")].startswith("adminHandler")
+    assert not [e for e in eps if "not found" in " ".join(e.notes)]
+

@@ -697,6 +697,9 @@ _MIN_API = re.compile(r"\.Map(?P<m>Get|Post|Put|Patch|Delete)\(\s*\"(?P<p>[^\"]*
 _LARAVEL = re.compile(r"Route::(?P<m>get|post|put|patch|delete|any|resource|apiResource)\(\s*['\"](?P<p>[^'\"]*)['\"]")
 _GO_ROUTE = re.compile(
     r"""(?P<v>\w+)\.(?P<m>GET|POST|PUT|PATCH|DELETE|Get|Post|Put|Patch|Delete|Any|Handle|HandleFunc)\(\s*"(?P<p>[^"]*)"\s*(?P<rest>,.*)?\)""")
+_GO_TABLE_CALL = re.compile(
+    r"(\w+)\.(Handle|HandleFunc|Get|Post|Put|Patch|Delete|Any|GET|POST|PUT|PATCH|DELETE)\(\s*(\w+)\.(\w+)\s*,\s*(\w+)\.(\w+)\s*\)")
+_GO_KEYED = re.compile(r'\b(\w+)\s*:\s*(?:"([^"]*)"|([A-Za-z_][\w.]*))')
 _GO_AUTH = re.compile(r"(?i)auth|jwt|token|session|login|bearer|basicauth|apikey|oauth|requireuser|protected")
 _GO_ROLE = re.compile(r"(?i)admin|role|permission|rbac|casbin|policy|scope")
 _RAILS_AUTH = re.compile(
@@ -1795,8 +1798,9 @@ class _LexAnalyzer:
         def info(var: str) -> dict[str, Any]:
             return groups.setdefault(var, {"prefix": "", "auth": [], "role": ""})
 
-        for i, line in enumerate(lines):
-            st = re.sub(r"\s//.*$", "", line).strip()
+        table_calls = self._go_table_routes(lines)
+        stmts = [(i, st) for i, line in enumerate(lines) for st in table_calls.get(i, [re.sub(r"\s//.*$", "", line).strip()])]
+        for i, st in stmts:
             gm = re.match(r"(\w+)\s*:?=\s*(\w+)\.(?:Group|PathPrefix|Subrouter)\(\s*\"([^\"]*)\"\s*(?:,(.*))?\)", st)
             if gm:
                 new, parent, prefix, rest = gm.groups()
@@ -1852,16 +1856,9 @@ class _LexAnalyzer:
                 r.notes.append("rate-limited")
             body = ""
             short = handler_name.split("(")[0].split(".")[-1]
-            if short:
-                for f in self.files:
-                    if f.language != "go":
-                        continue
-                    fl = f.text.splitlines()
-                    di = next((k for k, ln in enumerate(fl) if re.match(rf"func\s+(?:\([^)]*\)\s*)?{re.escape(short)}\s*\(", ln)), None)
-                    if di is not None:
-                        body = _brace_region(fl, di)
-                        r.handler = f"{short} ({f.path}:{di + 1})"
-                        break
+            found = self._go_handler(short) if short else None
+            if found is not None:
+                body, r.handler = found
             if not body:
                 inline = re.search(r"func\s*\(", rest)
                 if inline:
@@ -1879,6 +1876,85 @@ class _LexAnalyzer:
                 r.notes.append("mass-assignment-pattern")
             out.append(r)
         return out
+
+    def _go_table_routes(self, lines: list[str]) -> dict[int, list[str]]:
+        """Route tables: `for _, e := range routes { r.HandleFunc(e.Path, e.Handler) }` over a slice literal whose entries
+        hold the path, optionally the verb, and the handler (`{"/run", runHandler}` or `{Path: "/run", Handler: runHandler}`).
+        Returns, for the line of the registering call, one synthetic registration statement per table entry."""
+        out: dict[int, list[str]] = {}
+        for i, line in enumerate(lines):
+            cm = _GO_TABLE_CALL.search(line)
+            if cm is None or cm.group(3) != cm.group(5):
+                continue
+            var, loopvar, path_field, handler_field = cm.group(1), cm.group(3), cm.group(4), cm.group(6)
+            table = ""
+            for k in range(i - 1, max(i - 12, -1), -1):
+                lm = re.search(rf"\bfor\s+(?:\w+\s*,\s*)?{re.escape(loopvar)}\s*:?=\s*range\s+([\w.]+)", lines[k])
+                if lm:
+                    table = lm.group(1).split(".")[-1]
+                    break
+            if not table:
+                continue
+            for entry in self._go_table_entries(table):
+                path, verb, handler = entry.get(path_field) or entry.get("#path"), entry.get("Method") or entry.get("#method"), \
+                    entry.get(handler_field) or entry.get("#handler")
+                if not (path and handler):
+                    continue
+                call = verb.title() if verb and verb.upper() in ("GET", "POST", "PUT", "PATCH", "DELETE") else "HandleFunc"
+                out.setdefault(i, []).append(f'{var}.{call}("{path}", {handler})')
+        return out
+
+    def _go_table_entries(self, table: str) -> list[dict[str, str]]:
+        for f in self.files:
+            if f.language != "go":
+                continue
+            fl = f.text.splitlines()
+            start = next((k for k, ln in enumerate(fl) if re.match(rf"\s*(?:var\s+)?{re.escape(table)}\s*(?::=|=)\s*\[\][^{{]*\{{\s*$", ln)), None)
+            if start is None:
+                continue
+            entries: list[dict[str, str]] = []
+            for ln in _brace_region(fl, start).splitlines()[1:]:
+                em = re.match(r"\s*(?:\w+\s*)?\{(.*)\}\s*,?\s*$", ln)
+                if em is None:
+                    continue
+                body = em.group(1)
+                entry = {m.group(1): (m.group(2) or m.group(3) or "").strip('"') for m in _GO_KEYED.finditer(body)}
+                if not entry:
+                    strings = re.findall(r'"([^"]*)"', body)
+                    rest = re.sub(r'"[^"]*"', "", body)
+                    idents = [x for x in re.findall(r"[A-Za-z_][\w.]*", rest) if x not in ("nil", "true", "false")]
+                    entry["#path"] = next((s for s in strings if s.startswith("/")), "")
+                    entry["#method"] = next((s for s in strings if s.upper() in ("GET", "POST", "PUT", "PATCH", "DELETE")), "")
+                    entry["#handler"] = idents[-1] if idents else ""
+                entries.append(entry)
+            return entries
+        return []
+
+    def _go_handler(self, name: str, depth: int = 0) -> tuple[str, str] | None:
+        """(body, label) of the Go function a route registers under `name`: a function or method of that name, or, when
+        `name` is a struct field that holds a function (`Handlers{Run: runHandler}`, `h.Run = runHandler`,
+        `Admin: func(w, r) {...}`), the function or closure the field is given."""
+        go_files = [f for f in self.files if f.language == "go"]
+        for f in go_files:
+            fl = f.text.splitlines()
+            di = next((k for k, ln in enumerate(fl) if re.match(rf"func\s+(?:\([^)]*\)\s*)?{re.escape(name)}\s*\(", ln)), None)
+            if di is not None:
+                return _brace_region(fl, di), f"{name} ({f.path}:{di + 1})"
+        if depth:
+            return None
+        field_rx = re.compile(rf"(?:^|[\s,{{(])(?:\w+\.)?{re.escape(name)}\s*(?::|=(?!=))\s*(func\s*\(|[A-Za-z_][\w.]*)")
+        for f in go_files:
+            fl = f.text.splitlines()
+            for k, ln in enumerate(fl):
+                m = field_rx.search(ln)
+                if m is None or ln.lstrip().startswith("//"):
+                    continue
+                if m.group(1).startswith("func"):
+                    return _brace_region(fl, k), f"{name} (closure at {f.path}:{k + 1})"
+                target = m.group(1).split(".")[-1]
+                if target != name and target not in ("nil", "true", "false"):
+                    return self._go_handler(target, depth + 1)
+        return None
 
     def _rust_handler(self, r: _Route, name: str) -> None:
         """Attach the handler body and extractor/guard evidence from the function `name`."""
