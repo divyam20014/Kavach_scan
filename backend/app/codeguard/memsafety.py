@@ -112,10 +112,69 @@ def _assigned(stmt: str, name: str) -> bool:
                 or re.search(rf"(?<![\w.>]){n}\s*=(?!=)\s*(?:\(\s*[\w\s*]+\)\s*)?(?:m|c|re)alloc\s*\(", stmt))
 
 
-def analyze(files: list[SourceFile]) -> list[EngineFinding]:
-    out: list[EngineFinding] = []
+def _signature(head: str) -> tuple[str, list[str]] | None:
+    """Function name and parameter names from a definition head such as `static void destroy(struct node *n, int force)`."""
+    m = re.search(r"([A-Za-z_~][\w:~]*)\s*\(([^;{}]*)\)\s*(?:const\s*)?(?:noexcept\s*)?(?:->\s*[\w:<>*&\s]+)?$", head.strip())
+    if not m:
+        return None
+    names = []
+    for part in m.group(2).split(","):
+        toks = re.findall(r"[A-Za-z_]\w*", re.sub(r"=.*$", "", part))
+        names.append(toks[-1] if toks and len(toks) > 1 else "")
+    return m.group(1).split("::")[-1], names
+
+
+def _collect_frees(files: list[SourceFile]) -> dict[str, set[int]]:
+    """Functions that release one of their own parameters on every path through the body's top level
+    (`void destroy(struct node *n) { free(n->name); free(n); }`): a call to one releases that argument."""
+    found: dict[str, set[int]] = {}
+    seen: dict[str, int] = {}
     for sf in files:
         if sf.language not in ("c", "c++") or not re.search(r"\b(?:free|delete)\b", sf.text):
+            continue
+        stmts = _statements(sf.text)
+        depth, current = 0, None
+        for k, (_line, st) in enumerate(stmts):
+            if st == "{":
+                prev = stmts[k - 1][1] if k else ""
+                if depth == 0 and current is None and _FUNC.match(prev + " {") and not prev.endswith(";") and (sig := _signature(prev)):
+                    current = sig
+                    seen[sig[0]] = seen.get(sig[0], 0) + 1
+                depth += 1
+                continue
+            if st == "}":
+                depth -= 1
+                if depth <= 0:
+                    current, depth = None, 0
+                continue
+            if current is not None and depth == 1 and (fm := _FREE.match(st)) and fm.group(1) in current[1]:
+                found.setdefault(current[0], set()).add(current[1].index(fm.group(1)))
+    return {name: idx for name, idx in found.items() if seen.get(name) == 1 and name not in ("free", "delete")}
+
+
+def _call_frees(st: str, frees: dict[str, set[int]]) -> list[str]:
+    """Pointers released by a call to a function that frees its parameter."""
+    out: list[str] = []
+    if len(st) > 1500 or not any(name in st for name in frees):
+        return out  # nothing to look for, or a macro table rather than a statement
+    for cm in re.finditer(r"(?<![\w.>])([A-Za-z_]\w*)\s*\(([^;]*)\)", st):
+        idxs = frees.get(cm.group(1))
+        if not idxs:
+            continue
+        args = [a.strip() for a in cm.group(2).split(",")]
+        for i in idxs:
+            if i < len(args):
+                am = re.fullmatch(r"(?:\(\s*[\w\s*]+\)\s*)?&?\s*([A-Za-z_]\w*(?:(?:\.|->)\w+)*)", args[i])
+                if am:
+                    out.append(am.group(1))
+    return out
+
+
+def analyze(files: list[SourceFile]) -> list[EngineFinding]:
+    out: list[EngineFinding] = []
+    frees = _collect_frees(files)
+    for sf in files:
+        if sf.language not in ("c", "c++") or not re.search(r"\b(?:free|delete)\b|" + "|".join(map(re.escape, frees)) if frees else r"\b(?:free|delete)\b", sf.text):
             continue
         stmts = _statements(sf.text)
         in_func = False
@@ -157,7 +216,15 @@ def analyze(files: list[SourceFile]) -> list[EngineFinding]:
                     out.append(_finding(sf, line, st, name, freed[name][0], "CG-MEM-002", "double free"))
                 freed[name] = (line, depth, False)
                 continue
+            for released in _call_frees(st, frees):
+                if released in freed and (released, line) not in reported:
+                    reported.add((released, line))
+                    out.append(_finding(sf, line, st, released, freed[released][0], "CG-MEM-002", "double free"))
+                elif released not in freed:
+                    freed[released] = (line, depth, False)
             for name in list(freed):
+                if freed[name][0] == line:
+                    continue  # released by this very statement
                 if _assigned(st, name):
                     del freed[name]
                     continue

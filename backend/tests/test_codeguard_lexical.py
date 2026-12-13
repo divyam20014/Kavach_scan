@@ -103,9 +103,20 @@ JS_POS = [
     ("a.ts", "xpath_injection", "import xpath from 'xpath'\nfunction q (req: Request, res: Response) {\n  return xpath.select(req.query.xpath, doc)\n}\n"),
     ("a.ts", "sql_injection", "function s (req: Request, res: Response) {\n  const q = `\n    select * from p\n    where n like '%${req.query.name}%'\n  `\n"
                               "  return em.getConnection().execute<Product[]>(q)\n}\n"),
+    ("a.js", "prototype_pollution", "const _ = require('lodash')\nfunction upd (req, res) {\n  _.merge(settings, req.body)\n}\n"),
+    ("a.js", "prototype_pollution", "function setPath (req, res) {\n  const a = req.body.a\n  const b = req.body.b\n  config[a][b] = req.body.v\n}\n"),
+    ("a.js", "regex_dos", "function find (req, res) {\n  const re = new RegExp(req.query.q, 'i')\n  return items.filter(i => re.test(i.name))\n}\n"),
+    ("a.js", "regex_dos", "function find (req, res) {\n  return names.filter(n => n.match(req.query.q))\n}\n"),
+    ("a.js", "email_injection", "function send (req, res) {\n  let raw = ''\n  raw += `Subject: ${req.query.subject}\\n`\n  return transport.sendRaw(raw)\n}\n"),
+    ("a.js", "email_injection", "const nodemailer = require('nodemailer')\nfunction send (req, res) {\n  transporter.sendMail({ to: req.body.to, subject: 'Hi', text: 'x' })\n}\n"),
     ("a.ts", "xxe", "function upload ({ file }: Request, res: Response) {\n  const doc = libxml.parseXml(file.buffer.toString(), { noent: true })\n}\n"),
 ]
 JS_NEG = [
+    ("a.js", "function upd (req, res) {\n  for (const key of Object.keys(req.body)) {\n    if (key === '__proto__' || key === 'constructor') continue\n    _.set(settings, key, req.body[key])\n  }\n}\n"),
+    ("a.js", "function find (req, res) {\n  const re = new RegExp(escapeRegExp(req.query.q), 'i')\n  return items.filter(i => re.test(i.name))\n}\n"),
+    ("a.js", "function send (req, res) {\n  const subject = req.query.subject.replace(/[\\r\\n]+/g, ' ')\n  let raw = `Subject: ${subject}\\n`\n  return transport.sendRaw(raw)\n}\n"),
+    ("a.js", "function g (req, res) {\n  const m = {}\n  m[1][2] = req.body.v\n  data['a']['b'] = 1\n}\n"),
+
     ("a.ts", "class A {\n  @Get(':id')\n  async one (@Param('id') id: string) {\n    return this.usersService.findOne(id)\n  }\n}\n"),
     ("a.ts", "import { spawn } from 'child_process'\nfunction run (req: Request, res: Response) {\n  spawn('ls', [req.query.dir])\n}\n"),
 

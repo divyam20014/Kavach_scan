@@ -366,5 +366,29 @@ MORE_RULES: tuple[Rule, ...] = (
          (_fx("serializers.py", "class Meta:\n    model = User\n    fields = '__all__'\n", True),
           _fx("serializers.py", "class Meta:\n    model = User\n    fields = ('username', 'email')\n", False)),
          pattern=r"""^\s*fields\s*=\s*['"]__all__['"]""", unless=r"read_only_fields"),
+    Rule("CG-INJ-004", "Key-path parser walks request keys into nested objects",
+         "A parser that splits a request key (a[b][c], a.b.c) and walks `cur = cur[key]` down an object creates the path as it "
+         "goes; a key of __proto__ (or constructor.prototype) then writes to Object.prototype, which every object inherits.",
+         "injection", "high", "needs_review", ("javascript", "typescript"), "regex", (1321,), _A08,
+         "Skip the keys __proto__, constructor and prototype, or build the target with Object.create(null) / a Map; prefer a "
+         "maintained parser (qs 6.x) that blocks them.",
+         (_fx("a.js", "function parse(q) {\n  const keys = q.split('][');\n  let cur = obj;\n  for (const k of keys) {\n    cur = cur[k];\n  }\n}\n", True),
+          _fx("a.js", "function parse(q) {\n  const keys = q.split('][');\n  let cur = obj;\n  for (const k of keys) {\n    if (k === '__proto__') continue;\n    cur = cur[k];\n  }\n}\n", False),
+          _fx("a.js", "function f(items) {\n  let node = root;\n  node = node[0];\n}\n", False)),
+         pattern=r"(\b[A-Za-z_$][\w$]*)\s*=\s*\1\s*\[\s*[A-Za-z_$][\w$.]*\s*(?:\+\+)?\s*\]",
+         require_file=r"\.split\(\s*['\"](?:\]\[|\.|\[|\])['\"]\s*\)", unless_file=r"__proto__|Object\.create\(\s*null\s*\)|new Map"),
+    Rule("CG-DOS-002", "Regular expression with a catastrophic backtracking shape",
+         "A group that repeats something which itself repeats ((a+)+, (.*)*, (\\w+\\s?)*) takes exponential time on input that almost "
+         "matches, so one long request can pin a CPU core.",
+         "availability", "medium", "needs_review", ("python", "javascript", "typescript", "java", "csharp", "php", "ruby"),
+         "regex", (1333, 400), _A05,
+         "Rewrite the pattern without nested quantifiers (make the inner part possessive/atomic, or anchor it), bound the input "
+         "length, or use a linear-time engine such as RE2.",
+         (_fx("a.js", "const re = /^(\\w+\\s?)*$/;\n", True),
+          _fx("a.py", "pat = re.compile(r'^(a+)+$')\n", True),
+          _fx("a.js", "const re = /^(\\w+)\\s?$/;\n", False),
+          _fx("a.js", "const half = (width + gap) * 2 / count;\n", False)),
+         pattern=r"""(?:/[^/\n*][^/\n]*\((?:[^()\\/\n]|\\.)*[+*](?:[^()\\/\n]|\\.)*\)[+*{][^/\n]*/[gimsuy]*(?=[\s.,;)\]]|$)|"""
+                 r"""(?:re\.\w+|RegExp|Pattern\.compile|new\s+Regex|Regexp\.new|preg_\w+)\(\s*[rR]?["']\^?[^"'\n]*\((?:[^()\\"'\n]|\\.)*[+*](?:[^()\\"'\n]|\\.)*\)[+*{])"""),
 
 )

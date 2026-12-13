@@ -69,3 +69,24 @@ def test_c_memory_sinks_are_reported(tmp_path: Path, body: str, cls: str, line: 
 def test_c_memory_sinks_stay_quiet_when_bounded(tmp_path: Path, body: str) -> None:
     got = _classes(tmp_path, "a.cpp", HANDLER % body)
     assert not {"format_string", "integer_overflow", "out_of_bounds"} & set(got)
+
+
+def test_a_function_that_frees_its_parameter_makes_the_caller_use_after_free() -> None:
+    code = ("void destroy(struct node *n) {\n  free(n->name);\n  free(n);\n}\n"
+            "void run(struct node *a, struct node *b) {\n  destroy(a);\n  a->count = 0;\n  destroy(b);\n  b = NULL;\n}\n"
+            "void twice(struct node *c) {\n  destroy(c);\n  free(c);\n}\n")
+    assert _mem(code) == [("CG-MEM-001", 7), ("CG-MEM-002", 13)]
+
+
+def test_a_function_that_frees_only_on_one_branch_is_not_a_releaser() -> None:
+    code = ("void maybe(char *p, int drop) {\n  if (drop) {\n    free(p);\n  }\n}\n"
+            "void run(char *q) {\n  maybe(q, 0);\n  q[0] = 1;\n}\n")
+    assert _mem(code) == []
+
+
+def test_archive_entry_name_written_into_a_path_is_zip_slip(tmp_path: Path) -> None:
+    code = ("void extract(mz_zip_archive *zip, int n, const char *dir) {\n  for (int i = 0; i < n; i++) {\n    char name[256];\n"
+            "    mz_zip_reader_get_filename(zip, i, name, sizeof(name));\n    char out[512];\n    snprintf(out, sizeof(out), \"%s/%s\", dir, name);\n"
+            "    FILE *f = fopen(out, \"wb\");\n  }\n}\n")
+    (tmp_path / "z.c").write_text(code, encoding="utf-8")
+    assert "path_traversal" in {f.extra["vuln_class"] for f in analyze(build_inventory(tmp_path).files)}

@@ -46,7 +46,7 @@ CONFIG_NAMES = {
     "nginx.conf", ".env", "web.config", "appsettings.json", "application.properties",
     "application.yml", "application.yaml", "settings.py", "php.ini", ".htaccess", "androidmanifest.xml",
 }
-CONFIG_EXT = {".yml", ".yaml", ".conf", ".properties", ".env", ".ini", ".tf", ".json", ".toml"}
+CONFIG_EXT = {".yml", ".yaml", ".conf", ".properties", ".env", ".ini", ".tf", ".json", ".toml", ".plist"}
 MANIFESTS = {
     "requirements.txt", "pyproject.toml", "pipfile.lock", "pipfile", "package.json",
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "pom.xml", "build.gradle",
@@ -136,6 +136,16 @@ _LIB_BANNER = re.compile(
     r"fullcalendar|leaflet|three\.js|mathjax|handlebars|knockout|ember|polymer|webpack|browserify|core-js|babel)\b")
 _LICENSE_WORDS = re.compile(r"(?i)licen[sc]e|copyright|@version|\bv?\d+\.\d+\.\d+")
 _WEBPACK = re.compile(r"webpackJsonp|__webpack_require__|webpackChunk|\(function\s*\(\s*modules\s*\)")
+
+
+# Libraries copied into a native or server-side project (`third_party/miniz`, `extern/lua`, `contrib/`, `3rdparty/`): another
+# project's code, reviewed upstream, and the noisiest place for memory-safety and injection findings the project cannot fix.
+_VENDORED_TREE = re.compile(r"(?i)(?:^|/)(?:third[_-]?party|3rd[_-]?party|externals?|extern|contrib|vendored|submodules)/")
+
+
+def looks_vendored_tree(rel: str, language: str) -> bool:
+    """Source of another project copied under a third-party directory, for any language the engines read."""
+    return bool(language) and language != "play-routes" and _VENDORED_TREE.search(rel) is not None
 
 
 def looks_bundled(rel: str, text: str, language: str) -> bool:
@@ -237,7 +247,7 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
                 continue
             total_bytes += size
             text = blob.decode("utf-8", errors="replace")
-            bundled = looks_bundled(rel, text, lang)
+            bundled = looks_bundled(rel, text, lang) or looks_vendored_tree(rel, lang)
             if lang in ("javascript", "typescript") and (bundled or _STATIC_ROOT.search(rel) or _BUNDLE_DIR.search(rel)):
                 lib = detect_vendored(rel, text)
                 if lib is not None:

@@ -520,7 +520,9 @@ from app.codeguard.rules_extra import EXTRA_RULES  # noqa: E402,I001  (imports R
 
 from app.codeguard.rules_more import MORE_RULES  # noqa: E402,I001
 
-RULES = RULES + EXTRA_RULES + MORE_RULES
+from app.codeguard.rules_ios import IOS_RULES  # noqa: E402,I001
+
+RULES = RULES + EXTRA_RULES + MORE_RULES + IOS_RULES
 
 RULES_BY_ID = {r.id: r for r in RULES}
 
@@ -529,6 +531,8 @@ def _ext_language(filename: str) -> str:
     from app.codeguard.inventory import EXT_LANG
 
     low = filename.lower()
+    if low.endswith((".m", ".mm")):
+        return "objective-c"  # not in EXT_LANG: a bare `.m` is Objective-C only with its markers
     for ext, lang in EXT_LANG.items():
         if low.endswith(ext):
             return lang

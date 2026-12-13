@@ -79,9 +79,23 @@ class Category:
 class Policy:
     categories: dict[str, Category] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
+    _memo: dict[str, Category | None] = field(default_factory=dict, repr=False, compare=False)
+    _memo_for: tuple[str, ...] = field(default=(), repr=False, compare=False)
 
     def classify(self, identifier: str) -> Category | None:
-        """Category for an identifier name, or None. Neutral companions (hash, length, ...) never classify."""
+        """Category for an identifier name, or None. Neutral companions (hash, length, ...) never classify.
+
+        Results are remembered per identifier: a large repository asks about the same few thousand names millions of times."""
+        keys = tuple(self.categories)
+        if keys != self._memo_for:
+            self._memo, self._memo_for = {}, keys
+        if identifier in self._memo:
+            return self._memo[identifier]
+        result = self._classify(identifier)
+        self._memo[identifier] = result
+        return result
+
+    def _classify(self, identifier: str) -> Category | None:
         norm = normalize_identifier(identifier)
         if not norm or len(norm) > 80:
             return None

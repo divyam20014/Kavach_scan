@@ -186,3 +186,15 @@ def test_hand_written_dispatcher_and_route_table_are_inventoried(tmp_path: Path)
     assert by["/admin/upload"].auth != "none-detected" and by["/whoami"].auth != "none-detected"
     assert by["/logs"].auth == "none-detected"
     assert "/logs" in " ".join(f.message for f in findings if f.rule_id == "CG-AUTHN-001")
+
+
+def test_routes_in_example_directories_are_listed_but_not_reported(tmp_path: Path) -> None:
+    for rel in ("examples/form/src/main.rs", "src/main/kotlin/org/springframework/samples/petclinic/Owners.kt"):
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text('use axum::Router;\nfn app() { Router::new().route("/admin/delete", post(del)); }\n' if rel.endswith(".rs")
+                     else 'import io.ktor.server.routing.*\nfun Application.m() { routing { delete("/admin/delete") { } } }\n', encoding="utf-8")
+    eps, findings = analyze(build_inventory(tmp_path).files)
+    assert {e.file for e in eps} >= {"examples/form/src/main.rs"}
+    reported = {f.path for f in findings if f.rule_id == "CG-AUTHN-001"}
+    assert "examples/form/src/main.rs" not in reported

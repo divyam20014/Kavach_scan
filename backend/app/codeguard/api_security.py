@@ -2282,6 +2282,12 @@ def _ant_to_re(p: str) -> re.Pattern[str]:
 
 # ------------------------------------------------------------------------------- orchestration
 
+# Example, sample, demo and benchmark servers (a directory at the top of the repository or one level down, so the `samples`
+# package of `org.springframework.samples.petclinic` is not one): routes are inventoried (they are reachable code) but missing authentication or
+# ownership checks there are not reported, since a sample is written to show one feature, not to be exposed.
+_DEMO_CODE = re.compile(r"(?i)^(?:[^/]+/)?(?:[\w.]+[_-])?(?:examples?|samples?|demos?|sample[_-]apps?|tutorials?|playgrounds?|benchmarks?|"
+                        r"quickstarts?|getting[_-]started)(?:[_-][\w.-]+)?/")
+
 # Test sources register routes of their own (a Ktor `testApplication { routing { ... } }`); they are not deployed endpoints.
 _TEST_ROUTES = re.compile(r"(?:^|/)(?:src/test|src/androidTest|tests?|__tests__|spec)/|\.(?:spec|test)\.[jt]sx?$|[a-z]Tests?\.(?:kt|java|cs|scala|swift)$")
 
@@ -2324,6 +2330,8 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
             notes.append("auth endpoint: verify brute-force protection")
         endpoints.append(Endpoint(r.method, r.path, r.framework, r.file, r.line, r.handler, auth, evidence, authz,
                                   tuple(r.params), tuple(notes)))
+        if _DEMO_CODE.search(r.file):
+            continue  # a missing guard in a sample server is the sample's point, not the project's exposure
         findings.extend(_endpoint_findings(r, auth, evidence, authz))
     return endpoints, findings
 

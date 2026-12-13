@@ -90,6 +90,17 @@ JS = LangSpec(
         LexSink("open_redirect", _c(r"\bres\.redirect\s*\(|\bwindow\.location(\.href)?\s*="), "redirect"),
         # NestJS: a handler decorated with @Redirect() sends the client to the `url` it returns
         LexSink("open_redirect", _c(r"\breturn\s+(?=\{\s*url\b)"), "redirect", needs_file=_c(r"@Redirect\s*\(")),
+        # recursive merges and nested keys that can reach Object.prototype
+        LexSink("prototype_pollution", _c(r"\b(?:_|lodash|R|\$)\.(?:merge|mergeWith|defaultsDeep|set|setWith|zipObjectDeep)\s*\(|"
+                                          r"\b(?:deepMerge|deepmerge|mergeDeep|deepExtend|defaultsDeep|deepAssign|mergeRecursive|merge|extend)\s*\(|"
+                                          r"\$\.extend\s*\(\s*true"), "recursive merge"),
+        LexSink("prototype_pollution", _c(r"(?=[A-Za-z_$][\w$.]*(?:\[[^\]\n]+\]){2,}\s*=(?!=))"), "nested key assignment"),
+        # a pattern assembled from input
+        LexSink("regex_dos", _c(r"\bnew\s+RegExp\s*\(|(?<![\w.])RegExp\s*\(|\.(?:match|matchAll)\s*\("), "regular expression built from input", True),
+        # header fields written into a raw message
+        LexSink("email_injection", _c(r"(?i:\b(?:subject|from|to|cc|bcc|reply-to|sender)\s*:\s*(?:\$\{|[\"'`]\s*\+))"), "mail header"),
+        LexSink("email_injection", _c(r"\.sendMail\s*\(\s*\{[^}]*?\b(?:to|from|cc|bcc|replyTo|subject)\s*:"), "mail envelope or subject",
+                needs_file=_c(r"nodemailer|sendMail")),
         LexSink("ssti", _c(r"\b(ejs|pug|jade|handlebars|Handlebars|nunjucks|mustache|Mustache)\.(render|compile|renderString)\s*\(|"
                            r"\b(?:doT|dot|dotT)\.(?:template|compile)\s*\("),
                 "template compilation"),
@@ -112,6 +123,10 @@ JS = LangSpec(
          frozenset({"xss", "ssti", "open_redirect"})),
         (_c(r"\bpath\.basename\s*\("), frozenset({"path_traversal"})),
         (_c(r"\bshell-?quote\b|\bshellEscape\b"), frozenset({"command_injection"})),
+        (_c(r"\bescapeRegExp\s*\(|\bescapeStringRegexp\s*\(|\bescape-string-regexp\b|\bRegExp\.escape\s*\("), frozenset({"regex_dos"})),
+        (_c(r"\.replace(?:All)?\(\s*/[^/\n]*\\[rn][^/\n]*/[gimsuy]*\s*,\s*['\"`]|\.split\(\s*/[^/\n]*\\n[^/\n]*/\s*\)\s*\[\s*0\s*\]|"
+            r"\bvalidator\.isEmail\s*\(|\bisEmail\s*\("), frozenset({"email_injection"})),
+        (_c(r"\bObject\.create\s*\(\s*null\s*\)|\bnew\s+Map\s*\(|\bObject\.freeze\s*\(\s*Object\.prototype"), frozenset({"prototype_pollution"})),
         (_c(r"\b(mongo-?sanitize|sanitize)\s*\(|\bString\s*\("), frozenset({"nosql_injection"})),
         (_c(r"\bvalidator\.(isInt|isUUID|isNumeric|isAlphanumeric)\s*\(|\bjoi\b|\bzod\b|\.parse\s*\(\s*req"), _NUM),
     ),
@@ -146,6 +161,10 @@ JAVA = LangSpec(
         LexSink("xss", _c(r"getWriter\(\)\.(print|println|write|append)\s*\(|response\.getOutputStream\(\)\.(print|write)\s*\("),
                 "HTML response"),
         LexSink("open_redirect", _c(r"sendRedirect\s*\(|new\s+RedirectView\s*\(|\"redirect:\"\s*\+"), "redirect"),
+        LexSink("regex_dos", _c(r"\bPattern\.compile\s*\("), "regular expression built from input", True),
+        LexSink("email_injection", _c(r"\.(?:setSubject|addHeader|setHeader|setFrom|setReplyTo|addFrom|setSender|addRecipient|setRecipient|"
+                                      r"setRecipients|addTo|addCc|addBcc)\s*\("), "mail header",
+                needs_file=_c(r"javax\.mail|jakarta\.mail")),
         LexSink("deserialization", _c(r"\.readObject\s*\(|new\s+Yaml\s*\(\s*\)\s*\.load\s*\(|\.fromXML\s*\("), "deserialization"),
         LexSink("webview_injection", _c(r"\.(?:loadUrl|loadData|loadDataWithBaseURL|evaluateJavascript)\s*\("), "WebView load",
                 needs_file=_c(r"android\.webkit|WebView")),
@@ -160,6 +179,8 @@ JAVA = LangSpec(
                 "entity persist"),
     ),
     sanitizers=(
+        (_c(r"\bPattern\.quote\s*\(|\bMatcher\.quoteReplacement\s*\("), frozenset({"regex_dos"})),
+        (_c(r"\.replaceAll\(\s*\"\[?\\\\r\\\\n|InternetAddress\.parse\s*\(|\bisValid\s*\("), frozenset({"email_injection"})),
         (_c(r"Integer\.(parseInt|valueOf)\s*\(|Long\.(parseLong|valueOf)\s*\(|Double\.parseDouble\s*\(|UUID\.fromString\s*\(|"
             r"Boolean\.parseBoolean\s*\("), _NUM),
         (_c(r"HtmlUtils\.htmlEscape\s*\(|StringEscapeUtils\.escape\w+\s*\(|ESAPI\.encoder\(\)\.encodeFor\w+\s*\(|"
@@ -194,6 +215,8 @@ CSHARP = LangSpec(
                            r"WebRequest\.Create\s*\(|new\s+Uri\s*\(|\.DownloadString\s*\(|\.DownloadFile\s*\("), "outbound HTTP request"),
         LexSink("xss", _c(r"\bContent\s*\(|Html\.Raw\s*\(|new\s+HtmlString\s*\(|Response\.Write\s*\("), "HTML response"),
         LexSink("open_redirect", _c(r"\bRedirect(Permanent)?\s*\("), "redirect"),
+        LexSink("regex_dos", _c(r"\bnew\s+Regex\s*\(|\bRegex\.(?:IsMatch|Match|Matches|Replace|Split)\s*\("),
+                "regular expression built from input", True),
         LexSink("deserialization", _c(r"\.Deserialize\s*\(|JsonConvert\.DeserializeObject\s*\(\s*[^,)]+,\s*new\s+JsonSerializerSettings"),
                 "deserialization"),
         LexSink("xpath_injection", _c(r"\.(SelectNodes|SelectSingleNode)\s*\(|XPathSelectElements?\s*\("), "XPath query"),
@@ -202,6 +225,7 @@ CSHARP = LangSpec(
                                        r"\bTryUpdateModel(?:Async)?\s*\("), "entity persist"),
     ),
     sanitizers=(
+        (_c(r"\bRegex\.Escape\s*\("), frozenset({"regex_dos"})),
         (_c(r"\b(int|long|double|decimal|Guid|bool|DateTime)\.(Parse|TryParse)\s*\(|Convert\.To(Int32|Int64|Double|Boolean|Decimal)\s*\(|"
             r"\bGuid\.Parse\s*\("), _NUM),
         (_c(r"HttpUtility\.(HtmlEncode|JavaScriptStringEncode|UrlEncode)\s*\(|WebUtility\.(HtmlEncode|UrlEncode)\s*\(|"
@@ -230,6 +254,9 @@ PHP = LangSpec(
                            r"\bfile_get_contents\s*\(\s*['\"]?\$"), "outbound HTTP request"),
         LexSink("xss", _c(r"\b(echo|print|printf)\b|<\?=|->write\s*\("), "HTML output"),
         LexSink("open_redirect", _c(r"(?i:header\s*\(\s*['\"]location\s*:)|\bredirect\s*\(|Redirect::to\s*\("), "redirect"),
+        LexSink("regex_dos", _c(r"(?<![\w>$:])preg_(?:match|match_all|replace|replace_callback|split|grep)\s*\("),
+                "regular expression built from input", True),
+        LexSink("email_injection", _c(r"(?<![\w>$:])(?:mail|mb_send_mail)\s*\("), "mail function"),
         # `$html .= '<pre>Hello ' . $_GET['name'] . '</pre>'`: markup built from request data into a variable that is printed later
         LexSink("xss", _c(r"^\s*\$\w+(?:\[[^\]]*\])?\s*\.?=\s*(?=['\"]|\$[\w\[\]'\"]+\s*\.)(?=[^;]*['\"][^'\"]*<[A-Za-z/])"), "HTML built into an output variable"),
         LexSink("deserialization", _c(r"\bunserialize\s*\("), "deserialization"),
@@ -240,6 +267,9 @@ PHP = LangSpec(
                                        r"->(?:fill|forceFill|update|create|forceCreate|updateOrCreate)\s*\("), "model write"),
     ),
     sanitizers=(
+        (_c(r"\bpreg_quote\s*\("), frozenset({"regex_dos"})),
+        (_c(r"\bfilter_var\s*\([^)]*FILTER_VALIDATE_EMAIL|\bstr_replace\s*\(\s*\[\s*['\"]\\\\r['\"]|\bpreg_replace\s*\(\s*['\"]/\[?\\\\r"),
+         frozenset({"email_injection"})),
         (_c(r"\b(intval|floatval|boolval|abs|ctype_digit|is_numeric|\(int\)|\(float\)|\(bool\))\s*\(?|\(int\)\s*\$|\(float\)\s*\$"), _NUM),
         (_c(r"\b(htmlspecialchars|htmlentities|esc_html|esc_attr|e|strip_tags|wp_kses|filter_var)\s*\("), frozenset({"xss", "ssti"})),
         (_c(r"\b(escapeshellarg|escapeshellcmd)\s*\("), frozenset({"command_injection"})),
@@ -307,6 +337,7 @@ RUBY = LangSpec(
                            r"\b(HTTParty|Faraday|RestClient|Typhoeus|Excon)\.\w+\s*\(?"), "outbound HTTP request"),
         LexSink("xss", _c(r"^(?=.*\.html_safe\b)|\braw\b\s*\(?|\brender\s+html:|\bsafe_concat\b\s*\("), "HTML output"),
         LexSink("open_redirect", _c(r"\bredirect_to\b\s*\(?"), "redirect"),
+        LexSink("regex_dos", _c(r"\bRegexp\.new\s*\(|\bRegexp\.union\s*\("), "regular expression built from input", True),
         LexSink("ssti", _c(r"\brender\s+inline:|\bERB\.new\b\s*\(?"), "template compilation"),
         LexSink("deserialization", _c(r"\b(YAML|Psych)\.(load|unsafe_load|load_file)\b|\bMarshal\.(load|restore)\b|\bOj\.load\b"),
                 "deserialization"),
@@ -315,6 +346,7 @@ RUBY = LangSpec(
                                        r"\.(?:update!?|update_attributes!?|assign_attributes|attributes\s*=)\s*\(?"), "model write"),
     ),
     sanitizers=(
+        (_c(r"\bRegexp\.(?:escape|quote)\s*\("), frozenset({"regex_dos"})),
         (_c(r"\.(to_i|to_f|to_r|to_c)\b|\b(Integer|Float)\s*\("), _NUM),
         (_c(r"\b(html_escape|sanitize|strip_tags|escape_javascript)\s*\(|\bERB::Util\.(h|html_escape)\b|\bCGI\.(escape|escapeHTML)\b|"
             r"\bRack::Utils\.escape_html\b|\bURI\.encode_www_form_component\b|\bh\s*\("),
@@ -462,8 +494,13 @@ CPP = LangSpec(
     out_sources=_c(rf"\b(?:std::)?getline\s*\(\s*(?:std::)?cin\s*,\s*({IDENT})|\b(?:std::)?cin\s*>>\s*({IDENT})|"
                    rf"\b(?:fgets|gets|getline|fread)\s*\(\s*&?({IDENT})|"
                    rf"\b(?:recv|recvfrom|read|pread)\s*\(\s*[\w.>-]+\s*,\s*(?:\(\w+\s*\*\)\s*)?&?({IDENT})|"
-                   rf"\bscanf\s*\(\s*\"[^\"]*\"\s*,\s*&?({IDENT})"),
+                   rf"\bscanf\s*\(\s*\"[^\"]*\"\s*,\s*&?({IDENT})|"
+                   # archive entry names written into a caller's buffer (miniz, minizip): the zip-slip source
+                   rf"\bmz_zip_reader_get_filename\s*\(\s*[^,]+,\s*[^,]+,\s*&?({IDENT})|"
+                   rf"\bunzGetCurrentFileInfo\w*\s*\(\s*[^,]+,\s*[^,]+,\s*&?({IDENT})"),
     copy_calls=_c(rf"\b(?:sprintf|snprintf|strcpy|strncpy|strcat|strncat|stpcpy|memcpy)\s*\(\s*&?({IDENT})\s*,(.*)\)"),
+    # entry names handed back by the archive libraries (libarchive, kuba--/zip, libzip, miniz stat records): only a path-traversal source
+    archive=_c(r"\b(?:archive_entry_pathname(?:_utf8)?|zip_entry_name|zip_get_name|zip_entry_get_name)\s*\(|\b\w*(?:stat|info|entry)\w*\.(?:m_filename|filename|name)\b"),
     # a handler that receives the parsed request: `void handle(const HttpRequest& req, ...)`, `httplib::Request`, `mg_http_message *hm`
     param_sources=_c(rf"(?:const\s+)?(?:struct\s+)?(?:\w+::)*(\w*(?:Request|Req|http_message)\w*)\s*[&*]+\s*({IDENT})\b|"
                      # the raw request text handed down as a string: `const std::string& request`
@@ -476,7 +513,10 @@ _SWIFT_NUM = (r"\b(?:U?Int(?:8|16|32|64)?|Double|Float|Float80|CGFloat|Bool|UUID
 SWIFT = LangSpec(
     sources=_c(r"\b(req|request)\.(query|content|parameters|headers|cookies|body|url|uri|queryParameters|postParams)\b|"
                r"\bCommandLine\.arguments\b|\bProcessInfo\.processInfo\.(environment|arguments)\b|"
-               r"\bgetenv\s*\("),
+               r"\bgetenv\s*\(|"
+               # iOS: data another app or a web page hands over through a link, a user activity or the pasteboard
+               r"\bURLComponents\b[^\n]*\.queryItems\b|\.webpageURL\b|\bURLContexts\b|\bUIPasteboard\.general\.(?:string|strings)\b|"
+               r"\bnotification\.userInfo\b|\bopenURLContexts\b"),
     sinks=(
         LexSink("sql_injection", _c(r"\.(execute|query|prepare|run|executeQuery|scalar|exec)\s*\(|"
                                     r"(?<![.\w])sqlite3_(exec|prepare\w*)\s*\("), "SQL execution", True),
@@ -493,8 +533,9 @@ SWIFT = LangSpec(
                                      r"\bFileHandle\s*\(\s*for\w+AtPath|\bstreamFile\s*\(|\.fileio\.\w+\s*\("), "file access"),
         LexSink("ssrf", _c(r"\bURL\s*\(\s*string|\bURLRequest\s*\(\s*url|\bclient\.(get|post|put|delete|send)\s*\(|"
                            r"\bAF\.(request|download)\s*\(|\.dataTask\s*\("), "outbound HTTP request"),
-        LexSink("xss", _c(r"\bHTML\s*\(|text/html|\bHTMLResponse\b|\.contentType\s*=\s*\.html|:\s*\.html\b"), "HTML response"),
-        LexSink("open_redirect", _c(r"\.redirect\s*\(|\bredirect\s*\(|\.location\s*[:=]|\"Location\""), "redirect"),
+        LexSink("xss", _c(r"\bHTML\s*\(|text/html|\bHTMLResponse\b|\.contentType\s*=\s*\.html|:\s*\.html\b|\.loadHTMLString\s*\("), "HTML response"),
+        LexSink("open_redirect", _c(r"\.redirect\s*\(|\bredirect\s*\(|\.location\s*[:=]|\"Location\"|"
+                                    r"UIApplication\.shared\.open\s*\("), "redirect"),
         LexSink("deserialization", _c(r"\bNSKeyedUnarchiver\.(unarchiveObject|unarchiveTopLevelObjectWithData)\w*\s*\("),
                 "deserialization"),
     ),
@@ -507,6 +548,7 @@ SWIFT = LangSpec(
     func_start=_c(r"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|fileprivate|internal|open|override|static|class|"
                   r"final|mutating|nonisolated)\s+)*func\s+\w+"),
     assign=_c(rf"^\s*(?:(?:guard|if)\s+)?(?:(?:let|var)\s+)?({IDENT})(?:\s*:\s*[\w<>?.,\[\]\s]+?)?\s*=(?!=)\s*(.+?);?\s*$"),
+    param_sources=_c(r"(?!)"),  # URL-handler parameters are read in _seed_params
 )
 
 SCALA = LangSpec(
@@ -962,7 +1004,7 @@ _LOCAL_CLOSURE = re.compile(r"^\s+(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?::[^=
 
 def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] = (),
                   inter: _Inter | None = None, writes: dict[str, tuple[str, int]] | None = None,
-                  file_text: str | None = None, js_stored: _JsStored | None = None) -> list[EngineFinding]:
+                  file_text: str | None = None, js_stored: _JsStored | None = None, pad: int | None = None) -> list[EngineFinding]:
     """Intraprocedural pass over one file.
 
     `seed_params` marks the first function's parameters tainted (used to build call summaries);
@@ -982,7 +1024,10 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
     pending_annotations = ""
     seen: set[tuple[str, int]] = set()
     comment_re = re.compile(r"^\s*(//|#(?!\[)|\*|\/\*)")
-    for lineno, stmt in _statements(lines):
+    # a call-summary body is padded with blank lines so line numbers stay absolute: do not split the padding again
+    if pad is None:
+        pad = next((k for k, ln in enumerate(lines) if ln.strip()), 0)
+    for lineno, stmt in ((n + pad, st) for n, st in _statements(lines[pad:])):
         raw = stmt.strip()
         if not raw or comment_re.match(raw) or len(raw) > 4000:
             continue
@@ -1069,6 +1114,17 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                         continue
                     if sk.vuln == "mass_assignment" and not _mass_whole(sf, hay, env):
                         continue
+                    if sk.vuln == "prototype_pollution" and sk.desc == "recursive merge" \
+                            and re.search(r"\.(?:set|setWith)\s*\(", stmt[m.start():m.end() + 1]):
+                        sargs = _split_top(_first_arg(stmt, m.end() - 1)[1])
+                        pv = _taint_in(sargs[1], spec, env) if len(sargs) > 1 else None
+                        if pv is None or "prototype_pollution" in pv.sanitized:
+                            continue  # only the path can carry __proto__; a tainted value is stored, not walked
+                        t = pv
+                    if sk.vuln == "prototype_pollution" and sk.desc == "nested key assignment":
+                        t = _js_nested_key_taint(stmt, spec, env)
+                        if t is None:
+                            continue
                     if sk.vuln in ("out_of_bounds", "integer_overflow", "format_string"):
                         if is_func:
                             continue  # a definition or prototype, not a call
@@ -1234,6 +1290,20 @@ def _c_arg_reaches(sk: LexSink, stmt: str, m: re.Match[str], spec: LangSpec, env
     return None
 
 
+def _js_nested_key_taint(stmt: str, spec: LangSpec, env: dict[str, _Var]) -> _Var | None:
+    """`target[a][b] = v` where `a` or `b` comes from the request: `a` can be `__proto__` and `b` then lands on every object."""
+    m = re.match(r"\s*(?:(?:const|let|var)\s+)?[A-Za-z_$][\w$.]*((?:\[[^\]\n]+\]){2,})\s*=(?!=)", stmt)
+    if m is None:
+        return None
+    for key in re.findall(r"\[([^\]\n]+)\]", m.group(1))[:2]:
+        if re.fullmatch(r"\s*(?:\d+|['\"][^'\"]*['\"])\s*", key):
+            continue  # a literal index or key
+        tv = _taint_in(key, spec, env)
+        if tv is not None:
+            return tv
+    return None
+
+
 def _apply_php_guards(stmt: str, env: dict[str, _Var]) -> None:
     """`if (is_numeric($octet[0]) && ...)`: a value that must be numeric (or an IP, e-mail, integer) cannot carry an injection
     payload, so the variable stops being tainted from here on. Not flow-aware: the `else` branch is treated the same."""
@@ -1250,6 +1320,14 @@ def _apply_type_guards(stmt: str, lineno: int, raw: str, env: dict[str, _Var], g
     """`if (typeof req.body.id !== 'string') return` (or the positive form) rules out an operator object such as
     `{ $ne: 1 }`, so the value no longer injects into a NoSQL filter; it stays tainted for every other class. The guarded
     expression is swapped for an alias variable that carries exactly that sanitisation."""
+    if "__proto__" in stmt or "hasOwn" in stmt:  # `if (key === '__proto__' || key === 'constructor') continue`
+        for gm in re.finditer(r"([A-Za-z_$][\w$.]*)\s*(?:===?|!==?)\s*['\"]__proto__['\"]|['\"]__proto__['\"]\s*(?:===?|!==?)\s*([A-Za-z_$][\w$.]*)|"
+                              r"([A-Za-z_$][\w$.]*)\.(?:includes|startsWith)\(\s*['\"]__proto__|"
+                              r"hasOwn(?:Property)?(?:\.call)?\(\s*(?:[\w$.]+\s*,\s*)?([A-Za-z_$][\w$.]*)\s*\)", stmt):
+            name = next(g for g in gm.groups() if g)
+            if name in env:
+                v = env[name]
+                env[name] = _Var(v.origin, v.line, v.sanitized | {"prototype_pollution"}, v.code)
     for m in _TYPE_GUARD.finditer(stmt):
         expr = m.group(1)
         if expr in env:
@@ -1389,6 +1467,11 @@ def _seed_params(spec: LangSpec, sf: SourceFile, lineno: int, text: str, env: di
                 parts = p.strip().split()
                 if len(parts) >= 2 and not INT_TYPES.search(parts[-2]) and not p.strip().startswith("["):
                     env.setdefault(parts[-1], _Var(f"action parameter '{parts[-1]}'", lineno, frozenset(), text.strip()[:200]))
+    if sf.language == "swift":  # `func application(_ app: UIApplication, open url: URL, ...)`: the link is the caller's data
+        um = re.search(r"\bfunc\s+application\s*\([^)]*?\bopen\s+(\w+)\s*:\s*URL\b|\bfunc\s+\w*[hH]andle\w*URL\w*\s*\([^)]*?(\w+)\s*:\s*URL\b", text)
+        if um:
+            nm = um.group(1) or um.group(2)
+            env[nm] = _Var(f"URL handler parameter '{nm}'", lineno, frozenset(), text.strip()[:200])
     if sf.language == "rust":  # Rocket: `#[get("/<name>?<q>")] fn f(name: String, q: Option<String>)`
         route = re.search(r"#\[\s*(?:get|post|put|delete|patch|head|options|route)\s*\(([^\]]*)\)\s*\]", text)
         sig = re.search(r"\bfn\s+\w+\s*\(([^)]*)\)", text)
@@ -1883,7 +1966,7 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
             body = "\n".join([""] * (lineno - 1) + lines[lineno - 1:end])
             synth = SourceFile(sf.path, language, body, len(body))
             reach: dict[str, dict[tuple[str, str, int], _SinkReach]] = {}
-            for f in _analyze_file(synth, spec, seed_params=tuple(params), inter=inter, file_text=sf.text):
+            for f in _analyze_file(synth, spec, seed_params=tuple(params), inter=inter, file_text=sf.text, pad=lineno - 1):
                 pm = re.match(r"untrusted input: parameter '([^']+)'", f.trace[0].description)
                 if pm is None or pm.group(1) not in params:
                     continue

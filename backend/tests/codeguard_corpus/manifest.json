@@ -29,6 +29,14 @@
     {
      "rule": "CG-LX-REDIR",
      "path": "src/app.controller.ts"
+    },
+    {
+     "rule": "CG-LX-MAIL",
+     "path": "src/email/email.service.ts"
+    },
+    {
+     "rule": "CG-INJ-004",
+     "path": "src/utils/url.ts"
     }
    ]
   },
@@ -55,12 +63,26 @@
   "dvia": {
    "url": "https://github.com/prateek147/DVIA",
    "commit": "c40ec2b7707f562844946c127759422de9352005",
-   "must_find": []
+   "must_find": [
+    {
+     "rule": "CG-IOS-005",
+     "path": ".m"
+    },
+    {
+     "rule": "CG-IOS-004",
+     "path": ".m"
+    }
+   ]
   },
   "dviav2": {
    "url": "https://github.com/prateek147/DVIA-v2",
    "commit": "96466ab85569dbcd37c69b2d15d22ff666f57031",
-   "must_find": []
+   "must_find": [
+    {
+     "rule": "CG-IOS-003",
+     "path": "Info.plist"
+    }
+   ]
   },
   "dvnest": {
    "url": "https://github.com/kbzowski/damn-vulnerable-nestjs",
@@ -104,6 +126,10 @@
     {
      "rule": "CG-AUTHN-001",
      "path": "router.cpp"
+    },
+    {
+     "rule": "CG-LX-PATH",
+     "path": "handlers/deploy.cpp"
     }
    ]
   },
@@ -143,7 +169,12 @@
   "igoatswift": {
    "url": "https://github.com/nstarke/iGoat-Swift",
    "commit": "0639dff22a8f59ffa9ba650b85e303495d086ca8",
-   "must_find": []
+   "must_find": [
+    {
+     "rule": "CG-IOS-003",
+     "path": "Info.plist"
+    }
+   ]
   },
   "insecureshop": {
    "url": "https://github.com/optiv/InsecureShop",
@@ -333,7 +364,12 @@
   "swiftnv": {
    "url": "https://github.com/NetSPI/Swift.nV",
    "commit": "a76ecadf7fdb0b49e3c32d05bacbed36e1a7e090",
-   "must_find": []
+   "must_find": [
+    {
+     "rule": "CG-IOS-003",
+     "path": "Info.plist"
+    }
+   ]
   },
   "vaportemplate": {
    "url": "https://github.com/vapor/template",

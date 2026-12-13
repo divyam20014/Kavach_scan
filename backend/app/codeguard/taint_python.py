@@ -122,6 +122,31 @@ VULN_CLASSES: dict[str, dict[str, Any]] = {
         fix="Compare the length or index with the buffer size before use (and reject, not clamp silently), and size the copy "
             "from the destination, not from the input.",
         example="if (len > sizeof(buf)) return -1; memcpy(buf, data, len);"),
+    "prototype_pollution": dict(
+        rule="CG-PY-PROTO", title="Prototype pollution through a recursive merge or a nested key assignment", cwe=[1321],
+        owasp=["A03:2021-Injection"], severity="high", category="injection",
+        impact="Request data merged into an object, or used as the path of a nested assignment, can set properties on "
+               "Object.prototype (__proto__, constructor.prototype), which then appear on every object in the process and can change "
+               "authorisation decisions, template options or command arguments.",
+        fix="Reject the keys __proto__, constructor and prototype before merging, create targets with Object.create(null) or a Map, "
+            "and use a merge library version that blocks them (lodash 4.17.21+).",
+        example="if (key === '__proto__' || key === 'constructor') continue; target[key] = value;"),
+    "regex_dos": dict(
+        rule="CG-PY-REDOS", title="Regular expression built from untrusted input", cwe=[1333, 400],
+        owasp=["A05:2021-Security Misconfiguration"], severity="medium", category="availability",
+        impact="A pattern chosen by the client can contain nested quantifiers that make the backtracking engine run for minutes on a "
+               "short string, which ties up a worker and denies service to everyone else.",
+        fix="Escape the input before it becomes part of a pattern (re.escape, escapeRegExp, Pattern.quote), or match with a "
+            "linear-time engine (RE2) and limit the length of the input.",
+        example="const re = new RegExp(escapeRegExp(term), 'i')"),
+    "email_injection": dict(
+        rule="CG-PY-MAIL", title="Untrusted data in an e-mail header", cwe=[93, 150],
+        owasp=["A03:2021-Injection"], severity="medium", category="injection",
+        impact="A carriage return and line feed in a recipient, sender or subject starts a new header, so an attacker can add "
+               "Bcc recipients, change the sender or inject a body, and use the application to send spam or phishing.",
+        fix="Reject or strip CR and LF from every value that becomes a header, validate addresses with a parser, and build messages "
+            "with a library that encodes headers.",
+        example="subject = subject.replace('\\r', '').replace('\\n', '')"),
     "mass_assignment": dict(
         rule="CG-PY-MASS", title="Mass assignment of request data into a model", cwe=[915],
         owasp=["A01:2021-Broken Access Control"], severity="medium", category="authorization",
@@ -256,6 +281,9 @@ SINKS: tuple[SinkSpec, ...] = (
              r"dill\.loads?|jsonpickle\.decode|yaml\.unsafe_load|yaml\.load(_all)?|shelve\.open|"
              r"pandas\.read_pickle|joblib\.load|torch\.load"),
              frozenset(), (0,), frozenset({"data"}), "deserialization"),
+    SinkSpec("regex_dos", _f(r"re\.(compile|match|search|fullmatch|sub|subn|findall|finditer|split)|regex\.(compile|match|search|sub)"),
+             frozenset(), (0,), frozenset({"pattern"}), "regular expression built from input"),
+    SinkSpec("email_injection", None, frozenset({"sendmail"}), (0, 1, 2), frozenset(), "SMTP envelope or message"),
     SinkSpec("open_redirect", _f(r"flask\.redirect|redirect|django\.shortcuts\.redirect|"
              r"django\.http\.HttpResponseRedirect|HttpResponseRedirect|"
              r"(fastapi|starlette)\.responses\.RedirectResponse|RedirectResponse"),
@@ -275,6 +303,7 @@ UNIVERSAL_SANITIZERS = re.compile(
     r"^(int|float|bool|len|abs|round|uuid\.UUID|UUID|ipaddress\.ip_address|ipaddress\.ip_network|"
     r"datetime\.fromisoformat|decimal\.Decimal|Decimal|ord|chr|hash|id|isinstance|type)$")
 CLASS_SANITIZERS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
+    (_f(r"re\.escape"), frozenset({"xss", "ssti", "command_injection", "nosql_injection", "ldap_injection", "regex_dos"})),
     (_f(r"(shlex|pipes)\.quote|quote"), frozenset({"command_injection"})),
     (_f(r"(werkzeug\.utils\.)?secure_filename|os\.path\.basename|pathlib\.PurePath\.name|"
         r"django\.utils\.text\.get_valid_filename|get_valid_filename"), frozenset({"path_traversal"})),
@@ -286,7 +315,6 @@ CLASS_SANITIZERS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
     (_f(r"(ldap\.filter\.|ldap3\.utils\.conv\.)?escape_filter_chars|escape_filter_chars"),
      frozenset({"ldap_injection"})),
     (_f(r"json\.dumps|json\.loads"), frozenset({"sql_injection", "command_injection", "path_traversal"})),
-    (_f(r"re\.escape"), frozenset({"command_injection", "nosql_injection", "ldap_injection"})),
     (_f(r"url_has_allowed_host_and_scheme|django\.utils\.http\.url_has_allowed_host_and_scheme|"
         r"is_safe_url|django\.utils\.http\.is_safe_url|safe_join|werkzeug\.security\.safe_join"),
      frozenset({"open_redirect", "path_traversal"})),

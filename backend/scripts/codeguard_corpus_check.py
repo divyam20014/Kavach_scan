@@ -159,11 +159,7 @@ def fetch(name: str, entry: dict[str, Any], corpora_dir: Path) -> None:
     for cmd in (["init", "-q"], ["remote", "add", "origin", entry["url"]], ["fetch", "-q", "--depth", "1", "origin", entry["commit"]],
                 ["checkout", "-q", "FETCH_HEAD"]):
         subprocess.run(  # noqa: S603  (git with arguments from the pinned manifest, no shell)
-            [*git, *cmd], check=True, timeout=600, env={"GIT_TERMINAL_PROMPT": "0", "PATH": _path()})
-
-
-def _path() -> str:
-    return os.environ.get("PATH", "")
+            [*git, *cmd], check=True, timeout=600, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
 
 
 @dataclass

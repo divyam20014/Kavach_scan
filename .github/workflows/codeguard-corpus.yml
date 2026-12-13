@@ -1,0 +1,59 @@
+name: CodeGuard corpus regression
+
+# Scans 49 pinned third-party repositories (vulnerable-by-design applications and clean projects) with the full CodeGuard
+# engine and compares the result with backend/tests/codeguard_corpus/baseline.json. The corpora are cloned from GitHub at
+# the commits pinned in manifest.json, so this job needs network access: it is deliberately separate from ci.yml, whose
+# tests run behind an offline guard. A scheduled run catches a rule or engine change that removes a known true positive or
+# adds findings on clean code; it never builds or runs the corpora.
+#
+# A failure prints the differences. Accept an intended change locally with
+#   python -I scripts/codeguard_corpus_check.py --corpora <dir> --update
+# and commit the new baseline.json (and manifest.json when a must_find entry moved).
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"   # Mondays 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Comma-separated corpus names (empty = all)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  corpus:
+    name: Corpus regression check
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Poetry
+        run: pip install "poetry>=2,<3"
+
+      - name: Install dependencies (locked)
+        run: poetry install --no-interaction
+
+      - name: Restore pinned corpora
+        id: corpora-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/corpora
+          key: codeguard-corpora-${{ hashFiles('backend/tests/codeguard_corpus/manifest.json') }}
+
+      - name: Run the check (fetches missing corpora at the pinned commits)
+        run: >
+          poetry run python -I scripts/codeguard_corpus_check.py
+          --corpora "${{ runner.temp }}/corpora" --fetch
+          ${{ github.event.inputs.only && format('--only {0}', github.event.inputs.only) || '' }}

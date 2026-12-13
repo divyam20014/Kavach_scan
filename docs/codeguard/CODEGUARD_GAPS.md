@@ -14,19 +14,20 @@ sinks), stored XSS for JS/TS and server-side templates, escape-aware stored XSS,
 guards, CORS) and Scala (Play, Ebean, XPath, helper functions that return request data, `match` binding), JWT `none` acceptance
 (CG-JWT-001), hard-coded cryptographic keys (CG-CRYPTO-010), catalog product-name aliases, a C/C++ buffer-overflow class
 (CG-LX-BOF), file-sourced taint for literal paths in Rust, Kotlin false positives, test-file routes and CocoaPods/Carthage skipped.
+Later the same day: 49-corpus regression check, C/C++ memory safety (format string, integer overflow, out of bounds, use-after-free, double free, zip-slip) and hand-written server routes, model-aware mass assignment, iOS rules and URL-handler taint, JS/TS prototype pollution / ReDoS / e-mail header injection, vendored-tree and example-directory handling, and a 13x faster call-summary pass.
 
 ## 2. Gaps: detection
 
 | Area | Gap | Evidence |
 | --- | --- | --- |
-| C / C++ | Memory safety is covered for the patterns that are visible in one function (unbounded copies, format strings, input-sized allocations, input lengths and indexes, use-after-free and double free). Not covered: use-after-free across functions or threads, type confusion, an out-of-bounds read of a fixed record, heap overflows caused by a size estimator that disagrees with the code that fills the buffer, zip-slip in C (archive entry names are not sources), races (`/tmp` files, TOCTOU), and `new`/`delete` ownership through smart-pointer misuse. | damn-vulnerable-web-server: 6 of the 14 planted bugs reported (see LIMITATIONS). |
+| C / C++ | Memory safety is covered for the patterns that are visible in one function (unbounded copies, format strings, input-sized allocations, input lengths and indexes, use-after-free and double free). Not covered: use-after-free across threads or through stored pointers (a function that frees its parameter is followed), type confusion, an out-of-bounds read of a fixed record, heap overflows caused by a size estimator that disagrees with the code that fills the buffer, races (`/tmp` files, TOCTOU), and `new`/`delete` ownership through smart-pointer misuse. Zip-slip is found for miniz, minizip, libarchive, kuba--/zip and libzip. | damn-vulnerable-web-server: 7 of the 14 planted bugs reported (see LIMITATIONS). |
 | C / C++ | Route inventory covers cpp-httplib, Crow, Drogon, Pistache, Oat++ and hand-written `strcmp` dispatchers and function-pointer tables; libmicrohttpd, mongoose (`mg_http_match_uri`), CivetWeb, Wt and routers that dispatch on an `std::map<std::string, handler>` filled at run time are not read; dispatcher routes carry no HTTP method. | DVWS has 11 entry points, mongoose 0. |
-| Swift / Objective-C | No iOS-specific categories: secrets in `NSUserDefaults`/plist, `UIPasteboard`, URL-scheme and universal-link handlers, ATS exceptions, keychain accessibility, WKWebView bridges, weak biometric checks. | DVIA, DVIA-v2, iGoat-Swift, Swift.nV yield secrets-engine findings only. |
+| Swift / Objective-C | iOS categories are covered by rules (UserDefaults secrets, keychain accessibility, ATS, certificate validation, UIWebView, WKWebView file access, local-authentication result, pasteboard, weak CommonCrypto, file protection, cleartext URLs, URL-scheme handlers). Not covered: jailbreak and anti-debug checks, binary protections, certificate pinning bypasses, secrets left in memory or snapshots, anything only visible at run time; a UserDefaults write is judged by names only. | DVIA 1 to 13 findings, DVIA-v2 5 to 14, iGoat-Swift 11 to 19. |
 | Swift (Vapor) | Taint engine and routes are unvalidated on a vulnerable server: no deliberately vulnerable Vapor application was found. | Only a clean Vapor template was scanned. |
 | Kotlin | No deliberately vulnerable Spring/Ktor backend was found, so recall is unmeasured; precision was checked on the Ktor samples and PetClinic. | Two false positives fixed. |
 | Rust | Hard-coded `age` and `camellia` keys (4 of the benchmark's 10 key programs); file reads other than a literal path are not sources; SQL built in one function and run in another is found only when the callee name is unique. | `rust-benchmark1` suite. |
 | JS / TS | Stored taint matches fields by name across the repository; ORM calls that take the whole body (`Model.create(req.body)`) name no field and are not recorded; escapes applied in an unresolved helper are not seen. | NodeGoat memos found; design limits listed in CODEGUARD_LIMITATIONS. |
-| JS / TS | Prototype pollution, ReDoS, e-mail header injection, LDAP injection through query strings built for another service, and CSRF tied to application logic are not found. | BrokenCrystals documented issues. |
+| JS / TS | Prototype pollution, ReDoS and e-mail header injection are covered (CG-LX-PROTO, CG-INJ-004, CG-LX-REDOS, CG-DOS-002, CG-LX-MAIL). Not covered: client-side prototype pollution in browser code, patterns held in a database or configuration, header injection through a raw `headers` map, LDAP injection through query strings built for another service, CSRF tied to application logic. | BrokenCrystals documented issues. |
 | NestJS | `PartialType`/`OmitType`/`PickType` composition, DTOs from packages and `any` bodies are not read; a global guard that is itself a no-op, or skipped by a custom decorator, is not modelled. | CG-NEST-001 limits. |
 | Mass assignment | Rails `attr_accessible`, Eloquent `$casts`/`$hidden`, Django model forms outside DRF, Spring `@InitBinder` allow-lists and a controller that overwrites the attribute after binding are not read; the privileged-name list does not know domain fields (`isPremium`, `discount`). | CG-MASS-001 limits. |
 | Scala | Helpers returning anything other than a string-like value are not sources; Scala XXE on a request body (`DocumentBuilder.parse`) is not detected; Play routes only from `conf/routes`. | HelloShiftLeft. |
@@ -44,11 +45,9 @@ guards, CORS) and Scala (Play, Ebean, XPath, helper functions that return reques
   (3 findings on BrokenCrystals); it is plausible with a JSON body but low confidence.
 - Declaration-level findings (CG-MASS-001, CG-NEST-001, CG-DRF-001/002) do not follow the service: a service that overwrites the
   attribute is still reported.
-- `Pods`/`Carthage`/`.build` are skipped, but other vendored trees (`third_party/`, `vendor/` outside the known names, copied
-  single-file libraries) still produce findings in library code.
+- Vendored trees under `third_party/`, `extern/`, `contrib/` and similar names are skipped, but a vendored copy under another name (`lib/`, `deps/`, a renamed fork) still produces findings in library code.
 - Unbounded `sscanf("%[^...]")` is reported in mature libraries (mongoose SSI), where the surrounding buffer sizes make it benign.
-- Missing-authentication findings on example servers and sample apps are accurate but not actionable; there is no "this is a demo
-  directory" heuristic beyond test folders.
+- Routes in directories named `example(s)`, `sample(s)`, `demo(s)`, `benchmark(s)` and the like (top level or one level down) are inventoried but not reported for missing authentication; a real application kept in such a directory loses those findings, and a sample whose directory has another name is still reported.
 
 ## 4. Validation status by language and framework
 
@@ -66,7 +65,7 @@ guards, CORS) and Scala (Play, Ebean, XPath, helper functions that return reques
 | Kotlin (Android) | Goatlin, InsecureShop | validated |
 | Kotlin (Spring, Ktor) | Ktor samples, PetClinic | precision only, no vulnerable backend |
 | C / C++ | DVWS, CGI login, buffer-overflow demo, mongoose, cpp-httplib | second pass; single-function memory-safety classes and dispatcher routes done, cross-function lifetime bugs missing |
-| Swift / Objective-C | DVIA, DVIA-v2, iGoat-Swift, Swift.nV, Vapor template | first pass; no injection-class corpus, iOS categories missing |
+| Swift / Objective-C | DVIA, DVIA-v2, iGoat-Swift, Swift.nV, Vapor template | second pass; iOS rules and URL-handler taint done, no injection-class corpus, run-time categories missing |
 
 ## 5. Pending (planned, not built or partly built)
 
@@ -76,9 +75,7 @@ guards, CORS) and Scala (Play, Ebean, XPath, helper functions that return reques
 4. 7z and rar uploads.
 5. Patches beyond the five existing fixers.
 6. Performance measurement on a genuinely idle host (earlier runs were taken with Docker Desktop, an editor and a browser open).
-7. Corpus regression check in CI: the harness exists (section 6) but nothing runs it automatically, because the 49 corpora are
-   third-party clones (1.3 GB on disk, including the 49 corpora and their git metadata, shallow) that CI would have to fetch with `--fetch`; a scheduled job is the open item. The baseline
-   also stores counts only for the corpora present when it was recorded.
+7. Corpus regression check in CI: the workflow exists (`.github/workflows/codeguard-corpus.yml`, weekly and on demand, GitHub Actions) but has not run yet; the first run will show whether the runner's time limit (120 minutes) and the cache are enough for the 49 corpora, and the baseline was recorded on Windows, so a different line-ending or path handling on Linux may show up as differences to investigate.
 8. A vulnerable Kotlin Spring/Ktor backend, a vulnerable Swift/Vapor server and an Objective-C server-side example for recall
    measurement; none was found.
 9. Validation of route reachability on further non-Express repositories (Rust, Scala, C/C++ route inventories are shallow).
