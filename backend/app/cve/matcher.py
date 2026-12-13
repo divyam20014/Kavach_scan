@@ -10,11 +10,27 @@ ambiguous, create an observation or needs_review candidate, not confirmed vulner
 
 from __future__ import annotations
 
+import re
+
 from app.cve.version import is_exact_spec, version_satisfies_spec
 from app.models.common import utc_now
 from app.models.cve_catalog import CveCatalogRecord
 from app.scanners.webapp.components import CveMatch
 from app.storage.repository import StorageRepository
+
+
+def product_key(name: str) -> str:
+    """Comparable form of a product name.
+
+    Case, a `vendor:` prefix, a `.js` suffix and `-`/`_`/`.` separators do not distinguish
+    products (`jquery:jquery`, `jQuery`, `jquery.js`; `jquery-ui`, `jquery_ui`; `angular.js`,
+    `angularjs`). Distinct names stay distinct: `jquery` is not `jquery-ui`, and `angular` is
+    not `angular-material`."""
+    key = name.strip().lower().rsplit(":", 1)[-1]
+    js_suffixed = (".js", "angularjs", "momentjs", "underscorejs", "backbonejs")
+    if key.endswith(js_suffixed) and key != "node.js":
+        key = key.removesuffix(".js").removesuffix("js")
+    return re.sub(r"[-_.\s]+", "", key)
 
 
 class StoredCveCatalog:
@@ -53,10 +69,11 @@ class StoredCveCatalog:
         current = self._refresh()
         if current is None:
             return []
-        product_key = product.strip().lower()
+        wanted = product_key(product)
         out: list[CveMatch] = []
         for entry in current.entries:
-            if entry.product.strip().lower() != product_key:
+            same_name = entry.product.strip().lower() == product.strip().lower()
+            if not same_name and product_key(entry.product) != wanted:
                 continue
             satisfied = version_satisfies_spec(version, entry.version_spec)
             if not satisfied:

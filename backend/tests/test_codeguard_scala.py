@@ -105,3 +105,13 @@ def test_scala_ebean_raw_sql_and_play_xpath_sinks(tmp_path: Path) -> None:
     (tmp_path / "C.scala").write_text(code, encoding="utf-8")
     classes = {f.extra["vuln_class"] for f in analyze(build_inventory(tmp_path).files)}
     assert {"sql_injection", "xpath_injection"} <= classes
+
+
+def test_scala_helper_returning_request_data_and_match_case_binding(tmp_path: Path) -> None:
+    code = ("class C @Inject()(cc: ControllerComponents) extends AbstractController(cc) {\n"
+            "  private def readSettings(request: Request[_]): Option[List[String]] = {\n"
+            "    val raw = request.headers.get(\"Cookie\")\n    raw match {\n      case Some(v: String) => Some(v.split(\",\").toList)\n      case _ => None\n    }\n  }\n"
+            "  def save = Action { implicit request =>\n    readSettings(request) match {\n      case Some(parts) =>\n"
+            "        val f = new File(\"./static/\" + parts(0))\n        Ok(\"x\")\n      case _ => BadRequest(\"no\")\n    }\n  }\n}\n")
+    (tmp_path / "C.scala").write_text(code, encoding="utf-8")
+    assert "path_traversal" in {f.extra["vuln_class"] for f in analyze(build_inventory(tmp_path).files)}

@@ -105,3 +105,20 @@ def test_c_runs_through_the_full_engine_without_failed_engines(tmp_path: Path) -
     res = engine.run_scan(tmp_path, list(engine.ALL_ENGINES), checkpoint=lambda: None)
     assert res.failed_engines == []
     assert any(f.path == "a.c" and f.extra.get("vuln_class") == "command_injection" for f in res.findings)
+
+
+def test_c_unbounded_copies_and_reads_are_buffer_overflows(tmp_path: Path) -> None:
+    code = ("#include <stdio.h>\n#include <string.h>\nint main(int argc, char **argv) {\n  char buf[16];\n  char name[8];\n"
+            "  strcpy(buf, argv[1]);\n  gets(name);\n  scanf(\"%s\", buf);\n  snprintf(buf, sizeof(buf), \"%s\", argv[1]);\n  return 0;\n}\n")
+    (tmp_path / "a.c").write_text(code, encoding="utf-8")
+    lines = sorted(f.line for f in analyze(build_inventory(tmp_path).files) if f.extra["vuln_class"] == "buffer_overflow")
+    assert lines == [6, 7, 8]  # snprintf is bounded
+
+
+def test_c_copy_length_from_the_request_is_flagged_unless_it_was_compared_first(tmp_path: Path) -> None:
+    code = ("void handle(const HttpRequest& req) {\n  char buf[64];\n  size_t n = req.body.size();\n  memcpy(buf, req.body.data(), n);\n}\n"
+            "void safe(const HttpRequest& req) {\n  char buf[64];\n  size_t n = req.body.size();\n  if (n > sizeof(buf)) return;\n  memcpy(buf, req.body.data(), n);\n}\n"
+            "void fixed(const HttpRequest& req) {\n  char buf[64];\n  memcpy(buf, req.body.data(), sizeof(buf));\n}\n")
+    (tmp_path / "a.cpp").write_text(code, encoding="utf-8")
+    lines = sorted(f.line for f in analyze(build_inventory(tmp_path).files) if f.extra["vuln_class"] == "buffer_overflow")
+    assert lines == [4]

@@ -404,3 +404,13 @@ def test_cve_catalog_record_rejects_a_malformed_cve_id_at_the_model_level() -> N
                 }
             ],
         )
+
+
+def test_product_names_match_across_vendor_prefix_case_and_separators() -> None:
+    from app.cve.matcher import product_key
+
+    for same in (("jquery", "jquery:jquery"), ("jQuery", "jquery.js"), ("jquery-ui", "jquery_ui"), ("angular", "angularjs"),
+                 ("moment", "Moment.js"), ("bootstrap", "twitter:bootstrap")):
+        assert product_key(same[0]) == product_key(same[1]), same
+    for different in (("jquery", "jquery-ui"), ("angular", "angular-material"), ("node.js", "node"), ("lodash", "lodash-es")):
+        assert product_key(different[0]) != product_key(different[1]), different

@@ -21,7 +21,9 @@ from app.codeguard import (
     correlate,
     drf,
     gitlog,
+    hardkey,
     iac,
+    jwtcheck,
     logic,
     massmodel,
     nestdto,
@@ -156,7 +158,7 @@ def _run_injection(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
 def _run_authentication(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     _, fs = ctx.api_result()
     st.files_analyzed = len(ctx.inv.files)
-    return [f for f in fs if f.engine == "authentication"] + _rules_for(ctx, "authentication")
+    return [f for f in fs if f.engine == "authentication"] + _rules_for(ctx, "authentication") + jwtcheck.analyze(ctx.inv.files)
 
 
 def _run_authorization(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
@@ -178,6 +180,11 @@ def _run_simple(engine: str) -> Callable[[_Ctx, EngineStatus], list[EngineFindin
         st.files_analyzed = len(ctx.all_files())
         return _rules_for(ctx, engine)
     return run
+
+
+def _run_sast(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
+    st.files_analyzed = len(ctx.all_files())
+    return [*_rules_for(ctx, "sast"), *hardkey.analyze(ctx.inv.files)]
 
 
 def _run_secrets(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
@@ -281,7 +288,7 @@ def _run_git(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
 
 
 RUNNERS: dict[str, Callable[[_Ctx, EngineStatus], list[EngineFinding]]] = {
-    "injection": _run_injection, "sast": _run_simple("sast"), "authentication": _run_authentication,
+    "injection": _run_injection, "sast": _run_sast, "authentication": _run_authentication,
     "authorization": _run_authorization, "api_security": _run_api, "secrets": _run_secrets,
     "configuration": _run_simple("configuration"), "dependencies": _run_dependencies, "git_history": _run_git,
     "sensitive_data": _run_sensitive,

@@ -2242,7 +2242,12 @@ def _ant_to_re(p: str) -> re.Pattern[str]:
 
 # ------------------------------------------------------------------------------- orchestration
 
+# Test sources register routes of their own (a Ktor `testApplication { routing { ... } }`); they are not deployed endpoints.
+_TEST_ROUTES = re.compile(r"(?:^|/)(?:src/test|src/androidTest|tests?|__tests__|spec)/|\.(?:spec|test)\.[jt]sx?$|[a-z]Tests?\.(?:kt|java|cs|scala|swift)$")
+
+
 def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: None) -> tuple[list[Endpoint], list[EngineFinding]]:
+    files = [f for f in files if not _TEST_ROUTES.search(f.path)]
     py = [f for f in files if f.language == "python"]
     other = [f for f in files if f.language != "python"]
     checkpoint()

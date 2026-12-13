@@ -876,3 +876,13 @@ def test_js_stored_field_read_back_into_a_response(tmp_path: Path) -> None:
                                         "app.get('/c/:id', async (req, res) => {\n  const row = await Comment.findOne({ owner: 1 });\n"
                                         "  res.send('<p>' + row.comment + '</p>');\n});\n"})
     assert _stored(findings) == [("a.js", 7)]
+
+
+def test_js_stored_field_escaped_on_write_or_in_the_template_is_not_reported(tmp_path: Path) -> None:
+    (tmp_path / "views").mkdir()
+    (tmp_path / "views" / "a.html").write_text("{{ marked(sanitize(d.note)) }}\n{{ d.memo | safe }}\n", encoding="utf-8")
+    dao = ("function Dao(db) {\n  this.add = (memo, note, cb) => {\n    col.insert({ memo: escapeHtml(memo), note });\n  };\n}\n"
+           "function R() {\n  this.go = (req, res) => {\n    dao.add(req.body.memo, req.body.note, cb);\n  };\n}\n")
+    (tmp_path / "dao.js").write_text(dao, encoding="utf-8")
+    got = _stored(analyze(build_inventory(tmp_path).files))
+    assert got == []  # memo is escaped when stored; note is sanitised where it is rendered

@@ -27,6 +27,7 @@ class LexSink:
     first_arg_only: bool = False  # parameterised-query semantics: only the query text matters
     needs_file: re.Pattern[str] | None = None
     receiver: bool = False  # the tainted value is what the match is called ON (`x.constantize`), so read the text before it
+    always: bool = False  # the call is the flaw whatever it is given (`gets`, `scanf("%s")`): no taint needed
 
 
 def _c(p: str) -> re.Pattern[str]:
@@ -375,7 +376,7 @@ KOTLIN = LangSpec(
 
 RUST = LangSpec(
     sources=_c(r"\b(req|request)\.(query_string|uri|headers|match_info|cookie|cookies|param|path)\s*\(|\b(std::)?env::args\s*\(|"
-               r"\bheaders\(\)\.get\s*\(|"
+               r"\bheaders\(\)\.get\s*\(|\b(?:std::)?fs::read_to_string\s*\(\s*\"|"
                # iron: `req.url.path()`, `req.url.query()`, `req.url.to_string()`, `req.get_ref::<UrlEncodedQuery>()`
                r"\b(?:req|request)\.url\.(?:path|query|to_string|as_ref|into_string|fragment)\s*\(|"
                r"\b(?:req|request)\.(?:get_ref|get_mut)\s*::\s*<[^>]*(?:UrlEncoded|Params|Router)[^>]*>\s*\("),
@@ -419,7 +420,8 @@ RUST = LangSpec(
 
 CPP = LangSpec(
     sources=_c(r"\bargv\s*\[|\bgetenv\s*\(|\bgetopt\w*\s*\(|\bFCGX_GetParam\s*\(|\bmg_get_(var|header)\w*\s*\(|"
-               r"\bcgiGetValue\w*\s*\(|\bcgi_param\s*\("),
+               r"\bcgiGetValue\w*\s*\(|\bcgi_param\s*\(|\bmg_http_get_(?:var|header)\s*\(|"
+               r"\b(?:req|request|hm|msg)(?:\.|->)(?:header|get_header_value|get_param_value|query|body|raw|clean_path|path|uri|params)\b"),
     sinks=(
         LexSink("command_injection", _c(r"(?<![.>\w])(system|popen|_popen|execl|execlp|execle|execv|execvp|execvpe|WinExec|"
                                         r"ShellExecute\w*|CreateProcess\w*)\s*\("), "shell command"),
@@ -431,6 +433,11 @@ CPP = LangSpec(
         LexSink("ssrf", _c(r"\bcurl_easy_setopt\s*\([^;]*CURLOPT_URL|(?<![.>\w])(gethostbyname|getaddrinfo)\s*\("),
                 "outbound network request"),
         LexSink("code_injection", _c(r"(?<![.>\w])(dlopen|LoadLibrary\w*)\s*\("), "dynamic library load"),
+        LexSink("buffer_overflow", _c(r"(?<![.>\w])gets\s*\(|(?<![.>\w])(?:f|s)?scanf\s*\([^;]*\"[^\"]*%(?:\[[^\]]*\]|s)"), "read into a buffer with no width", always=True),
+        # unbounded copies: the destination size plays no part, whatever the source holds
+        LexSink("buffer_overflow", _c(r"(?<![.>\w])(?:strcpy|stpcpy|strcat|wcscpy|wcscat|sprintf|vsprintf)\s*\("), "unbounded copy"),
+        # bounded by a length that comes from the input
+        LexSink("buffer_overflow", _c(r"(?<![.>\w])(?:memcpy|memmove|strncpy|strncat|memset)\s*\("), "copy with an input-controlled length"),
     ),
     sanitizers=(
         (_c(r"(?<![.>\w])(atoi|atol|atoll|strtol|strtoul|strtoll|strtoull|strtod|strtof)\s*\(|\bstd::(stoi|stol|stoll|stoul|stoull|stod|stof)\s*\("),
@@ -446,6 +453,8 @@ CPP = LangSpec(
                    rf"\b(?:recv|recvfrom|read|pread)\s*\(\s*[\w.>-]+\s*,\s*(?:\(\w+\s*\*\)\s*)?&?({IDENT})|"
                    rf"\bscanf\s*\(\s*\"[^\"]*\"\s*,\s*&?({IDENT})"),
     copy_calls=_c(rf"\b(?:sprintf|snprintf|strcpy|strncpy|strcat|strncat|stpcpy|memcpy)\s*\(\s*&?({IDENT})\s*,(.*)\)"),
+    # a handler that receives the parsed request: `void handle(const HttpRequest& req, ...)`, `httplib::Request`, `mg_http_message *hm`
+    param_sources=_c(rf"(?:const\s+)?(?:struct\s+)?(?:\w+::)*(\w*(?:Request|Req|http_message)\w*)\s*[&*]+\s*({IDENT})\b"),
 )
 
 _SWIFT_NUM = (r"\b(?:U?Int(?:8|16|32|64)?|Double|Float|Float80|CGFloat|Bool|UUID|Decimal)\s*\(|"
@@ -697,6 +706,7 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
         out.extend(_template_stored(files, js_fields))
     # A sink already reported from a source in the same function is not repeated as a call-chain
     # finding, and one callee sink reached from several call sites is reported once.
+    out = [f for f in out if not (f.extra.get("vuln_class") == "buffer_overflow" and re.search(r"(?i)(?:^|/)[^/]*fuzz[^/]*(?:/|$)", f.path))]
     direct = {(f.extra["vuln_class"], f.path, f.line) for f in out if f.extra.get("interprocedural") != "true"}
     seen: set[tuple[str, str, int]] = set()
     unique: list[EngineFinding] = []
@@ -817,6 +827,8 @@ def _js_note_writes(stmt: str, spec: LangSpec, env: dict[str, _Var], path: str, 
             if key in _STORED_IGNORE or key.startswith("_"):
                 continue
             t = _taint_in(expr, spec, env)
+            if t is not None and "xss" in (t.sanitized | _sanitizer_classes(expr, spec)):
+                continue  # escaped or sanitised on the way in: what is stored is not markup
             if t is not None and not t.origin.startswith(("stored field", "archive entry")) and not (_NUM - {"xss", "ssti"}) <= t.sanitized:
                 direct.setdefault(key, (path, lineno))
             elif func and re.fullmatch(r"[A-Za-z_$][\w$]*", expr) and expr in params:
@@ -857,6 +869,9 @@ _TPL_UNESCAPED = (
 )
 
 
+_TPL_ESCAPED = re.compile(r"(?i)sanitiz|purify|escape|\bxss\s*\(|\bclean\s*\(|\|\s*(?:e|escape|force_escape|striptags)\b")
+
+
 def _template_stored(files: list[SourceFile], fields: dict[str, tuple[str, int]]) -> list[EngineFinding]:
     """Unescaped output of a stored field in a server-side template: `<%- doc.memo %>`, `{{{ doc.memo }}}`,
     `{{ marked(doc.memo) }}`, `{{ doc.memo | safe }}`."""
@@ -869,7 +884,8 @@ def _template_stored(files: list[SourceFile], fields: dict[str, tuple[str, int]]
             continue
         for lineno, line in enumerate(sf.text.splitlines(), 1):
             for rx in _TPL_UNESCAPED:
-                hit = next((rm for m in rx.finditer(line) if (rm := read.search(m.group("e")))), None)
+                hit = next((rm for m in rx.finditer(line) if (rm := read.search(m.group("e")))
+                            and not _TPL_ESCAPED.search(m.group("e"))), None)
                 if hit is None:
                     continue
                 p, ln = fields[hit.group(1).lower()]
@@ -944,6 +960,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
     env: dict[str, _Var] = {}
     cur_func: str = ""
     cur_params: list[str] = []
+    c_bounds: set[str] = set()  # C/C++: names compared against a limit earlier in the function
+    match_taint: _Var | None = None  # Scala: the tainted scrutinee of the `match` whose cases are being read
     js_objs: dict[str, list[tuple[str, str]]] = {}
     spec = _with_archive_vars(spec, sf.text)
     guarded: dict[str, str] = {}  # `typeof req.body.id` checked as a string -> alias standing for that value
@@ -965,6 +983,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             if not (js and env and _LOCAL_CLOSURE.match(stmt)):  # a local `const f = () => {` still sees the enclosing scope
                 env = {}
             guarded = {}
+            c_bounds = set()
             if js_stored is not None and not _LOCAL_CLOSURE.match(stmt):
                 fd = _parse_funcdef(stmt, sf.language)
                 cur_func, cur_params = (fd[0], fd[1]) if fd else ("", [])
@@ -983,6 +1002,9 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
         if sf.language == "rust" and "|" in stmt and "warp::" in sf.text:
             _seed_closure_params(stmt, lineno, raw, env)
 
+        if sf.language in ("c", "c++") and re.match(r"\s*(?:\}\s*else\s+)?if\b", stmt):
+            if re.search(r"(?:>=|<=|(?<![-<>])>(?!>)|(?<!<)<(?!<))", stmt):  # a comparison: every name in the condition counts as checked
+                c_bounds.update(tok.rstrip("-") for tok in re.findall(r"[A-Za-z_][\w.>-]*", stmt) if tok != "if")
         if sf.language == "rust":
             _apply_rust_guards(stmt, env)
         if sf.language in ("javascript", "typescript"):
@@ -1006,6 +1028,10 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             _note_writes(stmt, sf.language, spec, env, sf.path, lineno, writes)
         if js_stored is not None and writes is not None and not is_func and not _TEST_FILE.search(sf.path):
             _js_note_writes(stmt, spec, env, sf.path, lineno, js_stored, cur_func, cur_params, js_objs, writes)
+        for sk in spec.sinks:
+            if sk.always and (am2 := sk.rx.search(stmt)) and (sk.vuln, lineno) not in seen:
+                seen.add((sk.vuln, lineno))
+                findings.append(_finding(sf, sk, _Var(f"{am2.group(0).strip()[:40]}... reads without a bound", lineno, frozenset(), raw), lineno, raw))
         # sinks (checked before assignment so `x = sink(x)` still reports)
         if rhs_taint is not None or src_m:
             for sk in spec.sinks:
@@ -1028,10 +1054,24 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                         continue
                     if sk.vuln == "mass_assignment" and not _mass_whole(sf, hay, env):
                         continue
+                    if sk.vuln == "buffer_overflow" and (bc := re.search(r"(?<![.>\w])(?:memcpy|memmove|strncpy|strncat|memset)\s*\(", stmt)):
+                        bargs = _split_top(_first_arg(stmt, bc.end() - 1)[1])
+                        if len(bargs) < 3 or _taint_in(bargs[2], spec, env) is None:
+                            continue  # the copy length is not itself request data
+                        if c_bounds and any(tok in c_bounds for tok in re.findall(r"[A-Za-z_][\w.>-]*", bargs[2])):
+                            continue  # the length was compared against a limit earlier in this function
                     if (sk.vuln, lineno) in seen:
                         continue
                     seen.add((sk.vuln, lineno))
                     findings.append(_finding(sf, sk, t, lineno, raw))
+        if sf.language == "scala":
+            if is_func:
+                match_taint = None
+            elif re.search(r"\bmatch\s*\{\s*$", stmt):
+                match_taint = rhs_taint
+            elif match_taint is not None and (cm2 := re.match(r"\s*case\s+(?:\w+\(\s*)?(?:(\w+)\s*(?::[^,)=]+)?)", stmt)) \
+                    and cm2.group(1) and cm2.group(1) not in ("_", "None", "Nil") and cm2.group(1)[0].islower():
+                env[cm2.group(1)] = _Var(match_taint.origin, match_taint.line or lineno, match_taint.sanitized, raw)
         if inter is not None and not is_func and (rhs_taint is not None or src_m):
             findings.extend(inter.call_findings(sf, spec, lineno, stmt, env, raw))
         if spec.out_sources is not None:
@@ -1218,6 +1258,9 @@ def _seed_params(spec: LangSpec, sf: SourceFile, lineno: int, text: str, env: di
                 return
             env[groups[0]] = _Var(f"route parameter '{groups[0]}' ({groups[1]})", lineno, frozenset(), text.strip()[:200])
             continue
+        if sf.language in ("c", "c++"):
+            env[groups[1]] = _Var(f"request parameter '{groups[1]}' ({groups[0]})", lineno, frozenset(), text.strip()[:200])
+            continue
         if sf.language == "rust":
             name, typ = groups[0] or groups[2], groups[1] or groups[3]
             if INT_TYPES.search(typ or ""):
@@ -1284,7 +1327,7 @@ def _ternary(text: str) -> tuple[str, str] | None:
             depth += 1
         elif ch in ")]}":
             depth -= 1
-        elif depth == 0 and ch == "?" and q < 0 and text[i + 1:i + 2] not in (".", "?") and text[i - 1:i] in (" ", "\t", ")", "]"):
+        elif depth == 0 and ch == "?" and q < 0 and text[i + 1:i + 2] not in (".", "?", ":") and text[i - 1:i] in (" ", "\t", ")", "]"):
             # (a `?` right after a name is Ruby's `empty?` or Swift/Kotlin optional syntax, not an operator)
             q = i
         elif depth == 0 and ch == ":" and q >= 0:
@@ -1444,6 +1487,21 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
     if sk.vuln == "deserialization" and sf.language in ("javascript", "typescript") \
             and re.match(r"\s*(?:await\s+)?(?:fs(?:\.promises)?\.)?readFile(?:Sync)?\s*\(", hay):
         return True  # `yaml.load(fs.readFileSync(path))` loads file content; a tainted path is the path-traversal sink's concern
+    if sk.vuln == "sql_injection" and sf.language == "kotlin":
+        if re.search(r"\b(?:md|digest|mac|hasher|messageDigest|crc\w*)\s*\.\s*update\s*\(", stmt):
+            return True  # a message digest is fed bytes, not SQL
+        if re.search(r"\b\w*(?:Service|Repository|Repo|Dao|DAO|Store|Manager)\s*\.\s*\w+\s*\(\s*[A-Za-z_][\w.]*\s*[,)]", stmt) \
+                and not re.search(r"[\"`]", hay.split(",")[0]):
+            return True  # `articleService.update(id, dto)`: the application's own method, whose body is the interprocedural pass's concern
+    if sk.vuln == "buffer_overflow":
+        call = re.search(r"(?<![.>\w])(memcpy|memmove|strncpy|strncat|memset)\s*\(", stmt)
+        if call:  # only the length argument matters: a literal, a sizeof or a clamp bounds it
+            args = _split_top(_first_arg(stmt, call.end() - 1)[1])
+            n = args[2] if len(args) > 2 else ""
+            if not n.strip() or re.fullmatch(r"\s*(?:\(\w+\)\s*)?(?:sizeof\b.*|\d+u?l*|[A-Z][A-Z0-9_]+)\s*", n) \
+                    or re.search(r"\bsizeof\b|\bmin\s*\(|\bMIN\s*\(|\bstd::min\b", n):
+                return True
+            return False
     if sk.vuln == "xss" and sf.language == "rust" and re.match(r"\s*let\b", stmt) and "format!" in stmt \
             and not re.search(r"\bHtml\s*\(|Response::with|HttpResponse|text/html", stmt):
         return True  # `let page = format!("<h1>{}", x);` only builds text: the response that sends it is the sink
@@ -1618,12 +1676,15 @@ def _parse_funcdef(stmt: str, language: str) -> tuple[str, list[str]] | None:
 _RETURN = re.compile(r"^\s*return\s+(.+?);?\s*$")
 
 
+_SCALA_VALUE_RETURN = re.compile(r"\)\s*:\s*(?:Option\[(?:String|List\[String\]|Seq\[String\]|Array\[String\])\]|String|List\[String\]|Seq\[String\]|Array\[String\])\s*=")
+
+
 def _source_helpers(files: list[SourceFile]) -> dict[str, set[str]]:
     """Functions that hand request data back to their caller (`func getInput(r) string { return r.URL.Query().Get("x") }`):
     a call to one is itself a source. Only names defined once in a language count, so `get` or `value` never qualify
     through a different definition; a return that passes through a sanitiser for every class does not count."""
     comment_re = re.compile(r"^\s*(//|#|\*|/\*)")
-    defs: dict[tuple[str, str], list[tuple[LangSpec, list[tuple[int, str]]]]] = {}
+    defs: dict[tuple[str, str], list[tuple[LangSpec, list[tuple[int, str]], str]]] = {}
     for sf in files:
         spec = SPECS.get(sf.language)
         if spec is None or sf.language == "objective-c":
@@ -1637,19 +1698,24 @@ def _source_helpers(files: list[SourceFile]) -> dict[str, set[str]]:
                 continue
             end = heads[n + 1] if n + 1 < len(heads) else len(stmts)
             if end - k <= 60:
-                defs.setdefault((sf.language, parsed[0]), []).append((spec, stmts[k + 1:end]))
+                defs.setdefault((sf.language, parsed[0]), []).append((spec, stmts[k + 1:end], stmts[k][1]))
     found: dict[str, set[str]] = {}
     for _ in range(3):  # a helper that returns another helper's result is found on the next round
         grew = False
         for (lang, name), ds in defs.items():
             if len(ds) != 1 or name in found.get(lang, set()):
                 continue
-            spec, body = ds[0]
+            spec, body, head = ds[0]
             sources = spec.sources
             if found.get(lang):
                 sources = re.compile(sources.pattern + "|" + _helper_rx(found[lang]).pattern)
             assigned = {m.group(1) for _, st in body if (m := re.match(rf"\s*(?:var\s+)?({IDENT})\s*:?=(?!=)\s*(.+)", st))
                         and sources.search(m.group(2))}
+            if lang == "scala" and _SCALA_VALUE_RETURN.search(head) and any(sources.search(st) for _, st in body) \
+                    and not any(re.match(r"\s*(?:Ok|BadRequest|Redirect|Action)\b", st) for _, st in body):
+                found.setdefault(lang, set()).add(name)  # the last expression is the value: a helper that reads the request
+                grew = True
+                continue
             for _, st in body:
                 rm = _RETURN.match(st)
                 if rm is None:
@@ -1880,8 +1946,8 @@ class _Inter:
 
 
 _CLI_ORIGIN = re.compile(r"\bargv\b|\bARGV\b|\bos\.Args\b|\benv::args\b|\bCommandLine\.arguments\b|\bNSProcessInfo\b|"
-                         r"\bProcessInfo\b|\bprocess\.env\b")
-_CLI_NOTE = (" The value comes from the command line or process environment, which the operator controls: this is only "
+                         r"\bProcessInfo\b|\bprocess\.env\b|\bfs::read_to_string\b")
+_CLI_NOTE = (" The value comes from the command line, the process environment or a file, which the operator controls: this is only "
              "exploitable where an attacker can influence how the program is invoked (setuid tools, wrapper scripts, "
              "CI jobs), so it is reported as low severity.")
 

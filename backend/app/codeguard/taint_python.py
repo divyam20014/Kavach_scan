@@ -91,6 +91,14 @@ VULN_CLASSES: dict[str, dict[str, Any]] = {
         fix="Load only URLs whose scheme and exact host are on an allow-list, and keep JavaScript and file access off for "
             "content you do not control.",
         example='if (Uri.parse(url).host == "shop.example.com") webView.loadUrl(url)'),
+    "buffer_overflow": dict(
+        rule="CG-PY-BOF", title="Unbounded copy of untrusted data into a fixed buffer", cwe=[120, 787],
+        owasp=["A03:2021-Injection"], severity="high", category="memory_safety",
+        impact="Request or input data longer than the destination buffer overwrites adjacent memory, which usually crashes the process "
+               "and can give an attacker control of execution.",
+        fix="Use bounded copies sized from the destination (snprintf, strlcpy, std::string, std::copy_n with a checked length) and "
+            "validate every length that comes from input before it reaches memcpy or a loop bound.",
+        example="snprintf(path, sizeof(path), \"%s\", input);"),
     "mass_assignment": dict(
         rule="CG-PY-MASS", title="Mass assignment of request data into a model", cwe=[915],
         owasp=["A01:2021-Broken Access Control"], severity="medium", category="authorization",

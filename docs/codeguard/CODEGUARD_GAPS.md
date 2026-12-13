@@ -1,0 +1,84 @@
+# CodeGuard — gaps and pending work
+
+Written 2026-12-13, after the corpus rounds that ran from the DRF validation to the C/C++, Swift, Objective-C and Kotlin passes.
+It replaces the "next gap" lists scattered through CODEGUARD_PROGRESS.md and CODEGUARD_LIMITATIONS.md as the single place to
+look; those files keep the detail and the evidence. **Gap** means something the scanner should find (or should stop reporting)
+and does not. **Pending** means planned product work that has not been started or is only partly built.
+
+## 1. Closed in this stretch (for reference)
+
+DRF serializer analysis (CG-DRF-001/002), vendored JavaScript libraries matched against the advisory catalog, bundled and minified
+code skipped, mass assignment in six languages and then graded by the bound model (CG-MASS-001), NodeGoat and two NestJS apps
+(handler joins, guards written below the verb, request DTOs CG-NEST-001, injected-service resolution, spawn/doT/XPath/`@Redirect`
+sinks), stored XSS for JS/TS and server-side templates, escape-aware stored XSS, Rust (warp, iron, Rocket, sockets, XPath, validator
+guards, CORS) and Scala (Play, Ebean, XPath, helper functions that return request data, `match` binding), JWT `none` acceptance
+(CG-JWT-001), hard-coded cryptographic keys (CG-CRYPTO-010), catalog product-name aliases, a C/C++ buffer-overflow class
+(CG-LX-BOF), file-sourced taint for literal paths in Rust, Kotlin false positives, test-file routes and CocoaPods/Carthage skipped.
+
+## 2. Gaps: detection
+
+| Area | Gap | Evidence |
+| --- | --- | --- |
+| C / C++ | No use-after-free, double free, integer overflow before allocation, type confusion, format-string (`printf(user)`) or out-of-bounds index detection; `buffer_overflow` is limited to unbounded copies, unbounded `scanf`/`gets` and request-controlled copy lengths. | damn-vulnerable-web-server documents 14 challenges; the scan reports its path `strcpy` and a few sinks only. |
+| C / C++ | Route inventory for the less common HTTP frameworks (custom parsers such as DVWS, libmicrohttpd, Drogon, Crow, Pistache) is missing, so the findings carry no route, auth state or attack path. | DVWS: 0 entry points. |
+| Swift / Objective-C | No iOS-specific categories: secrets in `NSUserDefaults`/plist, `UIPasteboard`, URL-scheme and universal-link handlers, ATS exceptions, keychain accessibility, WKWebView bridges, weak biometric checks. | DVIA, DVIA-v2, iGoat-Swift, Swift.nV yield secrets-engine findings only. |
+| Swift (Vapor) | Taint engine and routes are unvalidated on a vulnerable server: no deliberately vulnerable Vapor application was found. | Only a clean Vapor template was scanned. |
+| Kotlin | No deliberately vulnerable Spring/Ktor backend was found, so recall is unmeasured; precision was checked on the Ktor samples and PetClinic. | Two false positives fixed. |
+| Rust | Hard-coded `age` and `camellia` keys (4 of the benchmark's 10 key programs); file reads other than a literal path are not sources; SQL built in one function and run in another is found only when the callee name is unique. | `rust-benchmark1` suite. |
+| JS / TS | Stored taint matches fields by name across the repository; ORM calls that take the whole body (`Model.create(req.body)`) name no field and are not recorded; escapes applied in an unresolved helper are not seen. | NodeGoat memos found; design limits listed in CODEGUARD_LIMITATIONS. |
+| JS / TS | Prototype pollution, ReDoS, e-mail header injection, LDAP injection through query strings built for another service, and CSRF tied to application logic are not found. | BrokenCrystals documented issues. |
+| NestJS | `PartialType`/`OmitType`/`PickType` composition, DTOs from packages and `any` bodies are not read; a global guard that is itself a no-op, or skipped by a custom decorator, is not modelled. | CG-NEST-001 limits. |
+| Mass assignment | Rails `attr_accessible`, Eloquent `$casts`/`$hidden`, Django model forms outside DRF, Spring `@InitBinder` allow-lists and a controller that overwrites the attribute after binding are not read; the privileged-name list does not know domain fields (`isPremium`, `discount`). | CG-MASS-001 limits. |
+| Scala | Helpers returning anything other than a string-like value are not sources; Scala XXE on a request body (`DocumentBuilder.parse`) is not detected; Play routes only from `conf/routes`. | HelloShiftLeft. |
+| Crypto | Keys defined in another file, assembled from literals or read from a checked-in file are not seen; only constructor-level literals. | CG-CRYPTO-010 limits. |
+| Dependencies | Catalog matching is by product name; a catalog that uses CPE strings or vendor display names does not match; no bundled advisory data (operator import only). | Matcher design. |
+| Business logic | Flows split across helpers and services (check in one function, write in another) and auto-generated REST endpoints are not modelled. | M24 notes. |
+| Interprocedural | Calls through objects, interfaces, overrides, callbacks and closures stored in variables are not followed; four call levels at most for the lexical languages. | `call_graph` limitations. |
+| Go | Handlers stored in struct fields are not joined to routes. | Go validation notes. |
+| PHP / Blade | No Blade taint (only the `{!! !!}` rule); no route inventory for script-per-URL PHP (DVWA-style). | DVWA, Laravel CTF. |
+| Android | Follow-ups from the Android passes (component export analysis beyond the manifest, WebView bridges in Kotlin). | PROGRESS.md. |
+
+## 3. Gaps: precision (things reported that should not be, or are over-graded)
+
+- NoSQL injection on `findOne({ email })` for a string parameter is reported on ORMs where the value is almost always a scalar
+  (3 findings on BrokenCrystals); it is plausible with a JSON body but low confidence.
+- Declaration-level findings (CG-MASS-001, CG-NEST-001, CG-DRF-001/002) do not follow the service: a service that overwrites the
+  attribute is still reported.
+- `Pods`/`Carthage`/`.build` are skipped, but other vendored trees (`third_party/`, `vendor/` outside the known names, copied
+  single-file libraries) still produce findings in library code.
+- Unbounded `sscanf("%[^...]")` is reported in mature libraries (mongoose SSI), where the surrounding buffer sizes make it benign.
+- Missing-authentication findings on example servers and sample apps are accurate but not actionable; there is no "this is a demo
+  directory" heuristic beyond test folders.
+
+## 4. Validation status by language and framework
+
+| Language / framework | Corpora run | State |
+| --- | --- | --- |
+| Python (Flask, Django, DRF) | PyGoat, django.nV, SecureBank, VVDA | validated |
+| JavaScript / TypeScript (Express, NestJS) | Juice Shop (14/15 key), NodeGoat, BrokenCrystals, damn-vulnerable-nestjs | validated |
+| Java (Spring) | WebGoat | validated |
+| C# (ASP.NET) | WebGoat.NET, dvcsa, vcoreapp | validated (small apps) |
+| PHP (Laravel, plain) | Laravel CTF, DVWA | validated; Blade and script-per-URL partial |
+| Ruby (Rails) | RailsGoat | validated (one app) |
+| Go | vuLnDAP, go-test-bench | validated (small) |
+| Rust | 17 repositories incl. a 24-program benchmark | validated; gaps in section 2 |
+| Scala (Play) | HelloShiftLeft, play-webgoat, Play samples | validated; gaps in section 2 |
+| Kotlin (Android) | Goatlin, InsecureShop | validated |
+| Kotlin (Spring, Ktor) | Ktor samples, PetClinic | precision only, no vulnerable backend |
+| C / C++ | DVWS, CGI login, mongoose, cpp-httplib | first pass; memory-safety classes missing |
+| Swift / Objective-C | DVIA, DVIA-v2, iGoat-Swift, Swift.nV, Vapor template | first pass; no injection-class corpus, iOS categories missing |
+
+## 5. Pending (planned, not built or partly built)
+
+1. Image-layer scanning (container engine reads Dockerfiles only).
+2. Licence policy checks on the SBOM.
+3. Git-host connectors (GitHub, GitLab, Bitbucket): pull-request comments and status checks, scheduled and incremental scans.
+4. 7z and rar uploads.
+5. Patches beyond the five existing fixers.
+6. Performance measurement on a genuinely idle host (earlier runs were taken with Docker Desktop, an editor and a browser open).
+7. A corpus-regression harness inside the repository: the validation scans and the Juice Shop injection key run from scratch
+   files outside the repo, so a regression is caught only when someone runs them. Turning the key and the per-corpus finding
+   counts into a CI check needs the corpora to be fetchable in CI.
+8. A vulnerable Kotlin Spring/Ktor backend, a vulnerable Swift/Vapor server and an Objective-C server-side example for recall
+   measurement; none was found.
+9. Validation of route reachability on further non-Express repositories (Rust, Scala, C/C++ route inventories are shallow).
