@@ -149,6 +149,18 @@ def looks_vendored_tree(rel: str, language: str) -> bool:
     return bool(language) and language != "play-routes" and _VENDORED_TREE.search(rel) is not None
 
 
+_DEP_PARENT = frozenset({"lib", "libs", "deps", "dep", "dependencies", "ext", "vendor", "vendors", "contrib"})
+_LICENSE_FILE = re.compile(r"(?i)^(?:licen[sc]e|copying|unlicense|notice)(?:[._-]\w+)?$")
+
+
+def looks_vendored_dir(rel: str, licensed: set[str]) -> bool:
+    """A library copied under another name: a directory below `lib/`, `deps/`, `ext/` and the like that carries its own
+    LICENSE or COPYING file is another project's tree (`deps/lua/COPYING`, `lib/zlib/LICENSE`), whatever it is called.
+    `licensed` holds the directories seen so far that have such a file."""
+    parts = rel.split("/")[:-1]
+    return any(parts[k - 1].lower() in _DEP_PARENT and "/".join(parts[:k + 1]) in licensed for k in range(1, len(parts)))
+
+
 def looks_bundled(rel: str, text: str, language: str) -> bool:
     """Third-party JavaScript shipped inside the repository (a minified file, a webpack bundle, a library such as TinyMCE or
     jQuery in a `static/` folder). It is not the project's code, it is the slowest thing to analyse (a megabyte on one line
@@ -183,12 +195,16 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
     seen = 0
     fw_found: dict[str, set[str]] = {}
     root = root.resolve()
+    licensed: set[str] = set()
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         checkpoint()
         dirnames[:] = sorted(
             d for d in dirnames
             if d not in SKIP_DIRS and not os.path.islink(os.path.join(dirpath, d))
         )
+        rel_dir = Path(dirpath).relative_to(root).as_posix()
+        if rel_dir != "." and any(_LICENSE_FILE.match(n) for n in filenames):
+            licensed.add(rel_dir)
         for name in sorted(filenames):
             full = Path(dirpath, name)
             rel = full.relative_to(root).as_posix()
@@ -250,7 +266,7 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
                 continue
             total_bytes += size
             text = blob.decode("utf-8", errors="replace")
-            bundled = looks_bundled(rel, text, lang) or looks_vendored_tree(rel, lang)
+            bundled = looks_bundled(rel, text, lang) or looks_vendored_tree(rel, lang) or (bool(lang) and looks_vendored_dir(rel, licensed))
             if lang in ("javascript", "typescript") and (bundled or _STATIC_ROOT.search(rel) or _BUNDLE_DIR.search(rel)):
                 lib = detect_vendored(rel, text)
                 if lib is not None:

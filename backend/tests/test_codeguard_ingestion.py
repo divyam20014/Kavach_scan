@@ -558,3 +558,22 @@ def test_bundled_third_party_javascript_is_left_out(tmp_path: Path) -> None:
     assert inv.bundled == 2 and inv.coverage()["bundled_files_skipped"] == 2
     assert not looks_bundled("lib/util.js", "x = 1\n", "javascript")
     assert not looks_bundled("static/app.min.js", minified, "python")
+
+
+def test_library_copied_under_a_dependency_directory_with_its_own_licence_is_left_out(tmp_path: Path) -> None:
+    from app.codeguard.inventory import build_inventory
+
+    (tmp_path / "deps" / "lua").mkdir(parents=True)
+    (tmp_path / "deps" / "lua" / "COPYING").write_text("MIT")
+    (tmp_path / "deps" / "lua" / "lstrlib.c").write_text("int f(char *s) { char b[8]; strcpy(b, s); return 0; }\n")
+    (tmp_path / "deps" / "lua" / "src").mkdir()
+    (tmp_path / "deps" / "lua" / "src" / "lvm.c").write_text("int g(char *s) { return 0; }\n")
+    (tmp_path / "deps" / "ours").mkdir()  # no licence file of its own: the project's code
+    (tmp_path / "deps" / "ours" / "main.c").write_text("int main(void) { return 0; }\n")
+    (tmp_path / "packages" / "api").mkdir(parents=True)  # a monorepo package with a LICENSE is not a dependency directory
+    (tmp_path / "packages" / "api" / "LICENSE").write_text("MIT")
+    (tmp_path / "packages" / "api" / "index.js").write_text("app.get('/x', (req, res) => res.send(req.query.q))\n")
+    inv = build_inventory(tmp_path)
+    kept = {f.path for f in inv.files}
+    assert "deps/ours/main.c" in kept and "packages/api/index.js" in kept
+    assert not {p for p in kept if p.startswith("deps/lua/")}

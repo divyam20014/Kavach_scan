@@ -1110,6 +1110,7 @@ class _LexAnalyzer:
 
     def routes(self) -> list[_Route]:
         out: list[_Route] = []
+        out.extend(self._servlets())
         for sf in self.files:
             if sf.language in ("javascript", "typescript"):
                 out.extend(self._express(sf))
@@ -1342,6 +1343,42 @@ class _LexAnalyzer:
             if re.search(r"@(Req|Request)\(\)", sig_lines) or re.search(r"@(User|CurrentUser|AuthUser)\(", sig_lines):
                 r.owner_evidence = r.owner_evidence or "authenticated principal injected (@User/@Req)"
             out.append(r)
+        return out
+
+    def _servlets(self) -> list[_Route]:
+        """`HttpServlet` subclasses: one route per `doGet`/`doPost`/... method at each path the class is mapped to by
+        `@WebServlet("/x")` or by a registration anywhere in the project (`servlet(new AccountServlet(svc), "/accounts")`,
+        `new ServletRegistrationBean(new X(), "/x")`)."""
+        servlets: dict[str, tuple[SourceFile, list[str]]] = {}
+        for sf in self.files:
+            if sf.language != "java" or "Servlet" not in sf.text:
+                continue
+            for cm in re.finditer(r"\bclass\s+(\w+)[^{;]*?\bextends\s+(?:\w+\.)*(?:HttpServlet|GenericServlet)\b", sf.text):
+                head = sf.text[max(0, cm.start() - 400):cm.start()]
+                paths = re.findall(r'"(/[^"]*)"', head[head.rfind("@WebServlet"):]) if "@WebServlet" in head else []
+                servlets[cm.group(1)] = (sf, paths)
+        if not servlets:
+            return []
+        for sf in self.files:
+            if sf.language != "java":
+                continue
+            for name, (_, paths) in servlets.items():
+                for rm in re.finditer(rf'\bnew\s+{re.escape(name)}\s*\((?:[^()]|\([^()]*\))*\)\s*,\s*"(/[^"]*)"', sf.text):
+                    if rm.group(1) not in paths:
+                        paths.append(rm.group(1))
+        out: list[_Route] = []
+        for name, (sf, paths) in sorted(servlets.items()):
+            lines = sf.text.splitlines()
+            for path in paths:
+                for k, ln in enumerate(lines):
+                    dm = re.search(r"\bvoid\s+do(Get|Post|Put|Delete|Head|Options)\s*\(", ln)
+                    if dm is None:
+                        continue
+                    body = _brace_region(lines, k)
+                    rt = _Route(dm.group(1).upper(), path, "servlet", sf.path, k + 1, f"{name}.do{dm.group(1)}")
+                    rt.params = sorted(set(re.findall(r'getParameter\(\s*"(\w+)"', body)))
+                    self._body_evidence(rt, body)
+                    out.append(rt)
         return out
 
     def _spring(self, sf: SourceFile) -> list[_Route]:

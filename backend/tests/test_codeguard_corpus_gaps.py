@@ -250,3 +250,156 @@ def test_returning_a_view_name_from_a_plain_controller_is_not_xss_but_response_b
     assert ("xss", 8) not in got
     assert ("xss", 14) in got
 
+
+def _scan_files(tmp_path: Path, files: dict[str, str]) -> set[tuple[str, str, int]]:
+    for name, code in files.items():
+        p = tmp_path / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(code, encoding="utf-8")
+    return {(f.path, f.extra["vuln_class"], f.line) for f in analyze(build_inventory(tmp_path).files)}
+
+
+UNANNOTATED = """import org.springframework.web.bind.annotation.*;
+@RestController
+public class U {
+    @GetMapping("/a")
+    public String a(String id) {
+        return jdbc.queryForObject("select 1 where id = '" + id + "'", String.class);
+    }
+    @GetMapping("/b")
+    public String b(Integer id, @RequestParam String name) {
+        return jdbc.queryForObject("select 1 where id = " + id + " and n = '" + name + "'", String.class);
+    }
+    String helper(String id) {
+        return jdbc.queryForObject("select 1 where id = '" + id + "'", String.class);
+    }
+}
+"""
+
+
+def test_spring_binds_unannotated_string_parameters_of_mapped_handlers_only(tmp_path: Path) -> None:
+    got = {(v, ln) for _, v, ln in _scan_files(tmp_path, {"U.java": UNANNOTATED}) if v == "sql_injection"}
+    assert got == {("sql_injection", 6), ("sql_injection", 10)}
+
+
+def test_static_helper_call_beats_a_same_named_method_in_the_calling_file(tmp_path: Path) -> None:
+    got = _scan_files(tmp_path, {
+        "HttpClientUtils.java": "package a;\nimport java.net.URL;\npublic class HttpClientUtils {\n"
+                                "    public static String URLConnection(String url) throws Exception {\n"
+                                "        URL u = new URL(url);\n        return u.openConnection().toString();\n    }\n}\n",
+        "SSRF.java": "package a;\nimport org.springframework.web.bind.annotation.*;\n@RestController\npublic class SSRF {\n"
+                     "    @GetMapping(\"/x\")\n    public String URLConnection(String url) throws Exception {\n"
+                     "        return HttpClientUtils.URLConnection(url);\n    }\n}\n"})
+    assert ("HttpClientUtils.java", "ssrf", 5) in got
+
+
+LDAP_JNDI = """import javax.naming.directory.*;
+import org.springframework.web.bind.annotation.*;
+@RestController
+public class J {
+    DirContext ctx;
+    @GetMapping("/l")
+    public Object l(@RequestParam String uid) throws Exception {
+        String filter = "(&(uid=" + uid + "))";
+        return ctx.search("dc=x", filter, null);
+    }
+}
+"""
+
+
+def test_javax_naming_search_with_the_filter_as_second_argument_is_ldap_injection(tmp_path: Path) -> None:
+    assert ("J.java", "ldap_injection", 9) in _scan_files(tmp_path, {"J.java": LDAP_JNDI})
+
+
+STREAMS = """import java.io.*;
+import java.util.*;
+import org.springframework.web.bind.annotation.*;
+import groovy.lang.GroovyShell;
+@RestController
+public class S {
+    @GetMapping("/d")
+    public String d(String base64) throws Exception {
+        byte[] bytes = Base64.getDecoder().decode(base64);
+        ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes));
+        in.readObject();
+        return "x";
+    }
+    @GetMapping("/g")
+    public void g(String cmd) {
+        new GroovyShell().evaluate(cmd);
+    }
+    @GetMapping("/g2")
+    public void g2(String cmd) {
+        List<String> ok = Arrays.asList("id", "whoami");
+        if (!ok.contains(cmd)) {
+            throw new RuntimeException("no");
+        }
+        GroovyShell shell = new GroovyShell();
+        shell.evaluate(cmd);
+    }
+}
+"""
+
+
+def test_deserialising_a_stream_built_from_request_data_and_allow_list_guards(tmp_path: Path) -> None:
+    got = {(v, ln) for _, v, ln in _scan_files(tmp_path, {"S.java": STREAMS}) if v in ("deserialization", "code_injection")}
+    assert ("deserialization", 11) in got and ("code_injection", 16) in got
+    assert not [1 for v, ln in got if ln > 17]
+
+
+def test_chained_appends_and_an_annotation_between_modifiers_and_return_type(tmp_path: Path) -> None:
+    code = """import org.springframework.web.bind.annotation.*;
+@RestController
+public class M {
+    @GetMapping("/m")
+    public @ResponseBody java.util.List find(@RequestParam String id) {
+        StringBuilder sql = new StringBuilder("select 1 where ");
+        sql.append("id = '").append(id).append("'");
+        return jdbc.query(sql.toString(), null);
+    }
+}
+"""
+    assert ("M.java", "sql_injection", 8) in _scan_files(tmp_path, {"M.java": code})
+
+
+def test_servlets_become_routes_through_web_servlet_and_registration_beans(tmp_path: Path) -> None:
+    from app.codeguard import api_security
+    for name, code in {
+        "A.java": "import javax.servlet.http.*;\n@WebServlet(urlPatterns = {\"/a\"})\npublic class A extends HttpServlet {\n"
+                  "    protected void doGet(HttpServletRequest req, HttpServletResponse resp) {\n        req.getParameter(\"q\");\n    }\n}\n",
+        "B.java": "import javax.servlet.http.*;\npublic class B extends HttpServlet {\n"
+                  "    protected void doPost(HttpServletRequest req, HttpServletResponse resp) {\n        req.getParameter(\"p\");\n    }\n}\n",
+        "Cfg.java": "public class Cfg {\n    Object b() { return servlet(new B(svc), \"/b\"); }\n}\n",
+    }.items():
+        (tmp_path / name).write_text(code, encoding="utf-8")
+    eps, _ = api_security.analyze(build_inventory(tmp_path).files)
+    got = {(e.method, e.path) for e in eps}
+    assert {("GET", "/a"), ("POST", "/b")} <= got
+
+
+
+def test_redirect_built_on_a_fixed_relative_path_is_quiet_but_one_built_on_a_parameter_is_not(tmp_path: Path) -> None:
+    code = """import org.springframework.web.bind.annotation.*;
+import org.springframework.http.*;
+@RestController
+public class R {
+    @GetMapping("/a")
+    public ResponseEntity<Void> a(@RequestParam String token) {
+        StringBuilder url = new StringBuilder("/app/?v=1");
+        url.append("&token=").append(token);
+        HttpHeaders headers = new HttpHeaders();
+        headers.add(HttpHeaders.LOCATION, url.toString());
+        return new ResponseEntity<>(headers, HttpStatus.FOUND);
+    }
+    @GetMapping("/b")
+    public ResponseEntity<Void> b(@RequestParam String to) {
+        StringBuilder url = new StringBuilder(to);
+        url.append("?x=1");
+        HttpHeaders headers = new HttpHeaders();
+        headers.add(HttpHeaders.LOCATION, url.toString());
+        return new ResponseEntity<>(headers, HttpStatus.FOUND);
+    }
+}
+"""
+    got = {ln for _, v, ln in _scan_files(tmp_path, {"R.java": code}) if v == "open_redirect"}
+    assert got == {19}

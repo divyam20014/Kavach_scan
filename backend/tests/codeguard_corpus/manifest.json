@@ -602,6 +602,100 @@
      "path": "commandInjection/CommandInjection.java"
     }
    ]
+  },
+  "hellojavasec": {
+   "url": "https://github.com/j3ers3/Hello-Java-Sec",
+   "commit": "d33f7058cfb026155f36b0b595e467f3aebd8457",
+   "must_find": [
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "SQLI/JDBC.java"
+    },
+    {
+     "rule": "CG-LX-SSRF",
+     "path": "util/HttpClientUtils.java"
+    },
+    {
+     "rule": "CG-LX-CMDI",
+     "path": "RCE/RuntimeVul.java"
+    },
+    {
+     "rule": "CG-LX-DESER",
+     "path": "Deserialization/Deserialization.java"
+    },
+    {
+     "rule": "CG-LX-CODEI",
+     "path": "RCE/GroovyVul.java"
+    },
+    {
+     "rule": "CG-LX-PATH",
+     "path": "Traversal.java"
+    }
+   ]
+  },
+  "javulna": {
+   "url": "https://github.com/defdeveu/code.java.Javulna",
+   "commit": "56f2102420a066a94152c99454fd4091aaeb4044",
+   "must_find": [
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "services/MovieService.java"
+    },
+    {
+     "rule": "CG-LX-LDAPI",
+     "path": "services/LdapService.java"
+    },
+    {
+     "rule": "CG-LX-XXE",
+     "path": "services/MovieService.java"
+    },
+    {
+     "rule": "CG-LX-DESER",
+     "path": "utils/SerializationUtil.java"
+    }
+   ]
+  },
+  "vulnado": {
+   "url": "https://github.com/layer8secure/vulnado",
+   "commit": "53336e14a40a0b25acdb8edd8b65a813e5f61bda",
+   "must_find": [
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "vulnado/User.java"
+    },
+    {
+     "rule": "CG-LX-SSRF",
+     "path": "vulnado/LinkLister.java"
+    }
+   ]
+  },
+  "coffeeshop": {
+   "url": "https://github.com/bmvermeer/JavaCoffeeShop",
+   "commit": "83e3451f348ae012b0919e5caf58f0725cc90a82",
+   "must_find": [
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "repository/SearchRepository.java"
+    }
+   ]
+  },
+  "terracotta": {
+   "url": "https://github.com/jzheaux/terracotta-bank-spring",
+   "commit": "6b1403e78f560a78a3c0ef726d8a69c79f912921",
+   "must_find": [
+    {
+     "rule": "CG-LX-REDIR",
+     "path": "servlet/LoginServlet.java"
+    },
+    {
+     "rule": "CG-LX-PATH",
+     "path": "servlet/DocumentServlet.java"
+    },
+    {
+     "rule": "CG-LX-XSS",
+     "path": "servlet/DocumentServlet.java"
+    }
+   ]
   }
  }
 }

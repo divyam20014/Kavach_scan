@@ -160,7 +160,7 @@ JAVA = LangSpec(
                                     r"batchUpdate|rawQuery|execSQL|rawQueryWithFactory|compileStatement)\s*\("),
                 "SQL execution", True),
         LexSink("command_injection", _c(r"Runtime\.getRuntime\(\)\.exec\s*\(|new\s+ProcessBuilder\s*\("), "shell command"),
-        LexSink("code_injection", _c(r"\.parseExpression\s*\(|ScriptEngine\w*\.eval\s*\(|\.eval\s*\(|GroovyShell\w*\.evaluate\s*\("), "dynamic code"),
+        LexSink("code_injection", _c(r"\.parseExpression\s*\(|ScriptEngine\w*\.eval\s*\(|\.eval\s*\(|(?:GroovyShell\w*(?:\(\s*\))?|\w*[sS]hell)\.(?:evaluate|parse)\s*\("), "dynamic code"),
         LexSink("path_traversal", _c(r"new\s+File(InputStream|OutputStream|Reader|Writer)?\s*\(|Paths\.get\s*\(|"
                                      r"Files\.(read\w*|write\w*|newInputStream|newOutputStream|delete\w*|copy|move)\s*\(|"
                                      r"new\s+FileSystemResource\s*\(|[cC]ontentResolver(?:\(\))?\.open\w+\s*\("), "file access"),
@@ -183,6 +183,9 @@ JAVA = LangSpec(
                                       r"setRecipients|addTo|addCc|addBcc)\s*\("), "mail header",
                 needs_file=_c(r"javax\.mail|jakarta\.mail")),
         LexSink("deserialization", _c(r"\.readObject\s*\(|new\s+Yaml\s*\(\s*\)\s*\.load\s*\(|\.fromXML\s*\("), "deserialization"),
+        # `in = new ObjectInputStream(new ByteArrayInputStream(decoded)); in.readObject()`: the stream carries the taint
+        LexSink("deserialization", _c(r"\.readObject\s*\(\s*\)|\.readUnshared\s*\(\s*\)"), "deserialization of a stream built from request data",
+                receiver=True, needs_file=_c(r"\bObjectInputStream\b")),
         # Jackson builds whatever class the JSON names when the mapper has default typing switched on
         LexSink("deserialization", _c(r"\b[A-Za-z_]\w*\s*\.\s*readValue\s*\("), "Jackson polymorphic deserialization", True,
                 _c(r"(?:activate|enable)DefaultTyping\s*\(|JsonTypeInfo\.Id\.(?:MINIMAL_)?CLASS")),
@@ -190,7 +193,7 @@ JAVA = LangSpec(
                 needs_file=_c(r"android\.webkit|WebView")),
         LexSink("intent_redirection", _c(r"\b(?:startActivity|startActivityForResult|startService|startForegroundService|sendBroadcast|"
                                          r"bindService)\s*\("), "component launch", needs_file=_c(r"android\.")),
-        LexSink("ldap_injection", _c(r"\.search\s*\(\s*[^,]+,\s*[^,)]+"), "LDAP search", needs_file=_c(r"javax\.naming\.(directory|ldap)|com\.unboundid\.ldap|org\.springframework\.ldap|org\.apache\.directory")),
+        LexSink("ldap_injection", _c(r"\.search\s*\("), "LDAP search", needs_file=_c(r"javax\.naming\.(directory|ldap)|com\.unboundid\.ldap|org\.springframework\.ldap|org\.apache\.directory")),
         LexSink("xpath_injection", _c(r"xpath\.(evaluate|compile)\s*\(|\.selectNodes\s*\("), "XPath query"),
         LexSink("xxe", _c(r"\.unmarshal\s*\(|\.createXML(?:Stream|Event)Reader\s*\(|\.newDocumentBuilder\s*\(\s*\)\s*\.parse\s*\(|"
                           r"\b(?:builder|db|documentBuilder|saxParser|xmlReader)\.parse\s*\("), "XML parser",
@@ -210,7 +213,7 @@ JAVA = LangSpec(
         (_c(r"ESAPI\.encoder\(\)\.encodeForLDAP|encodeForXPath|Encoder\.encodeForSQL"), frozenset({"ldap_injection", "xpath_injection", "sql_injection"})),
         (_c(r"\bFilter\.encodeValue\s*\(|\bLdapEncoder\.(?:filterEncode|nameEncode)\s*\(|\bescapeLDAPSearchFilter\s*\("), frozenset({"ldap_injection"})),
     ),
-    func_start=_c(r"^\s*(@\w+(\([^)]*\))?\s*)*(public|private|protected|static|final|synchronized|\s)+[\w<>\[\],.?\s]+\s+\w+\s*\((?:[^()]|\([^()]*\))*\)"
+    func_start=_c(r"^\s*(@\w+(\([^)]*\))?\s*)*(public|private|protected|static|final|synchronized|@\w+(?:\([^)]*\))?|\s)+[\w<>\[\],.?\s]+\s+\w+\s*\((?:[^()]|\([^()]*\))*\)"
                   r"\s*(throws\s+[\w.,\s]+)?\s*\{\s*$"),
     assign=_c(rf"^\s*(?:final\s+)?(?:[\w<>\[\],.?]+\s+)?({IDENT})\s*=(?!=)\s*(.+?);?\s*$"),
     param_sources=_c(rf"@(RequestParam|PathVariable|RequestBody|RequestHeader|CookieValue|ModelAttribute|QueryParam|PathParam|FormParam)"
@@ -402,7 +405,7 @@ KOTLIN = LangSpec(
         LexSink("sql_injection", _c(r"(?<![.\w])(?:exec|execute)\s*\("), "SQL execution (Exposed)", True,
                 needs_file=_c(r"org\.jetbrains\.exposed|exposed\.sql")),
         LexSink("command_injection", _c(r"Runtime\.getRuntime\(\)\.exec\s*\(|\bProcessBuilder\s*\("), "shell command"),
-        LexSink("code_injection", _c(r"\.parseExpression\s*\(|ScriptEngine\w*\.eval\s*\(|\.eval\s*\(|GroovyShell\w*\.evaluate\s*\("), "dynamic code"),
+        LexSink("code_injection", _c(r"\.parseExpression\s*\(|ScriptEngine\w*\.eval\s*\(|\.eval\s*\(|(?:GroovyShell\w*(?:\(\s*\))?|\w*[sS]hell)\.(?:evaluate|parse)\s*\("), "dynamic code"),
         LexSink("path_traversal", _c(r"\bFile(InputStream|OutputStream|Reader|Writer)?\s*\(|Paths\.get\s*\(|"
                                      r"Files\.(read\w*|write\w*|newInputStream|newOutputStream|delete\w*|copy|move)\s*\(|"
                                      r"\bFileSystemResource\s*\(|[cC]ontentResolver(?:\(\))?\.open\w+\s*\("), "file access"),
@@ -1480,7 +1483,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                 cur_func, cur_params = (fd[0], fd[1]) if fd else ("", [])
                 js_objs = {}
             if spec.param_sources is not None:
-                _seed_params(spec, sf, lineno, pending_annotations + " " + stmt, env)
+                _seed_params(spec, sf, lineno, pending_annotations + " " + stmt, env, stmt)
             for pname in seed_params:
                 env[pname] = _Var(f"parameter '{pname}'", lineno, frozenset(), raw)
             pending_annotations = ""
@@ -1504,6 +1507,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             stmt = _apply_type_guards(stmt, lineno, raw, env, guarded)
         elif sf.language == "php":
             _apply_php_guards(stmt, env)
+        elif sf.language in ("java", "kotlin"):
+            _apply_allowlist_guard(stmt, lines, lineno, env)
         # does the statement carry taint?
         src_m = spec.sources.search(stmt)
         arch_m = spec.archive.search(stmt) if spec.archive is not None and not src_m else None
@@ -1612,7 +1617,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                 else:
                     env.pop(n, None)
         if sf.language in _JVM_NET and not is_func:
-            _note_container_taint(stmt, lineno, raw, spec, env)
+            _note_container_taint(stmt, lineno, raw, spec, env, sf.text)
         if sf.language == "php" and "parse_str" in stmt and (ps := _PHP_PARSE_STR.search(stmt)):
             pt = _taint_in(ps.group(1), spec, env)  # `parse_str($_SERVER['QUERY_STRING'], $query)` fills `$query`
             if pt is not None:
@@ -1685,7 +1690,7 @@ _FOR_EACH = re.compile(r"^\s*for\s*\(\s*(?:final\s+)?(?:[\w<>\[\],.?]+(?:\s*<[^(
 _CONTAINER_ADD = re.compile(r"(?<![\w.])([A-Za-z_]\w*)(?:\s*\.\s*get\w*\s*\([^()]*\))*\s*\.\s*(?:append|add|addAll|put|putAll|insert|offer|push|write)\s*\(")
 
 
-def _note_container_taint(stmt: str, lineno: int, raw: str, spec: LangSpec, env: dict[str, _Var]) -> None:
+def _note_container_taint(stmt: str, lineno: int, raw: str, spec: LangSpec, env: dict[str, _Var], text: str = "") -> None:
     """`for (Entry e : params.entrySet())` makes `e` carry the collection's taint, and `sb.append(tainted)` or
     `list.add(tainted)` makes the builder or collection carry the value's taint."""
     fm = _FOR_EACH.match(stmt)
@@ -1695,11 +1700,23 @@ def _note_container_taint(stmt: str, lineno: int, raw: str, spec: LangSpec, env:
             env[fm.group(1)] = _Var(ft.origin, ft.line or lineno, ft.sanitized, ft.code or raw)
         return
     for m in _CONTAINER_ADD.finditer(stmt):
-        at = _taint_in(_first_arg(stmt, m.end() - 1)[1], spec, env)
-        if at is not None and m.group(1) not in ("this", "super"):
-            env[m.group(1)] = _Var(at.origin, at.line or lineno, at.sanitized, at.code or raw)
+        pos = m.end() - 1
+        while pos >= 0:  # `sql.append("a").append(x).append("b")`: every call of the chain adds to the same builder
+            at = _taint_in(_first_arg(stmt, pos)[1], spec, env)
+            if at is not None and m.group(1) not in ("this", "super"):
+                san = at.sanitized
+                bm = re.search(r"(?:^|[,\s(])(\w+)(?:\.toString\(\))?\s*\)?\s*$", _first_arg(stmt, pos)[1])
+                decl = list(re.finditer(rf"\b{re.escape(bm.group(1))}\s*=\s*new\s+String(?:Builder|Buffer)\s*\(([^;]*)", "\n".join(text.splitlines()[:lineno]))) if bm and text else []
+                if decl and re.match(r"\s*\"(?:/(?!/)|[\w.-]+/)", decl[-1].group(1)):
+                    san = san | {"open_redirect"}  # a builder that starts with a fixed relative path stays on this site
+                env[m.group(1)] = _Var(at.origin, at.line or lineno, san, at.code or raw)
+                break
+            end = _matching_paren(stmt, pos)
+            nxt = _CHAIN_ADD.match(stmt, end + 1) if end >= 0 else None
+            pos = nxt.end() - 1 if nxt else -1
 
 
+_CHAIN_ADD = re.compile(r"\s*\.\s*(?:append|add|addAll|put|putAll|insert|offer|push|write)\s*\(")
 _PHP_PARSE_STR = re.compile(r"\b(?:mb_)?parse_str\s*\(\s*(.+?)\s*,\s*(\$[A-Za-z_]\w*)\s*\)")
 _THIS_PROP = re.compile(r"^\s*this\.([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*=(?!=)\s*(.+?);?\s*$", re.S)
 _THIS_SERVICE_CALL = re.compile(r"^\s*this\.([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)\s*\((.*)\)\s*;?\s*$", re.S)
@@ -1842,6 +1859,19 @@ def _js_nested_key_taint(stmt: str, spec: LangSpec, env: dict[str, _Var]) -> _Va
     return None
 
 
+_JAVA_ALLOWLIST = re.compile(r"^\s*(?:\}\s*else\s*)?if\s*\(\s*!\s*[\w.()\s,\"]+?\.contains\(\s*(\w+)\s*\)\s*\)")
+
+
+def _apply_allowlist_guard(stmt: str, lines: list[str], lineno: int, env: dict[str, _Var]) -> None:
+    """`if (!allowed.contains(cmd)) { throw ... }`: a value that has to be one of a fixed list cannot carry a payload past
+    the guard (it is only counted when the next statements leave the method)."""
+    m = _JAVA_ALLOWLIST.match(stmt)
+    v = env.get(m.group(1)) if m else None
+    if v is None or not re.search(r"\b(?:throw|return|sendError|abort)\b", " ".join(lines[lineno - 1:lineno + 3])):
+        return
+    env[m.group(1) if m else ""] = _Var(v.origin, v.line, v.sanitized | _NUM, v.code)
+
+
 def _apply_php_guards(stmt: str, env: dict[str, _Var]) -> None:
     """`if (is_numeric($octet[0]) && ...)`: a value that must be numeric (or an IP, e-mail, integer) cannot carry an injection
     payload, so the variable stops being tainted from here on. Not flow-aware: the `else` branch is treated the same."""
@@ -1971,7 +2001,43 @@ def _seed_destructured_request(stmt: str, lineno: int, raw: str, env: dict[str, 
                 env[name] = _Var(f"req.{key} (destructured)", lineno, frozenset(), raw)
 
 
-def _seed_params(spec: LangSpec, sf: SourceFile, lineno: int, text: str, env: dict[str, _Var]) -> None:
+_SPRING_MAPPING = re.compile(r"@(?:Get|Post|Put|Delete|Patch|Request)Mapping\b")
+_STRING_PARAM = re.compile(r"^(?:final\s+)?(?:String|CharSequence|String\s*\[\]|String\s*\.\.\.|(?:List|Set|Collection)\s*<\s*String\s*>|Map\s*<\s*String\s*,\s*String\s*>)\s+(\w+)$")
+_KT_STRING_PARAM = re.compile(r"^(?:vararg\s+)?(\w+)\s*:\s*(?:String|CharSequence|(?:List|Set|Collection)<String>|Map<String,\s*String>)\??(?:\s*=.*)?$")
+
+
+def _split_params(sig: str) -> list[str]:
+    out, depth, cur = [], 0, ""
+    for ch in sig:
+        if ch in "<([":
+            depth += 1
+        elif ch in ">)]":
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        out.append(cur.strip())
+    return out
+
+
+def _seed_unannotated_params(lang: str, stmt: str, lineno: int, env: dict[str, _Var]) -> None:
+    """Spring binds a handler parameter that carries no annotation from the request's query string or form (`String id`,
+    `Map<String, String> all`): a String-like one is request data."""
+    sig = re.search(r"\b\w+\s*\((.*)\)\s*(?:throws[\w\s,.]+)?\{?\s*$", stmt, re.S)
+    if sig is None:
+        return
+    for p in _split_params(sig.group(1)):
+        if p.startswith("@") or re.match(r"^(?:final\s+)?@", p):
+            continue
+        m = (_STRING_PARAM if lang == "java" else _KT_STRING_PARAM).match(p)
+        if m:
+            env.setdefault(m.group(1), _Var(f"request parameter '{m.group(1)}' (bound by name)", lineno, frozenset(), stmt.strip()[:200]))
+
+
+def _seed_params(spec: LangSpec, sf: SourceFile, lineno: int, text: str, env: dict[str, _Var], stmt: str = "") -> None:
     assert spec.param_sources is not None
     for m in spec.param_sources.finditer(text):
         groups = m.groups()
@@ -2007,6 +2073,8 @@ def _seed_params(spec: LangSpec, sf: SourceFile, lineno: int, text: str, env: di
         if INT_TYPES.search(typ or ""):
             continue
         env[name] = _Var(f"handler parameter '{name}' ({groups[0]})", lineno, frozenset(), text.strip()[:200])
+    if sf.language in ("java", "kotlin") and _SPRING_MAPPING.search(text):
+        _seed_unannotated_params(sf.language, stmt, lineno, env)
     if sf.language in ("csharp",) and re.search(r"\[Http(Get|Post|Put|Delete|Patch)", text):
         sig = re.search(r"\(([^)]*)\)", text.split("]")[-1])
         if sig:
@@ -2838,6 +2906,17 @@ class _Inter:
         return out
 
     def _resolve(self, sf: SourceFile, before: str, name: str, nargs: int) -> _FuncSummary | None:
+        lang = sf.language
+        if lang in ("java", "csharp", "kotlin") and not self.summaries.get((lang, name)):
+            # `HttpClientUtils.fetch(url)` / `repo.find(x)`: the receiver names the class, which beats a same-named method
+            # in the calling file (a handler `fetch` that calls the helper `fetch` is not calling itself)
+            rm = re.search(r"([A-Za-z_]\w*)\s*\.\s*$", before)
+            if rm is not None and rm.group(1) != "this":
+                typ = rm.group(1) if rm.group(1)[:1].isupper() and (lang, name, rm.group(1)) in self._by_type else self._receiver_type(sf, before)
+                cands = self._by_type.get((lang, name, typ), []) if typ else []
+                typed = [c for _, c in cands if _ == nargs] or [c for _, c in cands if _ is None]
+                if len(typed) == 1:
+                    return typed[0] if self._visible(sf, typed[0]) else None
         lang = sf.language
         summ = self.summaries.get((lang, name)) or self.summaries.get((lang, name, sf.path)) \
             or self.summaries.get((lang, name, sf.path, str(nargs)))

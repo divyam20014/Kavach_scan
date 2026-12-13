@@ -57,7 +57,7 @@ Later the same day: 49-corpus regression check, C/C++ memory safety (format stri
 | --- | --- | --- |
 | Python (Flask, Django, DRF) | PyGoat, django.nV, SecureBank, VVDA | validated |
 | JavaScript / TypeScript (Express, NestJS) | Juice Shop (14/15 key), NodeGoat, BrokenCrystals, damn-vulnerable-nestjs | validated |
-| Java (Spring) | WebGoat | validated |
+| Java (Spring, servlets) | WebGoat, VulnerableApp, Hello-Java-Sec, Javulna, Vulnado, JavaCoffeeShop, Terracotta Bank | validated (second pass 2026-12-14, five independent applications) |
 | C# (ASP.NET) | WebGoat.NET, dvcsa, vcoreapp | validated (small apps) |
 | PHP (Laravel, plain) | Laravel CTF, DVWA | validated; Blade and script-per-URL partial |
 | Ruby (Rails) | RailsGoat | validated (one app) |
@@ -86,7 +86,7 @@ Later the same day: 49-corpus regression check, C/C++ memory safety (format stri
 
 `backend/scripts/codeguard_corpus_check.py` scans the pinned corpora with the full engine and compares the result with
 `backend/tests/codeguard_corpus/baseline.json` (findings in total and per rule, entry points, attack paths, failed engines, and
-the Juice Shop injection key, which must stay at 14 of 15). `manifest.json` pins each of the 60 corpora to a URL and a full commit
+the Juice Shop injection key, which must stay at 14 of 15). `manifest.json` pins each of the 65 corpora to a URL and a full commit
 and lists `must_find` items, known true positives that must never disappear (for example the NodeGoat memo stored XSS, the
 BrokenCrystals `none` validators, the RailsGoat `permit(:admin)`, the Rust XPath lab). Any difference is printed and the exit
 status is 1; `--update` accepts a deliberate change and refuses to while a `must_find` item is missing. `--fetch` clones missing
