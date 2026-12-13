@@ -2195,6 +2195,16 @@ class _FuncSummary:
     reach: dict[str, list[_SinkReach]]
 
 
+def _matching_paren(text: str, start: int) -> int:
+    """Index of the `)` that closes the `(` at `start`, or -1."""
+    depth = 0
+    for i in range(start, len(text)):
+        depth += (text[i] == "(") - (text[i] == ")")
+        if depth == 0:
+            return i
+    return -1
+
+
 def _split_top(text: str) -> list[str]:
     parts: list[str] = []
     depth = 0
@@ -2471,6 +2481,9 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
 _GO_FUNC_ALIAS = re.compile(r"(?m)^\s*(?:var\s+)?([A-Za-z_]\w*)\s*(?::=|=)\s*([A-Za-z_]\w*)\s*$")
 _GO_MAP_LITERAL = re.compile(r"(?:^|\n)\s*(?:var\s+)?([A-Za-z_]\w*)\s*(?::=|=)\s*map\[[^\]]+\][\w.*\[\]()]*(?:func\([^)]*\)[^{\n]*)?\{")
 _GO_MAP_ENTRY = re.compile(r'(?:"[^"]*"|\w+)\s*:\s*(?:&?\w+\{\}\s*\.\s*)?([A-Za-z_]\w*)\s*[,}\n]')
+_GO_SLICE_LITERAL = re.compile(r"(?:^|\n)\s*(?:var\s+)?([A-Za-z_]\w*)\s*(?::=|=)\s*\[\d*\][\w.*\[\]()]*(?:func\([^)]*\)[^{\n]*)?\{")
+_GO_SLICE_ENTRY = re.compile(r"(?:^|[,{\n])\s*(?:&?\w+\{\}\s*\.\s*)?([A-Za-z_]\w*)\s*(?=[,}\n])")
+_GO_RANGE = re.compile(r"\bfor\s+(?:[A-Za-z_]\w*\s*,\s*)?([A-Za-z_]\w*)\s*:=\s*range\s+([A-Za-z_]\w*)\s*\{")
 _GO_INTERFACE = re.compile(r"\binterface\s*\{([^{}]*)\}")
 _GO_MAP_CALL = re.compile(r"(?<![\w$.])([A-Za-z_]\w*)\s*\[[^\]]*\]\s*\(")
 _GO_FIELD_CALL = re.compile(r"[\w\])]\s*\.\s*([A-Za-z_]\w*)\s*\(")
@@ -2493,6 +2506,7 @@ class _Inter:
         self._go_fields: dict[str, list[_FuncSummary]] | None = None
         self._go_values: dict[str, list[_FuncSummary]] | None = None
         self._go_iface: frozenset[str] | None = None
+        self._go_callers_idx: dict[str, tuple[list[str], dict[str, list[list[str]]]]] | None = None
 
     def _go_function_values(self) -> dict[str, list[_FuncSummary]]:
         """Go functions held in variables or maps: `h := execHandler` (then `h(in)`) and
@@ -2518,6 +2532,21 @@ class _Inter:
                     found = lookup(em.group(1))
                     if found is not None and found not in out.setdefault(mm.group(1), []):
                         out[mm.group(1)].append(found)
+            for sm in _GO_SLICE_LITERAL.finditer(text):
+                depth, end = 0, len(text)
+                for i in range(sm.end() - 1, len(text)):
+                    depth += (text[i] == "{") - (text[i] == "}")
+                    if depth == 0:
+                        end = i
+                        break
+                for em in _GO_SLICE_ENTRY.finditer(text[sm.end():end + 1]):
+                    found = lookup(em.group(1))
+                    if found is not None and found not in out.setdefault(sm.group(1), []):
+                        out[sm.group(1)].append(found)
+            for rm in _GO_RANGE.finditer(text):  # `for _, h := range handlers { h(in) }`: the loop variable is one of them
+                for found in out.get(rm.group(2), []):
+                    if found not in out.setdefault(rm.group(1), []):
+                        out[rm.group(1)].append(found)
         self._go_values = out
         return out
 
@@ -2684,6 +2713,59 @@ class _Inter:
                             out.append(_finding_inter(sf, summ, attr, r, t, lineno, raw))
         return out
 
+    def _go_callers(self) -> dict[str, tuple[list[str], dict[str, list[list[str]]]]]:
+        """Go functions (defined once) that call one of their own parameters: name -> (parameters, {parameter: the argument
+        lists it is called with}). `func apply(h Handler, in string) { return h(in) }` gives ({h, in}, {h: [[in]]})."""
+        if self._go_callers_idx is not None:
+            return self._go_callers_idx
+        seen: dict[str, int] = {}
+        found: dict[str, tuple[list[str], dict[str, list[list[str]]]]] = {}
+        head_rx = re.compile(r"(?m)^func\s+([A-Za-z_]\w*)\s*\(")
+        for text in (x for p, x in self._texts.items() if p.endswith(".go")):
+            heads = list(head_rx.finditer(text))
+            for k, hm in enumerate(heads):
+                seen[hm.group(1)] = seen.get(hm.group(1), 0) + 1
+                close = _matching_paren(text, hm.end() - 1)
+                if close < 0:
+                    continue
+                params = [n for n in (_param_name(p, "go") for p in _split_top(text[hm.end():close])) if n]
+                body = text[close:heads[k + 1].start() if k + 1 < len(heads) else len(text)]
+                calls: dict[str, list[list[str]]] = {}
+                for pn in params:
+                    for cm in re.finditer(rf"(?<![\w.]){re.escape(pn)}\s*\(", body):
+                        calls.setdefault(pn, []).append([a.strip() for a in _split_top(_first_arg(body, cm.end() - 1)[1])])
+                if calls:
+                    found[hm.group(1)] = (params, calls)
+        self._go_callers_idx = {n: v for n, v in found.items() if seen.get(n) == 1}
+        return self._go_callers_idx
+
+    def _go_callback_findings(self, sf: SourceFile, spec: LangSpec, lineno: int, raw: str, name: str,
+                              args: list[str], env: dict[str, _Var]) -> list[EngineFinding]:
+        """`apply(runShell, in)` where `func apply(h Handler, in string) { h(in) }`: the callee calls its function-typed
+        parameter with some of its own parameters, so the tainted argument reaches what the passed function does with it."""
+        info = self._go_callers().get(name)
+        if info is None:
+            return []
+        params, calls = info
+        out: list[EngineFinding] = []
+        for j, arg in enumerate(args):
+            fn = re.fullmatch(r"\s*(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*", arg)
+            if fn is None or j >= len(params) or params[j] not in calls:
+                continue
+            passed = self.summaries.get(("go", fn.group(1))) or self.summaries.get(("go", fn.group(1), sf.path))
+            if passed is None:
+                continue
+            for inner in calls[params[j]]:
+                for k, ia in enumerate(inner):
+                    if ia not in params or k >= len(passed.params) or params.index(ia) >= len(args):
+                        continue
+                    t = _taint_in(args[params.index(ia)], spec, env)
+                    if t is None:
+                        continue
+                    out.extend(_finding_inter(sf, passed, passed.params[k], r, t, lineno, raw)
+                               for r in passed.reach.get(passed.params[k], ()) if r.vuln not in t.sanitized)
+        return out
+
     def call_findings(self, sf: SourceFile, spec: LangSpec, lineno: int, stmt: str,
                       env: dict[str, _Var], raw: str) -> list[EngineFinding]:
         out: list[EngineFinding] = []
@@ -2711,6 +2793,8 @@ class _Inter:
                                              and len(x.params) == len(args) and x not in targets]
                 else:
                     targets = targets + self._go_function_values().get(m.group(1), [])
+            if sf.language == "go" and args:
+                out.extend(self._go_callback_findings(sf, spec, lineno, raw, m.group(1), args, env))
             for summ in targets:
                 for i, arg in enumerate(args):
                     named = re.match(r"\s*([A-Za-z_]\w*)\s*[:=](?![=:])", arg)

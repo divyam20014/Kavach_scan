@@ -292,3 +292,59 @@ def test_go_functions_held_in_maps_variables_and_interfaces_are_followed(tmp_pat
     # runShell's sink is reached from the map call and the alias; shellRunner.Run's from the interface call
     assert [p for p, _, _ in got] == ["app.go", "shell.go"] or {p for p, _, _ in got} == {"app.go", "shell.go"}
     assert all(v == "command_injection" for _, _, v in got)
+
+
+CALLBACKS = '''package app
+
+import (
+	"net/http"
+	"os/exec"
+)
+
+func runShell(in string) string {
+	out, _ := exec.Command("sh", "-c", in).Output()
+	return string(out)
+}
+
+func noop(in string) string { return "" }
+
+func apply(h func(string) string, in string) string {
+	return h(in)
+}
+
+var pipeline = []func(string) string{noop, runShell}
+
+func viaArgument(w http.ResponseWriter, r *http.Request) {
+	in := r.URL.Query().Get("c")
+	w.Write([]byte(apply(runShell, in)))
+}
+
+func viaSlice(w http.ResponseWriter, r *http.Request) {
+	in := r.URL.Query().Get("c")
+	for _, step := range pipeline {
+		in = step(in)
+	}
+	w.Write([]byte(in))
+}
+'''
+
+
+def _call_lines(tmp_path: Path, code: str) -> set[int]:
+    _write(tmp_path, "app.go", code)
+    return {t.line for f in analyze(build_inventory(tmp_path).files) if f.extra.get("interprocedural") == "true"
+            for t in f.trace if t.kind == "call"}
+
+
+def test_go_function_passed_as_an_argument_is_followed(tmp_path: Path) -> None:
+    only_arg = CALLBACKS.replace("for _, step := range pipeline {\n\t\tin = step(in)\n\t}\n", "")
+    assert _call_lines(tmp_path, only_arg) == {23}
+
+
+def test_go_functions_kept_in_a_slice_and_called_in_a_loop_are_followed(tmp_path: Path) -> None:
+    only_slice = CALLBACKS.replace("apply(runShell, in)", "in")
+    assert _call_lines(tmp_path, only_slice) == {29}
+
+
+def test_go_function_passed_as_argument_but_never_called_is_quiet(tmp_path: Path) -> None:
+    code = CALLBACKS.replace("return h(in)", "return in").replace("for _, step := range pipeline {\n\t\tin = step(in)\n\t}\n", "")
+    assert _call_lines(tmp_path, code) == set()
