@@ -43,3 +43,12 @@ def test_python_regex_and_smtp_sinks(tmp_path: Path) -> None:
     res = engine.run_scan(tmp_path, ["injection"], sbom=False, git_log=lambda: None)
     got = sorted((f.extra["vuln_class"], f.line) for f in res.findings if f.extra.get("vuln_class") in {"regex_dos", "email_injection"})
     assert got == [("email_injection", 8), ("regex_dos", 5)]
+
+
+def test_token_header_fields_are_untrusted_input(tmp_path: Path) -> None:
+    code = ("class P {\n  async validate(token: string) {\n    const [header] = this.parse(token);\n"
+            "    const q = `select key from keys where id = '${header.kid}'`;\n    const row = await this.em.getConnection().execute(q);\n"
+            "    const jwks = await this.httpClient.loadJSON(header.jku);\n    return decode(token, row.key);\n  }\n}\n")
+    (tmp_path / "p.ts").write_text(code, encoding="utf-8")
+    got = {f.extra["vuln_class"] for f in analyze(build_inventory(tmp_path).files)}
+    assert {"sql_injection", "ssrf"} <= got

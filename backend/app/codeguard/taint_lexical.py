@@ -66,7 +66,9 @@ _NUM = frozenset(VULN_CLASSES) - {"integer_overflow", "out_of_bounds"}
 _ARCHIVE_SAFE = _NUM - {"path_traversal"}
 
 JS = LangSpec(
-    sources=_c(r"\b(req|request|ctx\.request)\.(query|body|params|headers|cookies|files|file|url|originalUrl|hostname)\b"
+    sources=_c(r"\b(req|request|ctx\.request)\.(query|body|params|headers|cookies|files|file|url|originalUrl|hostname)\b|"
+               # the header of a token the caller sent (kid, jku, x5u ...) before it is verified
+               r"\b(?:header|jwtHeader|protectedHeader|decodedHeader|decoded\.header|jwt\.header)(?:\.|\[\s*['\"])(?:kid|jku|x5u|x5c|jwk)\b"
                r"|\bctx\.(query|params)\b|\bprocess\.argv\b|\bevent\.(body|queryStringParameters|pathParameters)\b"),
     sinks=(
         # sqlite-style `db.get/all/run(sql)` only on receivers named like a database: `Map.get(key)` is not SQL
@@ -83,7 +85,7 @@ JS = LangSpec(
                                      r"createWriteStream|unlink|unlinkSync|readdir|readdirSync|appendFile|rm|rmSync|stat)\s*\(|"
                                      r"\bres\.(sendFile|download)\s*\(|\bsendFile\s*\("), "file access", True),  # the path, not the data
         LexSink("ssrf", _c(r"\baxios(\.(get|post|put|delete|request|head|patch))?\s*\(|\bfetch\s*\(|"
-                           r"\bhttps?\.(get|request)\s*\(|\bgot(\.\w+)?\s*\(|\brequest(\.\w+)?\s*\(\s*(\{|\w)|\bsuperagent\.\w+\s*\(|\bneedle(\.\w+)?\s*\(|\bundici\.(request|fetch)\s*\("),
+                           r"\bhttps?\.(get|request)\s*\(|\.(?:loadJSON|loadPlain|loadText|fetchJSON|fetchJson|fetchText|downloadFile)\s*\(|\bgot(\.\w+)?\s*\(|\brequest(\.\w+)?\s*\(\s*(\{|\w)|\bsuperagent\.\w+\s*\(|\bneedle(\.\w+)?\s*\(|\bundici\.(request|fetch)\s*\("),
                 "outbound HTTP request"),
         LexSink("xss", _c(r"\bres\.(send|write|end)\s*\(|\.innerHTML\s*=|\bdocument\.write\s*\(|dangerouslySetInnerHTML"),
                 "HTML response"),

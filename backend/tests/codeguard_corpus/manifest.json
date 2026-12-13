@@ -37,6 +37,22 @@
     {
      "rule": "CG-INJ-004",
      "path": "src/utils/url.ts"
+    },
+    {
+     "rule": "CG-JWT-007",
+     "path": "jwt.token.with.jku.processor.ts"
+    },
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "jwt.token.with.sql.kid.processor.ts"
+    },
+    {
+     "rule": "CG-LX-SSRF",
+     "path": "jwt.token.with.x5u.key.processor.ts"
+    },
+    {
+     "rule": "CG-JWT-006",
+     "path": ".env"
     }
    ]
   },
@@ -95,6 +111,10 @@
     {
      "rule": "CG-LX-SQLI",
      "path": "src/orders/orders.service.ts"
+    },
+    {
+     "rule": "CG-JWT-010",
+     "path": "src/auth/auth.service.ts"
     }
    ]
   },

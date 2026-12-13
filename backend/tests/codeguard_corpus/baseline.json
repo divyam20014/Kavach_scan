@@ -14,7 +14,7 @@
   "failed_engines": []
  },
  "brokencrystals": {
-  "total": 108,
+  "total": 118,
   "by_rule": {
    "CG-API-005": 1,
    "CG-API-006": 1,
@@ -34,14 +34,16 @@
    "CG-INJ-003": 2,
    "CG-INJ-004": 2,
    "CG-JWT-001": 2,
+   "CG-JWT-006": 1,
+   "CG-JWT-007": 6,
    "CG-LX-CMDI": 1,
    "CG-LX-CODEI": 1,
    "CG-LX-MAIL": 4,
    "CG-LX-NOSQLI": 3,
    "CG-LX-PATH": 3,
    "CG-LX-REDIR": 1,
-   "CG-LX-SQLI": 4,
-   "CG-LX-SSRF": 3,
+   "CG-LX-SQLI": 5,
+   "CG-LX-SSRF": 5,
    "CG-LX-SSTI": 1,
    "CG-LX-XPATHI": 1,
    "CG-LX-XXE": 2,
@@ -132,7 +134,7 @@
   "failed_engines": []
  },
  "dvnest": {
-  "total": 87,
+  "total": 88,
   "by_rule": {
    "CG-AUTH-011": 1,
    "CG-AUTHN-001": 26,
@@ -144,6 +146,7 @@
    "CG-CFG-023": 4,
    "CG-DATA-001": 5,
    "CG-DATA-004": 2,
+   "CG-JWT-010": 1,
    "CG-LOG-001": 1,
    "CG-LX-PATH": 4,
    "CG-LX-SQLI": 21,
@@ -775,7 +778,7 @@
   "failed_engines": []
  },
  "vulnapi": {
-  "total": 90,
+  "total": 91,
   "by_rule": {
    "CG-API-005": 1,
    "CG-AUTH-001": 1,
@@ -793,6 +796,7 @@
    "CG-DESER-001": 1,
    "CG-DRF-001": 1,
    "CG-DRF-002": 1,
+   "CG-JWT-011": 1,
    "CG-PY-CMDI": 1,
    "CG-PY-DESER": 3,
    "CG-PY-NOSQLI": 1,

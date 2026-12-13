@@ -528,7 +528,9 @@ from app.codeguard.rules_more import MORE_RULES  # noqa: E402,I001
 
 from app.codeguard.rules_ios import IOS_RULES  # noqa: E402,I001
 
-RULES = RULES + EXTRA_RULES + MORE_RULES + IOS_RULES
+from app.codeguard.rules_jwt import JWT_RULES  # noqa: E402,I001
+
+RULES = RULES + EXTRA_RULES + MORE_RULES + IOS_RULES + JWT_RULES
 
 RULES_BY_ID = {r.id: r for r in RULES}
 
