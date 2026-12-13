@@ -23,6 +23,7 @@ from app.codeguard import (
     gitlog,
     iac,
     logic,
+    massmodel,
     nestdto,
     secrets,
     taint_lexical,
@@ -149,7 +150,7 @@ def _run_injection(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     st.files_analyzed = n
     lex = taint_lexical.analyze([f for f in ctx.inv.files if f.language != "python"], ctx.checkpoint)
     st.files_analyzed += sum(1 for f in ctx.inv.files if f.language in taint_lexical.SPECS)
-    return [*findings, *lex]
+    return massmodel.refine([*findings, *lex], [f for f in ctx.inv.files if f.language != "template"])
 
 
 def _run_authentication(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
@@ -168,7 +169,8 @@ def _run_api(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     endpoints, _ = ctx.api_result()
     st.files_analyzed = len(ctx.inv.files)
     return [*_rules_for(ctx, "api_security"), *drf.analyze(ctx.inv.files, endpoints),
-            *nestdto.analyze(ctx.inv.files, endpoints)]
+            *nestdto.analyze(ctx.inv.files, endpoints),
+            *massmodel.analyze(ctx.inv.files)]
 
 
 def _run_simple(engine: str) -> Callable[[_Ctx, EngineStatus], list[EngineFinding]]:
