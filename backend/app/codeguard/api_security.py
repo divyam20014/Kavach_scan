@@ -944,6 +944,33 @@ def _session_enforced(body: str) -> str:
 
 
 _PHP_REQUEST = re.compile(r"\$_(GET|POST|REQUEST|COOKIE|FILES)\b|(php://input)\b|\$_SERVER\[\s*['\"](?:QUERY_STRING|REQUEST_URI|PATH_INFO)['\"]")
+_WP_HOOK = re.compile(r"""\badd_action\s*\(\s*(['"])(wp_ajax_nopriv_|wp_ajax_|admin_post_nopriv_|admin_post_)([A-Za-z0-9_\-]+)\1\s*,""")
+_WP_REST = re.compile(r"\bregister_rest_route\s*\(")
+_WP_DIRECT_GUARD = re.compile(
+    r"defined\s*\(\s*['\"](?:ABSPATH|WPINC)['\"]\s*\)\s*(?:\|\||or\b)\s*(?:exit|die)|"
+    r"!\s*defined\s*\(\s*['\"](?:ABSPATH|WPINC)['\"]\s*\)\s*\)?\s*\{?\s*(?:exit|die)\b")
+_PHP_DEF_START = re.compile(
+    r"(?:<\?php|\?>|namespace\b|use\b|declare\b|(?:abstract\s+|final\s+|readonly\s+)*(?:class|interface|trait|enum)\b|function\b|"
+    r"(?:require|include)(?:_once)?\b|#\[|[{}]|\)|if\s*\(\s*!\s*defined\b|defined\s*\()", re.I)
+
+
+def _php_definitions_only(text: str) -> bool:
+    """A PHP file whose top level holds only class/function/interface definitions, imports and includes: requesting
+    it directly runs nothing, so it is not a URL of its own. A top-level statement anywhere (even a wrapped signature
+    line the scanner cannot tell from one) keeps the file a page."""
+    clean = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    clean = re.sub(r"(?m)^\s*(?://|#(?!\[)).*$", "", clean)
+    depth, defined = 0, False
+    for line in clean.splitlines():
+        stripped = line.strip()
+        if depth <= 0 and stripped and not _PHP_DEF_START.match(stripped):
+            return False
+        if depth <= 0 and re.match(r"(?:(?:abstract|final|readonly)\s+)*(?:class|interface|trait|enum|function)\b", stripped, re.I):
+            defined = True
+        depth += stripped.count("{") - stripped.count("}")
+    return defined
+
+
 _PHP_PARAM = re.compile(r"\$_(?:GET|POST|REQUEST|COOKIE)\s*\[\s*['\"](\w+)['\"]\s*\]")
 _PHP_INCLUDE = re.compile(r"\b(?:include|require)(?:_once)?\b\s*\(?\s*([^;]+?)\s*\)?\s*;")
 _PHP_NOT_A_PAGE = re.compile(r"(?i)(?:^|/)(?:vendor|tests?|spec|migrations?|database|config|configs?|cache|storage|node_modules|"
@@ -1049,6 +1076,7 @@ class _LexAnalyzer:
             elif sf.language == "php":
                 out.extend(self._laravel(sf))
                 out.extend(self._symfony(sf))
+                out.extend(self._wordpress(sf))
             elif sf.language == "ruby" and sf.path.endswith("routes.rb"):
                 out.extend(self._rails(sf))
             elif sf.language == "go":
@@ -2128,6 +2156,10 @@ class _LexAnalyzer:
             read_any = any(reads.get(p_) for p_ in parts)
             if not read_any:
                 continue
+            if _php_definitions_only(f.text):
+                continue  # only classes and functions: requesting the file runs nothing
+            if _WP_DIRECT_GUARD.search(f.text[:3000]):
+                continue  # `defined('ABSPATH') || exit;`: WordPress refuses a direct request, its hooks are the entry points
             if included_by[f.path] and reads.get(f.path):
                 continue  # part of a page that includes it: the includer is the URL
             if framework_routes and (re.match(r"(?:app|routes|database|bootstrap|config|storage|resources|tests?)/", f.path)
@@ -2146,6 +2178,152 @@ class _LexAnalyzer:
                 r.auth_evidence.append(f"script guards itself: {guard.group(0).strip()[:60]}")
             routes.append(r)
         return routes
+
+    def _php_function_body(self, name: str, prefer: str) -> str:
+        """Text of the PHP function or method `name` (the one in `prefer` first, else the only definition)."""
+        rx = re.compile(rf"function\s+&?{re.escape(name)}\s*\(")
+        hits = [(f, i) for f in self.files if f.language == "php" for i, ln in enumerate(f.text.splitlines()) if rx.search(ln)]
+        pick = [h for h in hits if h[0].path == prefer] or (hits if len(hits) == 1 else [])
+        if len(pick) != 1:
+            return ""
+        f, i = pick[0]
+        return _brace_region(f.text.splitlines(), i)
+
+    @staticmethod
+    def _php_args(text: str, open_idx: int) -> list[str]:
+        """Top-level arguments of the call whose `(` sits at `open_idx` (strings and nested brackets respected)."""
+        depth, quote, cur, out = 0, "", [], []
+        for ch in text[open_idx:]:
+            if quote:
+                cur.append(ch)
+                if ch == quote and (len(cur) < 2 or cur[-2] != "\\"):
+                    quote = ""
+                continue
+            if ch in "'\"":
+                quote = ch
+            elif ch in "([{":
+                depth += 1
+                if depth == 1:
+                    continue
+            elif ch in ")]}":
+                depth -= 1
+                if depth == 0:
+                    out.append("".join(cur).strip())
+                    return out
+            elif ch == "," and depth == 1:
+                out.append("".join(cur).strip())
+                cur = []
+                continue
+            cur.append(ch)
+        return out
+
+    def _php_callback(self, text: str, pos: int, cb: str) -> tuple[str, str]:
+        """(handler spelling for the join, function name) of a PHP callable: 'fn', [$this, 'm'], array('Cls', 'm'),
+        'Cls::m', [Cls::class, 'm']."""
+        if re.match(r"\s*(?:static\s+)?(?:function\b|fn\s*\()", cb):
+            return "", ""  # a closure: its body is not a name
+        names = re.findall(r"""['"]([\w\\]+(?:::\w+)?)['"]""", cb)
+        cls_before = re.findall(r"(?m)^\s*(?:abstract\s+|final\s+)*class\s+(\w+)", text[:pos])
+        if "::" in (names[0] if names else ""):
+            c, m = names[0].rsplit("::", 1)
+            return f"{c.split(chr(92))[-1]}@{m}", m
+        if re.match(r"\s*(?:\[|array\s*\()", cb) and names:
+            m = names[-1]
+            cm = re.match(r"\s*(?:\[|array\s*\()\s*(?:(\$this|__CLASS__|self::class|static::class)|([\w\\]+)::class|['\"]([\w\\]+)['\"])\s*,", cb)
+            c = cls_before[-1] if cm and cm.group(1) and cls_before else (cm.group(2) or cm.group(3) or "") if cm else ""
+            return (f"{c.split(chr(92))[-1]}@{m}" if c and c != m else m), m
+        return (names[0], names[0]) if names else ("", "")
+
+    def _wordpress(self, sf: SourceFile) -> list[_Route]:
+        """WordPress plugin entry points that are hooks, not files: `add_action('wp_ajax_x' | 'wp_ajax_nopriv_x' |
+        'admin_post_x' | 'admin_post_nopriv_x', callback)` and `register_rest_route(ns, route, [methods, callback,
+        permission_callback])`. The `nopriv` variants and a REST route without a real permission callback are reachable
+        without logging in."""
+        t = sf.text
+        if "add_action" not in t and "register_rest_route" not in t:
+            return []
+        out: list[_Route] = []
+        groups: dict[tuple[str, str], list[tuple[str, int, str, str]]] = {}
+        for m in _WP_HOOK.finditer(t):
+            kind, name = m.group(2), m.group(3)
+            args = self._php_args(t, t.index("(", m.start()))
+            if len(args) < 2:
+                continue
+            base = ("ajax" if kind.startswith("wp_ajax") else "post", name)
+            groups.setdefault(base, []).append((kind, t.count("\n", 0, m.start()) + 1, *self._php_callback(t, m.start(), args[1])))
+        for (family, name), regs in groups.items():
+            public = any("nopriv" in k for k, *_ in regs)
+            kind, line, handler, fname = regs[0]
+            path = f"/wp-admin/admin-ajax.php?action={name}" if family == "ajax" else f"/wp-admin/admin-post.php?action={name}"
+            body = self._php_function_body(fname, sf.path) if fname else ""
+            r = _Route("ANY", path, "wordpress", sf.path, line, handler or f"{family}_{name}")
+            r.params = sorted(set(_PHP_PARAM.findall(body)))
+            self._body_evidence(r, body)
+            if public:
+                r.public_evidence = f"{'wp_ajax_nopriv_' if family == 'ajax' else 'admin_post_nopriv_'}{name}: reachable without logging in"
+            else:
+                r.auth_evidence.append(f"{'wp_ajax_' if family == 'ajax' else 'admin_post_'}{name}: logged-in users only")
+            if re.search(r"\bcurrent_user_can\s*\(", body):
+                r.role_evidence = r.role_evidence or "handler checks current_user_can()"
+                r.auth_evidence.append("handler checks current_user_can()")
+            if re.search(r"\b(?:check_ajax_referer|wp_verify_nonce|check_admin_referer)\s*\(", body):
+                r.notes.append("nonce-checked")
+            out.append(r)
+        for m in _WP_REST.finditer(t):
+            args = self._php_args(t, m.end() - 1)
+            if len(args) < 3:
+                continue
+            ns = re.sub(r"^['\"]|['\"]$", "", args[0]).strip("/")
+            route = re.sub(r"^['\"]|['\"]$", "", args[1])
+            if not re.match(r"^[\w/\-.()?<>\\+*\[\]^$|:{}]*$", route):
+                continue
+            params = re.findall(r"\(\?P<(\w+)>", route)
+            tmpl = re.sub(r"\(\?P<(\w+)>[^)]*\)", r"{\1}", route)
+            tmpl = "/" + "/".join(x for x in (ns, tmpl.strip("/")) if x)
+            line = t.count("\n", 0, m.start()) + 1
+            specs = [args[2]]
+            if re.match(r"\s*(?:\[|array\s*\()\s*(?:\[|array\s*\()", args[2]):
+                inner = self._php_args(args[2], args[2].index("[") if args[2].lstrip().startswith("[") else args[2].index("("))
+                specs = inner or specs
+            for spec in specs:
+                meth = re.search(r"""['"]methods['"]\s*=>\s*([^,\]]+(?:,\s*[^'\"\]=]+)?)""", spec)
+                verbs: list[str] = []
+                if meth:
+                    mt = meth.group(1)
+                    for pat, v in (("READABLE", "GET"), ("CREATABLE", "POST"), ("EDITABLE", "PUT"), ("DELETABLE", "DELETE")):
+                        if pat in mt:
+                            verbs.append(v)
+                    verbs += [v for v in ("GET", "POST", "PUT", "PATCH", "DELETE") if re.search(rf"['\"]{v}['\"]", mt) and v not in verbs]
+                    if "ALLMETHODS" in mt:
+                        verbs = ["ANY"]
+                cbm = re.search(r"""['"]callback['"]\s*=>\s*((?:\[|array\s*\()[^\]\)]*[\]\)]|['"][\w\\:]+['"]|function\b[^{]*\{)""", spec)
+                handler, fname = self._php_callback(t, m.start(), cbm.group(1)) if cbm and not cbm.group(1).startswith("function") else ("", "")
+                body = self._php_function_body(fname, sf.path) if fname else ""
+                pm = re.search(r"""['"]permission_callback['"]\s*=>\s*((?:\[|array\s*\()[^\]\)]*[\]\)]|['"][\w\\:]+['"]|function\b[^{]*\{[^}]*\})""", spec)
+                perm_body = ""
+                if pm:
+                    pcb = pm.group(1)
+                    if pcb.startswith("function"):
+                        perm_body = pcb
+                    else:
+                        pn = self._php_callback(t, m.start(), pcb)[1]
+                        perm_body = "" if pn == "__return_true" else self._php_function_body(pn, sf.path)
+                for verb in verbs or ["ANY"]:
+                    r = _Route(verb, f"/wp-json{tmpl}", "wordpress", sf.path, line, handler or f"rest_{ns}_{route}".replace("/", "_"))
+                    r.params = sorted(set(params) | set(_PHP_PARAM.findall(body)))
+                    self._body_evidence(r, body)
+                    guard = f"{perm_body}\n{body}"
+                    if re.search(r"\bcurrent_user_can\s*\(", guard):
+                        r.role_evidence = r.role_evidence or "permission check calls current_user_can()"
+                        r.auth_evidence.append("permission check calls current_user_can()")
+                    elif re.search(r"\bis_user_logged_in\s*\(|\bwp_get_current_user\s*\(|\bget_current_user_id\s*\(", guard):
+                        r.auth_evidence.append("permission check requires a logged-in user")
+                    elif pm is None:
+                        r.public_evidence = "no permission_callback (WordPress treats the route as public)"
+                    elif re.search(r"__return_true|return\s+true\s*;", spec + perm_body):
+                        r.public_evidence = "permission_callback always returns true"
+                    out.append(r)
+        return out
 
     def _cpp_dispatch(self, sf: SourceFile) -> list[_Route]:
         """A hand-written server: `if (strcmp(req.clean_path, "/status") == 0) handlers::status(...)` chains and

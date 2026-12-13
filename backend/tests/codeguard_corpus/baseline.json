@@ -162,11 +162,11 @@
   "failed_engines": []
  },
  "dvwa": {
-  "total": 135,
+  "total": 133,
   "by_rule": {
    "CG-API-002": 2,
    "CG-AUTH-011": 3,
-   "CG-AUTHN-001": 10,
+   "CG-AUTHN-001": 8,
    "CG-CFG-003": 1,
    "CG-CFG-020": 1,
    "CG-CRYPTO-003": 1,
@@ -185,7 +185,7 @@
    "CG-SESS-001": 1,
    "CG-XSS-006": 1
   },
-  "entry_points": 47,
+  "entry_points": 43,
   "attack_paths": 73,
   "failed_engines": []
  },
@@ -239,6 +239,17 @@
   },
   "entry_points": 5,
   "attack_paths": 0,
+  "failed_engines": []
+ },
+ "hackademy": {
+  "total": 20,
+  "by_rule": {
+   "CG-LX-PATH": 1,
+   "CG-SAST-009": 18,
+   "CG-SEC-014": 1
+  },
+  "entry_points": 10,
+  "attack_paths": 1,
   "failed_engines": []
  },
  "hellosl": {
@@ -421,6 +432,36 @@
   },
   "entry_points": 0,
   "attack_paths": 0,
+  "failed_engines": []
+ },
+ "mutillidae": {
+  "total": 218,
+  "by_rule": {
+   "CG-AUTH-011": 1,
+   "CG-AUTHN-001": 42,
+   "CG-CFG-025": 23,
+   "CG-CRYPTO-009": 11,
+   "CG-DATA-001": 39,
+   "CG-DATA-004": 2,
+   "CG-INJ-004": 3,
+   "CG-JWT-002": 2,
+   "CG-LX-CMDI": 1,
+   "CG-LX-PATH": 5,
+   "CG-LX-REDIR": 4,
+   "CG-LX-SQLI": 1,
+   "CG-LX-SSRF": 1,
+   "CG-LX-XSS": 58,
+   "CG-RAND-001": 3,
+   "CG-SAST-007": 1,
+   "CG-SAST-008": 2,
+   "CG-SAST-009": 11,
+   "CG-SEC-013": 1,
+   "CG-SEC-014": 1,
+   "CG-SESS-001": 3,
+   "CG-TLS-002": 3
+  },
+  "entry_points": 53,
+  "attack_paths": 70,
   "failed_engines": []
  },
  "nodegoat": {
@@ -740,6 +781,22 @@
   "attack_paths": 2,
   "failed_engines": []
  },
+ "socialwarfare": {
+  "total": 20,
+  "by_rule": {
+   "CG-AUTHN-001": 3,
+   "CG-CRYPTO-009": 1,
+   "CG-LX-CODEI": 1,
+   "CG-LX-PATH": 1,
+   "CG-LX-XSS": 4,
+   "CG-SAST-008": 1,
+   "CG-SAST-009": 5,
+   "CG-TLS-002": 4
+  },
+  "entry_points": 14,
+  "attack_paths": 2,
+  "failed_engines": []
+ },
  "swiftnv": {
   "total": 9,
   "by_rule": {
@@ -875,6 +932,19 @@
   },
   "entry_points": 0,
   "attack_paths": 0,
+  "failed_engines": []
+ },
+ "wpclone": {
+  "total": 20,
+  "by_rule": {
+   "CG-LX-PATH": 4,
+   "CG-LX-REDIR": 1,
+   "CG-LX-SQLI": 4,
+   "CG-LX-XSS": 6,
+   "CG-SAST-007": 5
+  },
+  "entry_points": 12,
+  "attack_paths": 9,
   "failed_engines": []
  },
  "zero2prod": {

@@ -156,8 +156,9 @@ def fetch(name: str, entry: dict[str, Any], corpora_dir: Path) -> None:
         return
     dest.mkdir(parents=True)
     git = ["git", "-C", str(dest)]
-    for cmd in (["init", "-q"], ["remote", "add", "origin", entry["url"]], ["fetch", "-q", "--depth", "1", "origin", entry["commit"]],
-                ["checkout", "-q", "FETCH_HEAD"]):
+    sparse = [["sparse-checkout", "set", "--cone", entry["subdir"]]] if entry.get("subdir") else []
+    for cmd in (["init", "-q"], ["remote", "add", "origin", entry["url"]], *sparse,
+                ["fetch", "-q", "--depth", "1", "origin", entry["commit"]], ["checkout", "-q", "FETCH_HEAD"]):
         subprocess.run(  # noqa: S603  (git with arguments from the pinned manifest, no shell)
             [*git, *cmd], check=True, timeout=600, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
 
@@ -185,7 +186,7 @@ def run(corpora_dir: Path, *, only: list[str] | None = None, update: bool = Fals
             continue
         if do_fetch:
             fetch(name, entry, corpora_dir)
-        root = corpora_dir / name
+        root = corpora_dir / name / entry.get("subdir", "")
         if not root.is_dir():
             report.skipped.append(name)
             continue

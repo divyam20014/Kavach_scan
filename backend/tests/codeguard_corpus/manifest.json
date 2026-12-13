@@ -190,6 +190,11 @@
    "commit": "92445700823205281369911a72b7127f18c8c9ed",
    "must_find": []
   },
+  "hackademy": {
+   "url": "https://github.com/0xHunterr/Hackademy",
+   "commit": "edc8a94c4e41f9dff751bb08ec6ec36dfe5a4d1d",
+   "must_find": []
+  },
   "hellosl": {
    "url": "https://github.com/ShiftLeftSecurity/HelloShiftLeft-Scala",
    "commit": "ecaf9e9b2818582322bf7ef4912b23b0a3ff8022",
@@ -276,6 +281,11 @@
   "mongoose": {
    "url": "https://github.com/cesanta/mongoose",
    "commit": "4e5b6a07988e5420adc1e987a6765a024613008e",
+   "must_find": []
+  },
+  "mutillidae": {
+   "url": "https://github.com/webpwnized/mutillidae",
+   "commit": "126a1fdb4ff977f87e980d018f0def477afc3d5d",
    "must_find": []
   },
   "nodegoat": {
@@ -428,6 +438,12 @@
    "commit": "03c7123c3d1849e5129b7ecf3dec762175939723",
    "must_find": []
   },
+  "socialwarfare": {
+   "url": "https://github.com/david-prv/vulnerable-wordpress-plugins",
+   "commit": "3d3ea2e7952d0f550a9cd849b2ecefcbdbb1fb4b",
+   "subdir": "social-warfare",
+   "must_find": []
+  },
   "swiftnv": {
    "url": "https://github.com/NetSPI/Swift.nV",
    "commit": "a76ecadf7fdb0b49e3c32d05bacbed36e1a7e090",
@@ -476,6 +492,23 @@
    "url": "https://github.com/OWASP/WebGoat.NET",
    "commit": "e9603b9d5f401a8894d786540998f28508849140",
    "must_find": []
+  },
+  "wpclone": {
+   "url": "https://github.com/david-prv/vulnerable-wordpress-plugins",
+   "commit": "3d3ea2e7952d0f550a9cd849b2ecefcbdbb1fb4b",
+   "subdir": "wp-clone-by-wp-academy",
+   "must_find": [
+    {
+     "rule": "CG-LX-PATH",
+     "path": "lib/functions.php",
+     "line": 235
+    },
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "lib/functions.php",
+     "line": 372
+    }
+   ]
   },
   "zero2prod": {
    "url": "https://github.com/LukeMathWalker/zero-to-production",
