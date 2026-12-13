@@ -213,6 +213,8 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
                 lang = "objective-c"
             if not lang and (ext in TEMPLATE_EXT or (ext in (".html", ".htm") and (_TEMPLATE_DIR.search(rel.lower()) or lower.endswith(".component.html")))):
                 lang = "template"  # (an Angular component's template is read for the `@Input()` bindings it holds)
+            if lower == ".htaccess":
+                lang = "htaccess"  # Apache rewrite rules: read for the API inventory, not a counted language
             if (lower == "routes" and full.parent.name == "conf") or lower.endswith(".routes"):
                 lang = "play-routes"  # Play route table: read for the API inventory, not a counted language
             is_config = (
@@ -263,7 +265,7 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
             if lang == "objective-c" and not _OBJC_MARKERS.search(text):
                 inv.unsupported["non-objective-c " + ext + " file (MATLAB/other)"] += 1
                 lang = ""
-            if lang == "play-routes":
+            if lang in ("play-routes", "htaccess"):
                 inv.files.append(SourceFile(rel, lang, text, size))
             elif lang:
                 inv.files.append(SourceFile(rel, lang, text, size))

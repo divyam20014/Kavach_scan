@@ -38,7 +38,7 @@ Later the same day: 49-corpus regression check, C/C++ memory safety (format stri
 | Business logic | Flows split across helpers and services (check in one function, write in another) and auto-generated REST endpoints are not modelled. | M24 notes. |
 | Interprocedural | Calls through objects, interfaces, overrides, callbacks and closures stored in variables are not followed; four call levels at most for the lexical languages. | `call_graph` limitations. |
 | Go | Handlers stored in struct fields are not joined to routes. | Go validation notes. |
-| PHP | Script-per-URL pages, includes and self-guards are routes; Blade raw output of controller variables, request-filled attributes and the request is reported. Not covered: front-controller routing by `$_GET['page']`, `.htaccess` rules, WordPress hooks, `@include`/`@extends` data flow, view composers, Livewire/Inertia, `{{ }}` inside `<script>`. | DVWA 0 to 47 entry points; Laravel CTF 2 stored XSS. |
+| PHP | Script-per-URL pages, includes and self-guards are routes; Blade raw output of controller variables, request-filled attributes and the request is reported. Not covered: front-controller routing by `$_GET['page']`, `.htaccess` conditions and access rules (rewrites are read), WordPress hooks, `@include`/`@extends` data flow, view composers, Livewire/Inertia, `{{ }}` inside `<script>`. | DVWA 0 to 47 entry points; Laravel CTF 2 stored XSS. |
 | Android | Follow-ups from the Android passes (component export analysis beyond the manifest, WebView bridges in Kotlin). | PROGRESS.md. |
 
 ## 3. Gaps: precision (things reported that should not be, or are over-graded)

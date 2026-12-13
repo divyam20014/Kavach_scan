@@ -981,6 +981,27 @@ def _php_definitions_only(text: str) -> bool:
     return defined
 
 
+_HT_REWRITE = re.compile(r"^[ \t]*RewriteRule[ \t]+(?P<pat>\S+)[ \t]+(?P<target>\S+)(?:[ \t]+\[(?P<flags>[^\]\n]*)\])?", re.M | re.I)
+
+
+def _htaccess_url(pattern: str) -> str | None:
+    """The URL a RewriteRule pattern matches, with each capture group as `{n}`; None for patterns that match everything
+    or nothing in particular (`.*`, `^$`, a bare group)."""
+    p = pattern.lstrip("!").removeprefix("^").removesuffix("$")
+    n = 0
+
+    def group(_m: re.Match[str]) -> str:
+        nonlocal n
+        n += 1
+        return f"{{p{n}}}"
+
+    p = re.sub(r"\((?:[^()\\]|\\.)*\)[*+?]?", group, p)
+    p = re.sub(r"\\(.)", r"\1", p).replace("/?", "")
+    if not re.search(r"[A-Za-z]", re.sub(r"\{p\d+\}", "", p)) or re.search(r"[\[\]*+?|^]", re.sub(r"\{p\d+\}", "", p)):
+        return None
+    return p
+
+
 _PHP_PARAM = re.compile(r"\$_(?:GET|POST|REQUEST|COOKIE)\s*\[\s*['\"](\w+)['\"]\s*\]")
 _PHP_INCLUDE = re.compile(r"\b(?:include|require)(?:_once)?\b\s*\(?\s*([^;]+?)\s*\)?\s*;")
 _PHP_NOT_A_PAGE = re.compile(r"(?i)(?:^|/)(?:vendor|tests?|spec|migrations?|database|config|configs?|cache|storage|node_modules|"
@@ -1106,6 +1127,7 @@ class _LexAnalyzer:
         out.extend(self._php_scripts(framework_routes=any(r.framework in ("laravel", "symfony") for r in out)))
         out.extend(self._php_switch_pages())
         out.extend(self._php_include_pages())
+        out.extend(self._htaccess_rewrites())
         self._apply_vapor_collections(out)
         return out
 
@@ -2507,6 +2529,39 @@ class _LexAnalyzer:
                     if guard:
                         r.auth_evidence.append(f"page guards itself: {guard.group(0).strip()[:60]}")
                     out.append(r)
+        return out
+
+    def _htaccess_rewrites(self) -> list[_Route]:
+        """`RewriteRule ^user/([0-9]+)$ user.php?id=$1 [L]`: the pretty URL is a route to the script it rewrites to, with the
+        script's parameters and guards. Redirects, forbidden rules, `-` and rules that send everything to one file (a front
+        controller, `^(.*)$ $1.php`) add nothing the script inventory does not already have."""
+        out: list[_Route] = []
+        php = {f.path: f for f in self.files if f.language == "php"}
+        for ht in (f for f in self.files if f.language == "htaccess"):
+            base = ht.path.rsplit("/", 1)[0] + "/" if "/" in ht.path else ""
+            for lm in _HT_REWRITE.finditer(ht.text):
+                pattern, target, flags = lm.group("pat"), lm.group("target"), (lm.group("flags") or "").lower()
+                if re.search(r"\b(?:r|f|g)\b|\br=|\bf=|\bg=", flags) or target == "-" or "://" in target:
+                    continue
+                script, _, query = target.partition("?")
+                if not script.endswith(".php") or "$" in script or "%" in script:
+                    continue
+                cand = (base + script.lstrip("/"), script.lstrip("/"))
+                path = next((c for c in cand if c in php), "")
+                url = _htaccess_url(pattern)
+                if not path or url is None:
+                    continue
+                f = php[path]
+                names = re.findall(r"([\w\[\]-]+)=[^&]*", query)
+                r = _Route("ANY", "/" + base + url, "php-script", ht.path, ht.text.count("\n", 0, lm.start()) + 1, path,
+                           params=sorted({*names, *_PHP_PARAM.findall(f.text)}))
+                self._body_evidence(r, f.text)
+                r.includes = [path]
+                guard = _PHP_AUTH_GUARD.search(f.text)
+                if guard:
+                    r.auth_evidence.append(f"script guards itself: {guard.group(0).strip()[:60]}")
+                r.notes.append(f"rewritten to {path} by {ht.path}")
+                out.append(r)
         return out
 
     def _php_switch_pages(self) -> list[_Route]:
