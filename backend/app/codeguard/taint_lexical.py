@@ -754,6 +754,89 @@ _OBJECT_OPEN = re.compile(r"^\s*(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?::[^=]+
 _DESTRUCTURE_OPEN = re.compile(r"^\s*(?:const|let|var)\s*[{\[]\s*$")
 
 
+_JSX_OPEN = re.compile(r"^\s*<[A-Z][\w.]*(?:\s|$)")
+
+
+def _jsx_closed(text: str) -> bool:
+    """The opening tag in `text` has reached its closing `>` (outside braces, quotes and `=>`)."""
+    depth, quote = 0, ""
+    for i, ch in enumerate(text):
+        if quote:
+            if ch == quote and text[i - 1] != "\\":
+                quote = ""
+        elif ch in "\"'`":
+            quote = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        elif ch == ">" and depth == 0 and text[i - 1:i] != "=":
+            return True
+    return False
+
+
+def _jsx_elements(stmt: str) -> list[tuple[str, dict[str, str]]]:
+    """Components opened in a statement with the expression of every `attr={expr}` (string attributes are constants)."""
+    out: list[tuple[str, dict[str, str]]] = []
+    for m in re.finditer(r"(?<![\w$)\]])<([A-Z][\w.]*)(?=[\s/>])", stmt):
+        i, depth, quote, attrs, cur = m.end(), 0, "", {}, ""
+        key = ""
+        while i < len(stmt):
+            ch = stmt[i]
+            if quote:
+                if ch == quote and stmt[i - 1] != "\\":
+                    quote = ""
+                if depth:
+                    cur += ch
+            elif ch in "\"'`":
+                quote = ch
+                if depth:
+                    cur += ch
+            elif ch == "{":
+                if depth == 0:
+                    km = re.search(r"([A-Za-z_][\w-]*)\s*=\s*$", stmt[m.end():i])
+                    key = km.group(1) if km else ""
+                    cur = ""
+                else:
+                    cur += ch
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    if key:
+                        attrs[key] = cur.strip()
+                    key, cur = "", ""
+                else:
+                    cur += ch
+            elif ch == ">" and depth == 0 and stmt[i - 1:i] != "=":
+                break
+            elif depth:
+                cur += ch
+            i += 1
+        out.append((m.group(1).split(".")[0], attrs))
+    return out
+
+
+def _destructured_props(param: str) -> list[str]:
+    """`{ html, tagName: tag, ...rest }: Props` -> [html, tag, rest]: the names a component body can use."""
+    open_i = param.index("{")
+    depth, end = 0, len(param)
+    for i in range(open_i, len(param)):
+        depth += {"{": 1, "}": -1}.get(param[i], 0)
+        if depth == 0:
+            end = i
+            break
+    names = []
+    for item in _split_top(param[open_i + 1:end]):
+        item = item.strip().removeprefix("...")
+        if ":" in item:
+            item = item.split(":", 1)[1]
+        nm = re.match(r"\s*([A-Za-z_$][\w$]*)", item.split("=")[0])
+        if nm:
+            names.append(nm.group(1))
+    return names
+
+
 def _statements(lines: list[str]) -> list[tuple[int, str]]:
     """Join continuation lines until parentheses balance and no operator is left dangling (max 8 lines)."""
     out: list[tuple[int, str]] = []
@@ -783,6 +866,14 @@ def _statements(lines: list[str]) -> list[tuple[int, str]]:
             else:
                 text = lines[i]
             if j == i:
+                text = lines[i]
+        if _JSX_OPEN.match(text) and not _jsx_closed(text):  # `<Comp\n  a={x}\n  b="y"\n/>` is one statement
+            for k in range(i + 1, min(n, i + 14)):
+                text += " " + lines[k].strip()
+                if _jsx_closed(text):
+                    j = k
+                    break
+            else:
                 text = lines[i]
         if text.count("`") % 2 == 1:  # a template literal that spans lines is one statement
             for k in range(i + 1, min(n, i + 40)):
@@ -1237,6 +1328,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                 env[cm2.group(1)] = _Var(match_taint.origin, match_taint.line or lineno, match_taint.sanitized, raw)
         if inter is not None and not is_func and (rhs_taint is not None or src_m):
             findings.extend(inter.call_findings(sf, spec, lineno, stmt, env, raw))
+            if spec.browser:
+                findings.extend(inter.component_findings(sf, spec, lineno, stmt, env, raw))
         if spec.out_sources is not None:
             for om in spec.out_sources.finditer(stmt):
                 buf = next((g for g in om.groups() if g), None)
@@ -1966,7 +2059,10 @@ def _parse_funcdef(stmt: str, language: str) -> tuple[str, list[str]] | None:
                 break
     if end < 0:
         return None
-    names = [_param_name(p, language) for p in _split_top(head[start + 1:end])]
+    parts = _split_top(head[start + 1:end])
+    if language in ("javascript", "typescript") and m.group(1)[:1].isupper() and len(parts) == 1 and parts[0].lstrip().startswith("{"):
+        return m.group(1), _destructured_props(parts[0])  # a React component: its props are the parameters
+    names = [_param_name(p, language) for p in parts]
     return m.group(1), [n for n in names if n and n not in _SKIP_PARAMS]
 
 
@@ -2044,7 +2140,7 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
         starts = [(ln, st) for ln, st in _statements(lines)
                   if st.strip() and not comment_re.match(st.strip())
                   and spec.func_start.search(st) and not CONTROL.match(st)
-                  and not (sf.language in ("javascript", "typescript") and _LOCAL_CLOSURE.match(st))]  # stays inside its parent
+                  and not (sf.language in ("javascript", "typescript") and (_LOCAL_CLOSURE.match(st) or _is_callback(st)))]  # stays inside its parent
         for k, (lineno, stmt) in enumerate(starts):
             parsed = _parse_funcdef(stmt, sf.language)
             if parsed is None:
@@ -2214,6 +2310,27 @@ class _Inter:
             if stem in wanted:
                 found.append(summ)
         return found[0] if len(found) == 1 else None
+
+    def component_findings(self, sf: SourceFile, spec: LangSpec, lineno: int, stmt: str,
+                           env: dict[str, _Var], raw: str) -> list[EngineFinding]:
+        """`<Contact mapTitle={mapTitle} />`: a tainted attribute is a tainted argument of the component function, and a
+        component whose prop reaches a DOM sink is that sink for every caller."""
+        out: list[EngineFinding] = []
+        for comp, attrs in _jsx_elements(stmt):
+            summ = self._resolve(sf, "", comp, 1)
+            if summ is None or not attrs:
+                continue
+            for attr, expr in attrs.items():
+                t = _taint_in(expr, spec, env)
+                if t is None:
+                    continue
+                for pname in summ.params:
+                    for r in summ.reach.get(pname, ()):
+                        if pname not in (attr, "props") or (pname == "props" and not re.search(rf"\b{re.escape(attr)}\b", r.code)):
+                            continue
+                        if r.vuln not in t.sanitized:
+                            out.append(_finding_inter(sf, summ, attr, r, t, lineno, raw))
+        return out
 
     def call_findings(self, sf: SourceFile, spec: LangSpec, lineno: int, stmt: str,
                       env: dict[str, _Var], raw: str) -> list[EngineFinding]:

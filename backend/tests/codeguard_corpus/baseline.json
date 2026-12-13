@@ -14,7 +14,7 @@
   "failed_engines": []
  },
  "brokencrystals": {
-  "total": 120,
+  "total": 121,
   "by_rule": {
    "CG-API-005": 1,
    "CG-API-006": 1,
@@ -46,7 +46,7 @@
    "CG-LX-SSRF": 5,
    "CG-LX-SSTI": 1,
    "CG-LX-XPATHI": 1,
-   "CG-LX-XSS": 2,
+   "CG-LX-XSS": 3,
    "CG-LX-XXE": 2,
    "CG-SAST-009": 3,
    "CG-SEC-001": 1,

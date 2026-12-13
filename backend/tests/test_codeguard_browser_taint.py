@@ -65,3 +65,33 @@ def test_files_are_classified_by_what_they_import_and_call() -> None:
     assert _is_browser(sf("frontend/src/app/x.service.ts", "import { Injectable } from '@angular/core';\n@Injectable()\nclass X {}\n"))
     assert not _is_browser(sf("src/users.controller.ts", "import { Controller } from '@nestjs/common';\n@Controller('u')\nclass U {}\n"))
     assert not _is_browser(sf("routes/a.js", "const express = require('express');\napp.get('/x', (req, res) => { res.send(location.hash); });\n"))
+
+
+COMPONENT = ("import React from 'react';\nexport const Banner = ({ html, label }: { html: string; label: string }) => {\n"
+             "  React.useEffect(() => {\n    document.getElementById('b')!.innerHTML = html;\n    document.title = label;\n  }, []);\n  return null;\n};\n")
+PAGE = ("import React from 'react';\nimport { Banner } from './Banner';\nexport const Page = () => {\n"
+        "  const title = new URLSearchParams(window.location.search).get('t');\n  const safe = 'static text';\n  return (\n    <main>\n"
+        "      <Banner html={title} label={safe} />\n      <Banner html={safe} label={title} />\n"
+        "      <Banner\n        html={DOMPurify.sanitize(title)}\n        label=\"x\"\n      />\n    </main>\n  );\n};\n")
+
+
+def test_tainted_prop_reaching_a_sink_in_another_component(tmp_path: Path) -> None:
+    (tmp_path / "client").mkdir()
+    (tmp_path / "client" / "Banner.tsx").write_text(COMPONENT, encoding="utf-8")
+    (tmp_path / "client" / "Page.tsx").write_text(PAGE, encoding="utf-8")
+    found = [(f.path, f.line, f.extra["vuln_class"]) for f in analyze(build_inventory(tmp_path).files)]
+    assert ("client/Banner.tsx", 4, "xss") in found
+    chain = [f for f in analyze(build_inventory(tmp_path).files) if f.extra.get("interprocedural") == "true"]
+    assert [f.line for f in chain] == [4]  # only the call that passes the tainted value as `html`; label and the sanitised call are fine
+
+
+def test_props_object_member_and_multiline_jsx_tag(tmp_path: Path) -> None:
+    (tmp_path / "client").mkdir()
+    (tmp_path / "client" / "Frame.tsx").write_text(
+        "export const Frame = (props: { src: string; title: string }) => {\n  const el = document.createElement('div');\n"
+        "  el.innerHTML = `<iframe src=\"${props.src}\"></iframe>`;\n  return null;\n};\n", encoding="utf-8")
+    (tmp_path / "client" / "Home.tsx").write_text(
+        "import { Frame } from './Frame';\nexport const Home = () => {\n  const v = new URL(window.location.href).searchParams.get('v');\n"
+        "  return (\n    <Frame\n      title=\"fixed\"\n      src={v}\n    />\n  );\n};\n", encoding="utf-8")
+    got = {(f.path, f.line) for f in analyze(build_inventory(tmp_path).files) if f.extra.get("interprocedural") == "true"}
+    assert got == {("client/Frame.tsx", 3)}

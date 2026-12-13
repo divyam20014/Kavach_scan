@@ -63,6 +63,10 @@
      "rule": "CG-LX-XSS",
      "path": "client/src/pages/marketplace/Marketplace.tsx",
      "line": 126
+    },
+    {
+     "rule": "CG-LX-XSS",
+     "path": "client/src/pages/main/Contact.tsx"
     }
    ]
   },
