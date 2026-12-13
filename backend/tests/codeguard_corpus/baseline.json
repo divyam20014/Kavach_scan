@@ -14,7 +14,7 @@
   "failed_engines": []
  },
  "brokencrystals": {
-  "total": 121,
+  "total": 122,
   "by_rule": {
    "CG-API-005": 1,
    "CG-API-006": 1,
@@ -38,7 +38,7 @@
    "CG-JWT-007": 6,
    "CG-LX-CMDI": 1,
    "CG-LX-CODEI": 1,
-   "CG-LX-MAIL": 4,
+   "CG-LX-MAIL": 5,
    "CG-LX-NOSQLI": 3,
    "CG-LX-PATH": 3,
    "CG-LX-REDIR": 1,
@@ -55,7 +55,7 @@
    "CG-SEC-014": 1
   },
   "entry_points": 69,
-  "attack_paths": 24,
+  "attack_paths": 25,
   "failed_engines": []
  },
  "cgilogin": {
@@ -105,6 +105,19 @@
   "attack_paths": 4,
   "failed_engines": []
  },
+ "dvgolang": {
+  "total": 6,
+  "by_rule": {
+   "CG-AUTHN-001": 2,
+   "CG-DATA-001": 1,
+   "CG-LX-PATH": 1,
+   "CG-LX-XSS": 1,
+   "CG-SEC-014": 1
+  },
+  "entry_points": 2,
+  "attack_paths": 2,
+  "failed_engines": []
+ },
  "dvia": {
   "total": 13,
   "by_rule": {
@@ -135,7 +148,7 @@
   "failed_engines": []
  },
  "dvnest": {
-  "total": 88,
+  "total": 87,
   "by_rule": {
    "CG-AUTH-011": 1,
    "CG-AUTHN-001": 26,
@@ -150,7 +163,7 @@
    "CG-JWT-010": 1,
    "CG-LOG-001": 1,
    "CG-LX-PATH": 4,
-   "CG-LX-SQLI": 21,
+   "CG-LX-SQLI": 20,
    "CG-NEST-001": 1,
    "CG-RAND-001": 1,
    "CG-SEC-001": 1,
@@ -158,11 +171,11 @@
    "CG-SEC-014": 2
   },
   "entry_points": 50,
-  "attack_paths": 23,
+  "attack_paths": 22,
   "failed_engines": []
  },
  "dvwa": {
-  "total": 133,
+  "total": 130,
   "by_rule": {
    "CG-API-002": 2,
    "CG-AUTH-011": 3,
@@ -175,10 +188,10 @@
    "CG-DATA-004": 1,
    "CG-LX-CMDI": 7,
    "CG-LX-CODEI": 2,
-   "CG-LX-PATH": 14,
+   "CG-LX-PATH": 12,
    "CG-LX-REDIR": 4,
    "CG-LX-SQLI": 10,
-   "CG-LX-XSS": 40,
+   "CG-LX-XSS": 39,
    "CG-SAST-009": 6,
    "CG-SEC-013": 2,
    "CG-SEC-014": 10,
@@ -186,7 +199,7 @@
    "CG-XSS-006": 1
   },
   "entry_points": 43,
-  "attack_paths": 73,
+  "attack_paths": 70,
   "failed_engines": []
  },
  "dvws": {
@@ -250,6 +263,19 @@
   },
   "entry_points": 10,
   "attack_paths": 1,
+  "failed_engines": []
+ },
+ "hackthis": {
+  "total": 13,
+  "by_rule": {
+   "CG-AUTHN-001": 7,
+   "CG-LX-PATH": 1,
+   "CG-LX-SQLI": 2,
+   "CG-LX-XSS": 1,
+   "CG-SESS-001": 2
+  },
+  "entry_points": 9,
+  "attack_paths": 4,
   "failed_engines": []
  },
  "hellosl": {
@@ -435,7 +461,7 @@
   "failed_engines": []
  },
  "mutillidae": {
-  "total": 176,
+  "total": 174,
   "by_rule": {
    "CG-AUTH-011": 1,
    "CG-CFG-025": 23,
@@ -449,7 +475,7 @@
    "CG-LX-REDIR": 4,
    "CG-LX-SQLI": 1,
    "CG-LX-SSRF": 1,
-   "CG-LX-XSS": 58,
+   "CG-LX-XSS": 56,
    "CG-RAND-001": 3,
    "CG-SAST-007": 1,
    "CG-SAST-008": 2,
@@ -460,7 +486,7 @@
    "CG-TLS-002": 3
   },
   "entry_points": 78,
-  "attack_paths": 70,
+  "attack_paths": 68,
   "failed_engines": []
  },
  "nodegoat": {
@@ -490,6 +516,18 @@
   },
   "entry_points": 15,
   "attack_paths": 44,
+  "failed_engines": []
+ },
+ "phpsecdemo": {
+  "total": 15,
+  "by_rule": {
+   "CG-API-002": 1,
+   "CG-AUTHN-001": 2,
+   "CG-LX-SQLI": 3,
+   "CG-SAST-013": 9
+  },
+  "entry_points": 8,
+  "attack_paths": 1,
   "failed_engines": []
  },
  "playsamples": {
@@ -891,8 +929,39 @@
   "attack_paths": 15,
   "failed_engines": []
  },
+ "vulnerableapp": {
+  "total": 139,
+  "by_rule": {
+   "CG-API-006": 3,
+   "CG-AUTH-005": 1,
+   "CG-AUTH-011": 2,
+   "CG-AUTHN-001": 13,
+   "CG-CFG-003": 1,
+   "CG-CFG-008": 1,
+   "CG-CFG-009": 2,
+   "CG-CFG-023": 2,
+   "CG-CRYPTO-003": 2,
+   "CG-DATA-001": 16,
+   "CG-DATA-004": 6,
+   "CG-LOG-001": 1,
+   "CG-LX-CMDI": 3,
+   "CG-LX-PATH": 3,
+   "CG-LX-REDIR": 2,
+   "CG-LX-SQLI": 9,
+   "CG-LX-SSRF": 6,
+   "CG-LX-XSS": 12,
+   "CG-SAST-009": 41,
+   "CG-SEC-007": 1,
+   "CG-SEC-008": 5,
+   "CG-SEC-013": 2,
+   "CG-SEC-014": 5
+  },
+  "entry_points": 15,
+  "attack_paths": 1,
+  "failed_engines": []
+ },
  "webgoat": {
-  "total": 122,
+  "total": 121,
   "by_rule": {
    "CG-API-006": 3,
    "CG-AUTH-005": 2,
@@ -910,10 +979,9 @@
    "CG-DATA-004": 11,
    "CG-DATA-005": 2,
    "CG-INFO-001": 7,
-   "CG-LX-CMDI": 2,
    "CG-LX-MASS": 1,
    "CG-LX-PATH": 6,
-   "CG-LX-REDIR": 1,
+   "CG-LX-REDIR": 2,
    "CG-LX-SQLI": 14,
    "CG-LX-SSRF": 8,
    "CG-LX-XXE": 2,
@@ -928,7 +996,7 @@
    "CG-SEC-015": 1
   },
   "entry_points": 276,
-  "attack_paths": 33,
+  "attack_paths": 32,
   "failed_engines": []
  },
  "webgoatnet": {
@@ -948,16 +1016,47 @@
   "failed_engines": []
  },
  "wpclone": {
-  "total": 20,
+  "total": 17,
   "by_rule": {
-   "CG-LX-PATH": 4,
+   "CG-LX-PATH": 2,
    "CG-LX-REDIR": 1,
    "CG-LX-SQLI": 4,
-   "CG-LX-XSS": 6,
+   "CG-LX-XSS": 5,
    "CG-SAST-007": 5
   },
   "entry_points": 12,
-  "attack_paths": 9,
+  "attack_paths": 8,
+  "failed_engines": []
+ },
+ "xssdemo": {
+  "total": 3,
+  "by_rule": {
+   "CG-LX-REDOS": 1,
+   "CG-LX-XSS": 2
+  },
+  "entry_points": 1,
+  "attack_paths": 0,
+  "failed_engines": []
+ },
+ "xvwa": {
+  "total": 30,
+  "by_rule": {
+   "CG-AUTHN-001": 2,
+   "CG-CFG-020": 1,
+   "CG-CRYPTO-009": 3,
+   "CG-DATA-004": 1,
+   "CG-LX-CMDI": 2,
+   "CG-LX-DESER": 1,
+   "CG-LX-PATH": 3,
+   "CG-LX-REDIR": 2,
+   "CG-LX-SQLI": 3,
+   "CG-LX-XSS": 8,
+   "CG-SAST-007": 1,
+   "CG-SAST-008": 1,
+   "CG-SESS-001": 2
+  },
+  "entry_points": 21,
+  "attack_paths": 20,
   "failed_engines": []
  },
  "zero2prod": {

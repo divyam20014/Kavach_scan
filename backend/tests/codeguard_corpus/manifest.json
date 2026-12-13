@@ -506,7 +506,7 @@
     {
      "rule": "CG-LX-PATH",
      "path": "lib/functions.php",
-     "line": 235
+     "line": 280
     },
     {
      "rule": "CG-LX-SQLI",
@@ -519,6 +519,89 @@
    "url": "https://github.com/LukeMathWalker/zero-to-production",
    "commit": "970987c5f793af6fc8e557731c9bbb23b620451e",
    "must_find": []
+  },
+  "xvwa": {
+   "url": "https://github.com/s4n7h0/xvwa",
+   "commit": "fb30fa517d288e618b521d252f61107ef6a24797",
+   "must_find": [
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "vulnerabilities/sqli/home.php"
+    },
+    {
+     "rule": "CG-LX-CMDI",
+     "path": "vulnerabilities/cmdi/home.php"
+    },
+    {
+     "rule": "CG-LX-XSS",
+     "path": "vulnerabilities/reflected_xss/home.php"
+    },
+    {
+     "rule": "CG-LX-DESER",
+     "path": "vulnerabilities/php_object_injection/home.php"
+    },
+    {
+     "rule": "CG-LX-REDIR",
+     "path": "vulnerabilities/redirect/home.php"
+    }
+   ]
+  },
+  "xssdemo": {
+   "url": "https://github.com/spoppi/XSS-Demo-App",
+   "commit": "a4f46d196cc5f57240005754a498f396661fa4a8",
+   "must_find": [
+    {
+     "rule": "CG-LX-XSS",
+     "path": "Controller/Api/UserController.php"
+    }
+   ]
+  },
+  "hackthis": {
+   "url": "https://github.com/lambdacasserole/hack-this",
+   "commit": "b474f0dfb8175ff8aba8f0194ed5f4713883604e",
+   "must_find": [
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "web/db_functions.php"
+    }
+   ]
+  },
+  "phpsecdemo": {
+   "url": "https://github.com/leapfrogger/php-security-demo",
+   "commit": "20f596a33d5994940d269386b1ef0fc407a15b8c",
+   "must_find": [
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "app/Http/Controllers/Auth/LoginController.php"
+    }
+   ]
+  },
+  "dvgolang": {
+   "url": "https://github.com/TheHackerDev/damn-vulnerable-golang",
+   "commit": "fad5655a69879d37010b40044a5d4f4d305ee916",
+   "must_find": []
+  },
+  "vulnerableapp": {
+   "url": "https://github.com/SasanLabs/VulnerableApp",
+   "commit": "b5a5047a50c8227b16e2df097cf6c0d89056d61e",
+   "must_find": [
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "sqlInjection/ErrorBasedSQLInjectionVulnerability.java"
+    },
+    {
+     "rule": "CG-LX-XSS",
+     "path": "xss/reflected/XSSWithHtmlTagInjection.java"
+    },
+    {
+     "rule": "CG-LX-REDIR",
+     "path": "openRedirect/Http3xxStatusCodeBasedInjection.java"
+    },
+    {
+     "rule": "CG-LX-CMDI",
+     "path": "commandInjection/CommandInjection.java"
+    }
+   ]
   }
  }
 }

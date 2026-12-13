@@ -155,7 +155,7 @@ JAVA = LangSpec(
                r"getData|getDataString|extras|data|dataString)\b"),
     archive=_c(r"\b\w*(?:[eE]ntry|ze)\.getName\s*\(\s*\)"),
     sinks=(
-        LexSink("sql_injection", _c(r"(?<!super)(?<!this)(?<!ontentResolver)(?<!ontentResolver\(\))\.(execute|executeQuery|executeUpdate|executeLargeUpdate|createQuery|"
+        LexSink("sql_injection", _c(r"(?<!super)(?<!this)(?<!ontentResolver)(?<!ontentResolver\(\))(?<![Ee]xecutor)(?<![Pp]ool)(?<![Ss]cheduler)\.(execute|executeQuery|executeUpdate|executeLargeUpdate|createQuery|"
                                     r"createNativeQuery|prepareStatement|queryForObject|queryForList|queryForMap|query|update|"
                                     r"batchUpdate|rawQuery|execSQL|rawQueryWithFactory|compileStatement)\s*\("),
                 "SQL execution", True),
@@ -168,7 +168,13 @@ JAVA = LangSpec(
                            r"new\s+HttpGet\s*\(|new\s+HttpPost\s*\("), "outbound HTTP request"),
         LexSink("xss", _c(r"getWriter\(\)\.(print|println|write|append)\s*\(|response\.getOutputStream\(\)\.(print|write)\s*\("),
                 "HTML response"),
+        # a Spring handler that returns a String body: the browser renders it as HTML unless the mapping says otherwise
+        LexSink("xss", _c(r"\breturn\s+(?:new\s+ResponseEntity\s*(?:<[^>]*>)?\s*\(|ResponseEntity\s*\.\s*(?:ok|accepted)\s*\()|"
+                          r"\breturn\b[^;]*?\.body\s*\("), "HTML response body", True,
+                _c(r"@\w*Controller\b|@ResponseBody")),
         LexSink("open_redirect", _c(r"sendRedirect\s*\(|new\s+RedirectView\s*\(|\"redirect:\"\s*\+"), "redirect"),
+        LexSink("open_redirect", _c(r"\bnew\s+ResponseEntity\s*(?:<[^>]*>)?\s*\((?=[^;]*HttpStatus\.(?:FOUND|SEE_OTHER|MOVED_\w+|TEMPORARY_REDIRECT|PERMANENT_REDIRECT))|"
+                                     r"\.location\s*\(\s*(?:URI\.create|new\s+URI)\s*\(|\bsetLocation\s*\("), "redirect response"),
         LexSink("regex_dos", _c(r"\bPattern\.compile\s*\("), "regular expression built from input", True),
         LexSink("email_injection", _c(r"\.(?:setSubject|addHeader|setHeader|setFrom|setReplyTo|addFrom|setSender|addRecipient|setRecipient|"
                                       r"setRecipients|addTo|addCc|addBcc)\s*\("), "mail header",
@@ -201,7 +207,8 @@ JAVA = LangSpec(
                   r"\s*(throws\s+[\w.,\s]+)?\s*\{\s*$"),
     assign=_c(rf"^\s*(?:final\s+)?(?:[\w<>\[\],.?]+\s+)?({IDENT})\s*=(?!=)\s*(.+?);?\s*$"),
     param_sources=_c(rf"@(RequestParam|PathVariable|RequestBody|RequestHeader|CookieValue|ModelAttribute|QueryParam|PathParam|FormParam)"
-                     rf"(?:\([^)]*\))?\s+(?:final\s+)?([\w<>\[\],.?]+)\s+({IDENT})"),
+                     rf"(?:\([^)]*\))?\s+(?:final\s+)?([\w.\[\]?]+(?:<[\w\s,.?\[\]<>]*>)?(?:\[\])?)\s+({IDENT})"),
+    plain_strings=True,  # Java string literals have no interpolation: a word inside one is not a variable
 )
 
 CSHARP = LangSpec(
@@ -251,13 +258,15 @@ PHP = LangSpec(
     sources=_c(r"\$_(GET|POST|REQUEST|COOKIE|FILES|SERVER)\b|\$request->(input|get|query|post|all|cookie|header|file)\s*\(|"
                r"\$request->(query|request|cookies|headers)\b|\bRequest::(input|get|query|all)\s*\(|php://input"),
     sinks=(
-        LexSink("sql_injection", _c(r"\b(mysqli_query|mysql_query|pg_query|sqlite_query|mssql_query)\s*\(|->(query|exec|prepare|multi_query)\s*\(|"
+        LexSink("sql_injection", _c(r"\b(mysqli_query|mysqli_multi_query|mysqli_real_query|mysql_query|pg_query|sqlite_query|mssql_query)\s*\(|->(query|exec|prepare|multi_query|real_query)\s*\(|"
                                     r"\bDB::(select|statement|raw|unprepared|insert|update|delete)\s*\(|->(whereRaw|selectRaw|orderByRaw|havingRaw|groupByRaw)\s*\(|"
                                     r"\bDB::raw\s*\("), "SQL execution", False),
         LexSink("command_injection", _c(r"\b(system|exec|shell_exec|passthru|popen|proc_open|pcntl_exec)\s*\(|`[^`]*\$"), "shell command"),
         LexSink("code_injection", _c(r"\b(eval|assert|create_function)\s*\("), "dynamic code"),
-        LexSink("path_traversal", _c(r"\b(include|require)(_once)?\b|\b(file_get_contents|fopen|readfile|file|unlink|rename|copy|file_put_contents|"
-                                     r"move_uploaded_file|scandir|rmdir|mkdir|highlight_file|show_source)\s*\("), "file access"),
+        # (only the first argument of these names a path: `file_put_contents(LOG_FILE, $tainted)` writes tainted content)
+        LexSink("path_traversal", _c(r"\b(include|require)(_once)?\b|\b(file_get_contents|fopen|readfile|file|unlink|file_put_contents|"
+                                     r"scandir|rmdir|mkdir|highlight_file|show_source)\s*\("), "file access", True),
+        LexSink("path_traversal", _c(r"\b(rename|copy|move_uploaded_file)\s*\("), "file access"),
         LexSink("ssrf", _c(r"\bcurl_init\s*\(|CURLOPT_URL|\bfsockopen\s*\(|(Http|Guzzle\\Client|\$client)->(get|post|request|send)\s*\(|"
                            r"\bfile_get_contents\s*\(\s*['\"]?\$"), "outbound HTTP request"),
         LexSink("xss", _c(r"\b(echo|print|printf)\b|<\?=|->write\s*\("), "HTML output"),
@@ -276,6 +285,9 @@ PHP = LangSpec(
     ),
     sanitizers=(
         (_c(r"\bpreg_quote\s*\("), frozenset({"regex_dos"})),
+        # a digest is hex text and base64 has no markup or quote characters
+        (_c(r"\b(?:md5|sha1|crc32|bin2hex|hash|hash_hmac|password_hash|crypt)\s*\("), _NUM),
+        (_c(r"\bbase64_encode\s*\("), frozenset({"xss", "ssti", "sql_injection"})),
         (_c(r"\bfilter_var\s*\([^)]*FILTER_VALIDATE_EMAIL|\bstr_replace\s*\(\s*\[\s*['\"]\\\\r['\"]|\bpreg_replace\s*\(\s*['\"]/\[?\\\\r"),
          frozenset({"email_injection"})),
         (_c(r"\b(intval|floatval|boolval|abs|ctype_digit|is_numeric|\(int\)|\(float\)|\(bool\))\s*\(?|\(int\)\s*\$|\(float\)\s*\$"), _NUM),
@@ -1381,6 +1393,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
     guarded: dict[str, str] = {}  # `typeof req.body.id` checked as a string -> alias standing for that value
     pending_annotations = ""
     seen: set[tuple[str, int]] = set()
+    html_ret = True  # Java: the current method returns a String body (not an object that is serialised)
     comment_re = re.compile(r"^\s*(//|#(?!\[)|\*|\/\*)")
     # a call-summary body is padded with blank lines so line numbers stay absolute: do not split the padding again
     if pad is None:
@@ -1402,6 +1415,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             guarded = {}
             c_bounds = set()
             arith_vars = set()
+            if sf.language == "java":
+                html_ret = _STRING_RETURN.search(stmt) is not None
             if js_stored is not None and not _LOCAL_CLOSURE.match(stmt):
                 fd = _parse_funcdef(stmt, sf.language)
                 cur_func, cur_params = (fd[0], fd[1]) if fd else ("", [])
@@ -1472,6 +1487,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                     t = _taint_in(hay, spec, env)
                     if t is None or sk.vuln in t.sanitized:
                         continue
+                    if sk.desc == "HTML response body" and not html_ret:
+                        continue
                     if _is_safe_use(sk, sf, stmt, hay):
                         continue
                     if sk.vuln == "mass_assignment" and not _mass_whole(sf, hay, env):
@@ -1498,7 +1515,11 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                     if (sk.vuln, lineno) in seen:
                         continue
                     seen.add((sk.vuln, lineno))
-                    findings.append(_finding(sf, sk, t, lineno, raw))
+                    fnd = _finding(sf, sk, t, lineno, raw)
+                    if len(seed_params) > 1:  # a call summary: every parameter that reaches this sink, not only the first found
+                        fnd.extra["params"] = ",".join(sp for sp in seed_params if sp in env and sk.vuln not in env[sp].sanitized
+                                                       and _taint_in(hay, spec, {sp: env[sp]}) is not None)
+                    findings.append(fnd)
         if sf.language == "scala":
             if is_func:
                 match_taint = None
@@ -1530,6 +1551,12 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                     env[n] = _Var(ft.origin, ft.line, ft.sanitized, ft.code or raw)
                 else:
                     env.pop(n, None)
+        if sf.language in _JVM_NET and not is_func:
+            _note_container_taint(stmt, lineno, raw, spec, env)
+        if sf.language == "php" and "parse_str" in stmt and (ps := _PHP_PARSE_STR.search(stmt)):
+            pt = _taint_in(ps.group(1), spec, env)  # `parse_str($_SERVER['QUERY_STRING'], $query)` fills `$query`
+            if pt is not None:
+                env[ps.group(2)] = _Var(pt.origin, lineno, pt.sanitized, raw)
         if spec.browser and sf.language == "typescript" and not is_func and (pm := _THIS_PROP.match(stmt)):
             _note_this_prop(pm.group(1), pm.group(2), spec, env, ng, lineno, raw, lines)
         # assignment propagation
@@ -1585,6 +1612,28 @@ def _fixed_url_prefix(rhs: str, spec: LangSpec, env: dict[str, _Var]) -> bool:
     return bool(expr) and _taint_in(expr, spec, env) is None
 
 
+_STRING_RETURN = re.compile(r"(?:ResponseEntity\s*<\s*String\s*>|(?<![\w<])String)\s+[A-Za-z_]\w*\s*\(")
+_JVM_NET = ("java", "kotlin", "csharp")
+_FOR_EACH = re.compile(r"^\s*for\s*\(\s*(?:final\s+)?(?:[\w<>\[\],.?]+(?:\s*<[^()]*?>)?\s+)+?(" + IDENT + r")\s*:\s*(.+?)\)\s*\{?\s*$")
+_CONTAINER_ADD = re.compile(r"(?<![\w.])([A-Za-z_]\w*)(?:\s*\.\s*get\w*\s*\([^()]*\))*\s*\.\s*(?:append|add|addAll|put|putAll|insert|offer|push|write)\s*\(")
+
+
+def _note_container_taint(stmt: str, lineno: int, raw: str, spec: LangSpec, env: dict[str, _Var]) -> None:
+    """`for (Entry e : params.entrySet())` makes `e` carry the collection's taint, and `sb.append(tainted)` or
+    `list.add(tainted)` makes the builder or collection carry the value's taint."""
+    fm = _FOR_EACH.match(stmt)
+    if fm is not None:
+        ft = _taint_in(fm.group(2), spec, env)
+        if ft is not None:
+            env[fm.group(1)] = _Var(ft.origin, ft.line or lineno, ft.sanitized, ft.code or raw)
+        return
+    for m in _CONTAINER_ADD.finditer(stmt):
+        at = _taint_in(_first_arg(stmt, m.end() - 1)[1], spec, env)
+        if at is not None and m.group(1) not in ("this", "super"):
+            env[m.group(1)] = _Var(at.origin, at.line or lineno, at.sanitized, at.code or raw)
+
+
+_PHP_PARSE_STR = re.compile(r"\b(?:mb_)?parse_str\s*\(\s*(.+?)\s*,\s*(\$[A-Za-z_]\w*)\s*\)")
 _THIS_PROP = re.compile(r"^\s*this\.([A-Za-z_$][\w$]*)\s*=(?!=)\s*(.+?);?\s*$", re.S)
 
 
@@ -1954,7 +2003,7 @@ def _ternary(text: str) -> tuple[str, str] | None:
             depth += 1
         elif ch in ")]}":
             depth -= 1
-        elif depth == 0 and ch == "?" and q < 0 and text[i + 1:i + 2] not in (".", "?", ":") and text[i - 1:i] in (" ", "\t", ")", "]"):
+        elif depth == 0 and ch == "?" and q < 0 and text[i + 1:i + 2] not in (".", "?", ":", ">") and text[i - 1:i] in (" ", "\t", ")", "]"):
             # (a `?` right after a name is Ruby's `empty?` or Swift/Kotlin optional syntax, not an operator)
             q = i
         elif depth == 0 and ch == ":" and q >= 0:
@@ -1979,6 +2028,11 @@ _LEN_CALL = re.compile(r"\b(?:len|cap)\s*\((?:[^()]|\([^()]*(?:\([^()]*\)[^()]*)
 
 def _taint_in(text: str, spec: LangSpec, env: dict[str, _Var]) -> _Var | None:
     """Taint of an expression: a source or tainted variable, minus classes sanitised in-expression."""
+    if "?" in text and (br := _ternary(text)) is not None:  # `cond ? A : B` carries what A and B carry, not the condition
+        ta, tb = _taint_in(br[0], spec, env), _taint_in(br[1], spec, env)
+        if ta is None or tb is None:
+            return ta or tb
+        return _Var(ta.origin, ta.line, ta.sanitized & tb.sanitized, ta.code, ta.part)  # sanitised only if both branches are
     found: list[_Var] = []
     if "len(" in text or "cap(" in text:
         text = _LEN_CALL.sub("0", text)  # a length is a number, whatever it measured
@@ -2122,6 +2176,11 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
         return True  # reading the request body is not a file path chosen by the client
     if sk.vuln == "xxe" and sf.language in ("java", "kotlin", "scala") and _xxe_hardened(sf.text):
         return True
+    if sk.desc == "HTML response body" and re.match(
+            r"\s*(?:Map\.(?:of|entry|ofEntries)|List\.of|Set\.of|Collections\.\w+|Arrays\.asList|new\s+(?!String\b|StringBuilder\b|StringBuffer\b)[A-Z]\w*)", hay):
+        return True  # an object or collection body is serialised as JSON, not rendered as markup
+    if sk.vuln == "open_redirect" and sf.language in ("java", "kotlin", "csharp") and re.match(r'\s*"(?:/(?!/)|[\w.-]+/)', hay):
+        return True  # `"/app/picture?id=" + name`: a fixed relative path stays on this site, whatever follows it
     if sk.vuln == "open_redirect" and sf.language == "ruby" and re.search(r"only_path:\s*true", stmt):
         return True
     if sk.vuln == "deserialization" and sf.language in ("javascript", "typescript") \
@@ -2472,8 +2531,9 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
                     continue
                 sink = f.trace[-1]
                 key = (str(f.extra["vuln_class"]), f.path, f.line)
-                reach.setdefault(pm.group(1), {}).setdefault(key, _SinkReach(
-                    key[0], f.path, f.line, sink.description.split(" receives")[0], f.code, tuple(f.trace[1:-1])))
+                for pname in dict.fromkeys([pm.group(1), *[x for x in str(f.extra.get("params", "")).split(",") if x in params]]):
+                    reach.setdefault(pname, {}).setdefault(key, _SinkReach(
+                        key[0], f.path, f.line, sink.description.split(" receives")[0], f.code, tuple(f.trace[1:-1])))
             if reach:
                 nxt[ukey] = _FuncSummary(
                     name, sf.path, lineno, tuple(params), {p: list(v.values()) for p, v in reach.items()})
