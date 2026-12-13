@@ -819,7 +819,7 @@
   "failed_engines": []
  },
  "webgoat": {
-  "total": 123,
+  "total": 122,
   "by_rule": {
    "CG-API-006": 3,
    "CG-AUTH-005": 2,
@@ -843,7 +843,6 @@
    "CG-LX-REDIR": 1,
    "CG-LX-SQLI": 14,
    "CG-LX-SSRF": 8,
-   "CG-LX-XSS": 1,
    "CG-LX-XXE": 2,
    "CG-MASS-001": 3,
    "CG-RAND-001": 3,

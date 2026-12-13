@@ -50,6 +50,9 @@ class LangSpec:
     copy_calls: re.Pattern[str] | None = None
     # Kotlin/Scala: `"... $name"` interpolates a variable without braces.
     interp: bool = False
+    # JavaScript: text inside a '...' or "..." literal is never a use of a variable (`querySelector('form[route]')`
+    # does not read a variable named `route`); backtick templates are left alone.
+    plain_strings: bool = False
     # Archive entry names (`entry.getName()`): attacker-controlled, but only a path-traversal source (zip-slip).
     archive: re.Pattern[str] | None = None
     # Second-order flows (Java/C#): reads of model fields that some other code filled from request data. Set only on
@@ -137,6 +140,7 @@ JS = LangSpec(
                   r"(async\s+)?\w+\s*\((?:[^()]|\([^()]*\))*\)\s*(:\s*[\w<>\[\]|,. ]+\s*)?\{\s*$|\.(get|post|put|delete|patch|use)\s*\(\s*['\"`]"),
     assign=_c(rf"^\s*(?:(?:const|let|var)\s+)?(?:[\{{\[]\s*)?((?:\.\.\.)?{IDENT}(?:\s*,\s*(?:\.\.\.)?{IDENT})*)(?:\s*[\}}\]])?\s*(?::\s*[\w<>\[\]|,.?\s]+?\s*)?=(?!=)\s*(.+)$"),
     param_sources=_c(rf"@(Query|Param|Body|Headers|Req)\s*\(\s*(?:['\"][^'\"]*['\"])?\s*\)\s*(?:readonly\s+)?({IDENT})\s*(?::\s*([\w\[\]<>]+))?"),
+    plain_strings=True,
 )
 
 JAVA = LangSpec(
@@ -1378,7 +1382,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
         # does the statement carry taint?
         src_m = spec.sources.search(stmt)
         arch_m = spec.archive.search(stmt) if spec.archive is not None and not src_m else None
-        tainted_here = _tainted_vars(stmt, env, spec.interp)
+        tainted_here = _tainted_vars(stmt, env, spec.interp, spec.plain_strings)
         rhs_taint: _Var | None = None
         if src_m:
             rhs_taint = _Var(src_m.group(0), lineno, frozenset(), raw)
@@ -1821,8 +1825,19 @@ def _strip_literal_text(text: str) -> str:
     return _STRING_LITERAL.sub(lambda m: '"' + " ".join(_INTERPOLATION.findall(m.group(0))) + '"', text)
 
 
-def _tainted_vars(stmt: str, env: dict[str, _Var], interp: bool = False) -> dict[str, _Var]:
-    hay = _strip_literal_text(stmt) if interp else stmt
+_PLAIN_QUOTED = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"")
+
+
+def _blank_plain_strings(text: str) -> str:
+    """Empty the contents of '...' and "..." literals. A line holding a backtick template is left as it is (an
+    apostrophe inside template text would otherwise pair with a later quote)."""
+    if "`" in text or ("'" not in text and '"' not in text):
+        return text
+    return _PLAIN_QUOTED.sub(lambda m: m.group(0)[0] * 2, text)
+
+
+def _tainted_vars(stmt: str, env: dict[str, _Var], interp: bool = False, plain: bool = False) -> dict[str, _Var]:
+    hay = _strip_literal_text(stmt) if interp else _blank_plain_strings(stmt) if plain else stmt
     return {v: t for v, t in env.items() if _var_regex(v, interp).search(hay)}
 
 
@@ -1874,7 +1889,7 @@ def _taint_in(text: str, spec: LangSpec, env: dict[str, _Var]) -> _Var | None:
         found.append(_Var(f"archive entry name {am.group(0)}", 0, _ARCHIVE_SAFE, text.strip()))
     elif spec.stored is not None and (sm := spec.stored.search(text)):
         found.append(_stored_var(spec, sm, 0, text.strip()))
-    var_hay = _strip_literal_text(text) if spec.interp else text
+    var_hay = _strip_literal_text(text) if spec.interp else _blank_plain_strings(text) if spec.plain_strings else text
     for v, t in env.items():
         if _var_regex(v, spec.interp).search(var_hay):
             found.append(t)

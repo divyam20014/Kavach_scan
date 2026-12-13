@@ -95,3 +95,16 @@ def test_props_object_member_and_multiline_jsx_tag(tmp_path: Path) -> None:
         "  return (\n    <Frame\n      title=\"fixed\"\n      src={v}\n    />\n  );\n};\n", encoding="utf-8")
     got = {(f.path, f.line) for f in analyze(build_inventory(tmp_path).files) if f.extra.get("interprocedural") == "true"}
     assert got == {("client/Frame.tsx", 3)}
+
+
+def test_word_inside_a_string_literal_is_not_a_use_of_a_variable(tmp_path: Path) -> None:
+    # WebGoat login.js: `querySelector('form[data-keep-route]')` contains the word `route`, which is also the tainted
+    # variable's name; that made `form` tainted and `form.action = action.href` a DOM-XSS lead.
+    code = ("const route = parse(window.location.hash);\nconst form = document.querySelector('form[data-keep-route]');\n"
+            "const action = new URL(form.action);\naction.hash = route.hash;\nform.action = action.href;\n")
+    assert _scan(tmp_path, "static/js/login.js", code) == set()
+
+
+def test_variable_in_a_template_literal_is_still_a_use(tmp_path: Path) -> None:
+    code = "const v = new URL(window.location.href).searchParams.get('v');\nconst a = document.querySelector('a');\na.href = `/x?${v}`;\n"
+    assert ("xss", 3) in _scan(tmp_path, "static/js/a.js", code)
