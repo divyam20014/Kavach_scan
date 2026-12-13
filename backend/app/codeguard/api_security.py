@@ -2056,9 +2056,49 @@ class _LexAnalyzer:
             out.append(r)
         return out
 
+    def _cpp_dispatch(self, sf: SourceFile) -> list[_Route]:
+        """A hand-written server: `if (strcmp(req.clean_path, "/status") == 0) handlers::status(...)` chains and
+        route tables (`{"/admin/upload_file", handlers::upload_file}`), with the auth call that guards the block."""
+        t = sf.text
+        lines = t.splitlines()
+        cmp_rx = re.compile(r"""\bstrn?cmp\(\s*[\w.>\[\]-]*(?:path|uri|url)\w*\s*,\s*"(/[^"]*)"(?:\s*,\s*\d+)?\s*\)\s*==\s*0|"""
+                            r"""\b[\w.>-]*(?:path|uri|url)\w*\s*==\s*"(/[^"]*)\"""")
+        table_rx = re.compile(r"""\{\s*"(/[\w\-./{}:*]*)"\s*,\s*(?:&?\w+::)*&?(\w+)\s*\}""")
+        has_ptr_table = bool(re.search(r"\(\s*\*\s*\w+\s*\)\s*\(", t)) and bool(table_rx.search(t))
+        if not (cmp_rx.search(t) or has_ptr_table):
+            return []
+        gated: list[tuple[str, bool]] = []  # (path or prefix, is prefix) guarded by an authentication call
+        for i, line in enumerate(lines):
+            if line.lstrip().startswith("if") and cmp_rx.search(line):
+                region = _brace_region(lines, i)
+                if AUTH_NAME.search(region):
+                    for m in re.finditer(r"""strn?cmp\([^,]+,\s*"(/[^"]*)"(?:\s*,\s*(\d+))?\)""", line):
+                        gated.append((m.group(1), bool(m.group(2)) or m.group(1).endswith("/")))
+        out: list[_Route] = []
+
+        def add(i: int, path: str, handler: str, body: str) -> None:
+            r = _Route("ANY", path, "cpp-dispatch", sf.path, i + 1, handler)
+            r.params = []
+            if any(path.startswith(g) if is_prefix else path == g for g, is_prefix in gated):
+                r.auth_evidence.append("dispatch block calls an authentication check")
+            self._body_evidence(r, body)
+            out.append(r)
+
+        for i, line in enumerate(lines):
+            cm = cmp_rx.search(line)
+            if cm and line.lstrip().startswith("if") and not re.search(r"strn?cmp\([^)]*\)\s*==\s*0\s*\|\|", line):
+                region = _brace_region(lines, i)
+                hm = re.search(r"\b((?:\w+::)*\w+)\s*\(", region.split("{", 1)[-1])
+                add(i, cm.group(1) or cm.group(2), hm.group(1) if hm else "handler", region)
+            for tm in table_rx.finditer(line) if has_ptr_table else ():
+                add(i, tm.group(1), tm.group(2), "")
+        return out
+
     def _cpp(self, sf: SourceFile) -> list[_Route]:
         """cpp-httplib (`svr.Get("/x", ...)`), Crow (`CROW_ROUTE(app, "/x")`) and Drogon (`ADD_METHOD_TO`)."""
         t = sf.text
+        if not re.search(r"httplib|CROW_ROUTE|ADD_METHOD_TO|Routes::|ENDPOINT\(", t):
+            return self._cpp_dispatch(sf)
         is_httplib, is_crow, is_drogon = "httplib" in t, "CROW_ROUTE" in t, "ADD_METHOD_TO" in t
         is_pistache, is_oatpp = "Routes::" in t, "ENDPOINT(" in t
         if not (is_httplib or is_crow or is_drogon or is_pistache or is_oatpp):

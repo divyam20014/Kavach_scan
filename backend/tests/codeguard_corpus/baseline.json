@@ -175,16 +175,21 @@
   "failed_engines": []
  },
  "dvws": {
-  "total": 12,
+  "total": 26,
   "by_rule": {
+   "CG-AUTHN-001": 3,
+   "CG-AUTHZ-001": 6,
    "CG-CFG-003": 1,
    "CG-DATA-001": 1,
-   "CG-LX-BOF": 4,
+   "CG-LX-BOF": 3,
    "CG-LX-CMDI": 1,
-   "CG-LX-PATH": 5
+   "CG-LX-FMT": 1,
+   "CG-LX-INTOV": 1,
+   "CG-LX-OOB": 2,
+   "CG-LX-PATH": 7
   },
-  "entry_points": 0,
-  "attack_paths": 0,
+  "entry_points": 11,
+  "attack_paths": 15,
   "failed_engines": []
  },
  "goatlin": {
@@ -240,7 +245,7 @@
   "failed_engines": []
  },
  "httplib": {
-  "total": 23,
+  "total": 25,
   "by_rule": {
    "CG-AUTHN-001": 5,
    "CG-BL-004": 1,
@@ -249,7 +254,7 @@
    "CG-CFG-025": 2,
    "CG-DATA-004": 1,
    "CG-LX-CMDI": 1,
-   "CG-LX-PATH": 5,
+   "CG-LX-PATH": 7,
    "CG-PY-PATH": 2
   },
   "entry_points": 7,

@@ -99,6 +99,29 @@ VULN_CLASSES: dict[str, dict[str, Any]] = {
         fix="Use bounded copies sized from the destination (snprintf, strlcpy, std::string, std::copy_n with a checked length) and "
             "validate every length that comes from input before it reaches memcpy or a loop bound.",
         example="snprintf(path, sizeof(path), \"%s\", input);"),
+    "format_string": dict(
+        rule="CG-PY-FMT", title="Untrusted data used as a format string", cwe=[134],
+        owasp=["A03:2021-Injection"], severity="high", category="memory_safety",
+        impact="A format string taken from input lets an attacker read stack memory with %x/%s and write to it with %n, which "
+               "discloses addresses and secrets and can end in code execution.",
+        fix="Pass a constant format string and give the input as an argument: printf(\"%s\", input).",
+        example="fprintf(log_file, \"%s\", header_value);"),
+    "integer_overflow": dict(
+        rule="CG-PY-INTOV", title="Allocation size computed from untrusted numbers without an overflow check", cwe=[190, 680],
+        owasp=["A03:2021-Injection"], severity="high", category="memory_safety",
+        impact="A sum or product of input-controlled sizes can wrap around to a small value, so the allocation is smaller than the "
+               "data later copied into it and the copy overwrites the heap.",
+        fix="Check each operand against a limit and the arithmetic against SIZE_MAX before allocating (or use calloc / a checked "
+            "multiply such as __builtin_mul_overflow).",
+        example="if (n > MAX_ITEMS || __builtin_mul_overflow(n, size, &total)) return -1; buf = malloc(total);"),
+    "out_of_bounds": dict(
+        rule="CG-PY-OOB", title="Input-controlled length or index into a fixed buffer", cwe=[125, 787],
+        owasp=["A03:2021-Injection"], severity="high", category="memory_safety",
+        impact="A length or array index that comes from the request reads or writes outside the buffer, disclosing memory or "
+               "corrupting it.",
+        fix="Compare the length or index with the buffer size before use (and reject, not clamp silently), and size the copy "
+            "from the destination, not from the input.",
+        example="if (len > sizeof(buf)) return -1; memcpy(buf, data, len);"),
     "mass_assignment": dict(
         rule="CG-PY-MASS", title="Mass assignment of request data into a model", cwe=[915],
         owasp=["A01:2021-Broken Access Control"], severity="medium", category="authorization",

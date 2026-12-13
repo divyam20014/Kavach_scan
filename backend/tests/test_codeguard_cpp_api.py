@@ -153,3 +153,36 @@ def test_objc_gcdwebserver_routes(tmp_path: Path) -> None:
     assert all(e.framework == "gcdwebserver" for e in eps.values())
     assert eps[("GET", "/status")].auth == "public"  # health-style path
     assert eps[("POST", "/items")].auth == "none-detected"
+
+
+DISPATCH = """#include "router.h"
+struct AdminRoute { const char* path; void (*handler)(int, const HttpRequest&); };
+const AdminRoute kAdminRoutes[] = {
+    {"/admin/upload", handlers::upload_file},
+    {"/whoami", handlers::whoami},
+};
+void dispatch(int fd, const HttpRequest& req) {
+    if (strcmp(req.clean_path, "/status") == 0) {
+        handlers::status(fd, req);
+        return;
+    }
+    if (strcmp(req.clean_path, "/logs") == 0) {
+        handle_log_viewer(fd, req.raw);
+        return;
+    }
+    if (strncmp(req.clean_path, "/admin/", 7) == 0 || strcmp(req.clean_path, "/whoami") == 0) {
+        if (!require_basic_auth(fd, req)) { return; }
+        for (const auto& r : kAdminRoutes) { r.handler(fd, req); }
+    }
+}
+"""
+
+
+def test_hand_written_dispatcher_and_route_table_are_inventoried(tmp_path: Path) -> None:
+    (tmp_path / "router.cpp").write_text(DISPATCH, encoding="utf-8")
+    eps, findings = analyze(build_inventory(tmp_path).files)
+    by = {e.path: e for e in eps}
+    assert {"/status", "/logs", "/admin/upload", "/whoami"} <= set(by)
+    assert by["/admin/upload"].auth != "none-detected" and by["/whoami"].auth != "none-detected"
+    assert by["/logs"].auth == "none-detected"
+    assert "/logs" in " ".join(f.message for f in findings if f.rule_id == "CG-AUTHN-001")

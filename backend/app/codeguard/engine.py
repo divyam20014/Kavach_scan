@@ -26,6 +26,7 @@ from app.codeguard import (
     jwtcheck,
     logic,
     massmodel,
+    memsafety,
     nestdto,
     secrets,
     taint_lexical,
@@ -184,7 +185,7 @@ def _run_simple(engine: str) -> Callable[[_Ctx, EngineStatus], list[EngineFindin
 
 def _run_sast(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     st.files_analyzed = len(ctx.all_files())
-    return [*_rules_for(ctx, "sast"), *hardkey.analyze(ctx.inv.files)]
+    return [*_rules_for(ctx, "sast"), *hardkey.analyze(ctx.inv.files), *memsafety.analyze(ctx.inv.files)]
 
 
 def _run_secrets(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:

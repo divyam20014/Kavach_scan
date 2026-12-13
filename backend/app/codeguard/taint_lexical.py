@@ -60,7 +60,8 @@ class LangSpec:
     stored_safe: frozenset[str] = field(default=frozenset({"xss", "ssti"}), compare=False)
 
 
-_NUM = frozenset(VULN_CLASSES)
+# a number parsed from input is still attacker-chosen when it becomes a size or an index
+_NUM = frozenset(VULN_CLASSES) - {"integer_overflow", "out_of_bounds"}
 # an archive entry name is only dangerous as a path (zip-slip); every other class is treated as already handled
 _ARCHIVE_SAFE = _NUM - {"path_traversal"}
 
@@ -437,7 +438,17 @@ CPP = LangSpec(
         # unbounded copies: the destination size plays no part, whatever the source holds
         LexSink("buffer_overflow", _c(r"(?<![.>\w])(?:strcpy|stpcpy|strcat|wcscpy|wcscat|sprintf|vsprintf)\s*\("), "unbounded copy"),
         # bounded by a length that comes from the input
-        LexSink("buffer_overflow", _c(r"(?<![.>\w])(?:memcpy|memmove|strncpy|strncat|memset)\s*\("), "copy with an input-controlled length"),
+        LexSink("out_of_bounds", _c(r"(?<![.>\w:])(?:std::)?(memcpy|memmove|strncpy|strncat|memset|recv|recvfrom|read|pread|fread|fgets)\s*\("),
+                "copy or read with an input-controlled length"),
+        # an index that comes from the input
+        LexSink("out_of_bounds", _c(r"(?<![\w.>\]\)])(?!(?:return|case|else|new|delete|sizeof|typeof)\b)[A-Za-z_]\w*(?:(?:\.|->)\w+)*\s*\["),
+                "array index from input"),
+        # a size computed from input
+        LexSink("integer_overflow", _c(r"(?<![.>\w:])(?:std::)?(malloc|alloca|valloc|realloc|g_malloc|xmalloc)\s*\(|\bnew\s+[\w:<>]+\s*\["),
+                "allocation size"),
+        # a format string that is not a literal
+        LexSink("format_string", _c(r"(?<![.>\w:])(?:std::)?(printf|vprintf|wprintf|fprintf|vfprintf|fwprintf|dprintf|sprintf|vsprintf|snprintf|vsnprintf|syslog|err|errx|warn|warnx)\s*\("),
+                "format string"),
     ),
     sanitizers=(
         (_c(r"(?<![.>\w])(atoi|atol|atoll|strtol|strtoul|strtoll|strtoull|strtod|strtof)\s*\(|\bstd::(stoi|stol|stoll|stoul|stoull|stod|stof)\s*\("),
@@ -454,7 +465,9 @@ CPP = LangSpec(
                    rf"\bscanf\s*\(\s*\"[^\"]*\"\s*,\s*&?({IDENT})"),
     copy_calls=_c(rf"\b(?:sprintf|snprintf|strcpy|strncpy|strcat|strncat|stpcpy|memcpy)\s*\(\s*&?({IDENT})\s*,(.*)\)"),
     # a handler that receives the parsed request: `void handle(const HttpRequest& req, ...)`, `httplib::Request`, `mg_http_message *hm`
-    param_sources=_c(rf"(?:const\s+)?(?:struct\s+)?(?:\w+::)*(\w*(?:Request|Req|http_message)\w*)\s*[&*]+\s*({IDENT})\b"),
+    param_sources=_c(rf"(?:const\s+)?(?:struct\s+)?(?:\w+::)*(\w*(?:Request|Req|http_message)\w*)\s*[&*]+\s*({IDENT})\b|"
+                     # the raw request text handed down as a string: `const std::string& request`
+                     rf"(?:const\s+)?(?:std::)?(?:string|string_view|char)\s*[&*]+\s*((?:raw_|http_)?request(?:_line|_data|_text|_str)?|req_buf(?:fer)?)\b"),
 )
 
 _SWIFT_NUM = (r"\b(?:U?Int(?:8|16|32|64)?|Double|Float|Float80|CGFloat|Bool|UUID|Decimal)\s*\(|"
@@ -706,7 +719,7 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
         out.extend(_template_stored(files, js_fields))
     # A sink already reported from a source in the same function is not repeated as a call-chain
     # finding, and one callee sink reached from several call sites is reported once.
-    out = [f for f in out if not (f.extra.get("vuln_class") == "buffer_overflow" and re.search(r"(?i)(?:^|/)[^/]*fuzz[^/]*(?:/|$)", f.path))]
+    out = [f for f in out if not (f.extra.get("vuln_class") in _C_MEMORY_CLASSES and re.search(r"(?i)(?:^|/)[^/]*fuzz[^/]*(?:/|$)", f.path))]
     direct = {(f.extra["vuln_class"], f.path, f.line) for f in out if f.extra.get("interprocedural") != "true"}
     seen: set[tuple[str, str, int]] = set()
     unique: list[EngineFinding] = []
@@ -961,6 +974,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
     cur_func: str = ""
     cur_params: list[str] = []
     c_bounds: set[str] = set()  # C/C++: names compared against a limit earlier in the function
+    arith_vars: set[str] = set()  # C/C++: tainted variables holding an unchecked sum or product
     match_taint: _Var | None = None  # Scala: the tainted scrutinee of the `match` whose cases are being read
     js_objs: dict[str, list[tuple[str, str]]] = {}
     spec = _with_archive_vars(spec, sf.text)
@@ -984,6 +998,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                 env = {}
             guarded = {}
             c_bounds = set()
+            arith_vars = set()
             if js_stored is not None and not _LOCAL_CLOSURE.match(stmt):
                 fd = _parse_funcdef(stmt, sf.language)
                 cur_func, cur_params = (fd[0], fd[1]) if fd else ("", [])
@@ -1054,12 +1069,14 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
                         continue
                     if sk.vuln == "mass_assignment" and not _mass_whole(sf, hay, env):
                         continue
-                    if sk.vuln == "buffer_overflow" and (bc := re.search(r"(?<![.>\w])(?:memcpy|memmove|strncpy|strncat|memset)\s*\(", stmt)):
-                        bargs = _split_top(_first_arg(stmt, bc.end() - 1)[1])
-                        if len(bargs) < 3 or _taint_in(bargs[2], spec, env) is None:
-                            continue  # the copy length is not itself request data
-                        if c_bounds and any(tok in c_bounds for tok in re.findall(r"[A-Za-z_][\w.>-]*", bargs[2])):
-                            continue  # the length was compared against a limit earlier in this function
+                    if sk.vuln in ("out_of_bounds", "integer_overflow", "format_string"):
+                        if is_func:
+                            continue  # a definition or prototype, not a call
+                        t = _c_arg_reaches(sk, stmt, m, spec, env, c_bounds, arith_vars)
+                        if t is None:
+                            continue
+                        if sk.vuln != "format_string" and t.origin.startswith("parameter '"):
+                            continue  # a length passed in by the caller is the caller's to check; sizes in library code are not requests
                     if (sk.vuln, lineno) in seen:
                         continue
                     seen.add((sk.vuln, lineno))
@@ -1096,6 +1113,11 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
         # assignment propagation
         am = spec.assign.match(_go_init(stmt) if sf.language == "go" else stmt)
         if am is not None and not is_func:
+            if sf.language in ("c", "c++"):
+                if _taint_in(am.group(2), spec, env) is not None and _unchecked_arith(am.group(2)):
+                    arith_vars.add(am.group(1).strip())
+                else:
+                    arith_vars.discard(am.group(1).strip())
             lhs_names = [n.strip().removeprefix("...") for n in am.group(1).split(",") if n.strip() not in ("_", "err")]
             rhs = am.group(2)
             t = _taint_in(rhs, spec, env)
@@ -1130,6 +1152,86 @@ def _apply_rust_guards(stmt: str, env: dict[str, _Var]) -> None:
         v = env.get(m.group(1))
         if v is not None:
             env[m.group(1)] = _Var(v.origin, v.line, v.sanitized | {"path_traversal", "open_redirect", "ssrf"}, v.code)
+
+
+_C_LEN_ARGS = {"memcpy": (2,), "memmove": (2,), "memset": (2,), "strncpy": (2,), "strncat": (2,), "recv": (2,),
+               "recvfrom": (2,), "read": (2,), "pread": (2,), "fread": (1, 2), "fgets": (1,)}
+_C_FMT_ARG = {"printf": 0, "vprintf": 0, "wprintf": 0, "warn": 0, "warnx": 0, "syslog": 1, "err": 1, "errx": 1, "fprintf": 1,
+              "vfprintf": 1, "fwprintf": 1, "dprintf": 1, "sprintf": 1, "vsprintf": 1, "snprintf": 2, "vsnprintf": 2}
+_C_ALLOC_ARG = {"malloc": 0, "alloca": 0, "valloc": 0, "realloc": 1, "g_malloc": 0, "xmalloc": 0}
+_C_CONST_SIZE = re.compile(r"\s*(?:\(\w+\)\s*)?(?:sizeof\b.*|\d+[uUlL]*|[A-Z][A-Z0-9_]+)\s*$")
+_C_CLAMP = re.compile(r"\bsizeof\b|\bmin\s*\(|\bMIN\s*\(|\bstd::min\b|\bclamp\s*\(")
+_C_NAME = re.compile(r"[A-Za-z_][\w.>-]*")
+
+
+_C_MEMORY_CLASSES = frozenset({"buffer_overflow", "out_of_bounds", "integer_overflow", "format_string"})
+
+
+def _unchecked_arith(expr: str) -> bool:
+    """A product, or a sum of two operands that are not literals: the arithmetic a 32-bit size can wrap in."""
+    e = re.sub(r"sizeof\s*\([^()]*(?:\([^()]*\)[^()]*)*\)", "SZ", expr)
+    e = re.sub(r"\((?:unsigned|signed|u?int\w*|size_t|long|short|char)[\s\w*]*\)", "", e)
+    if re.search(r"[\w)\]]\s*\*\s*[\w(]", e):
+        return True
+    return bool(re.search(r"[A-Za-z_]\w*(?:\([^()]*\))?\s*\+\s*[A-Za-z_]\w*", e))
+
+
+def _c_arg_reaches(sk: LexSink, stmt: str, m: re.Match[str], spec: LangSpec, env: dict[str, _Var], c_bounds: set[str],
+                   arith_vars: set[str]) -> _Var | None:
+    """For the C/C++ sinks that depend on one argument: the taint of that argument when it is input-controlled and neither
+    bounded nor constant, else None."""
+    def bounded(expr: str) -> bool:
+        return bool(c_bounds) and any(tok in c_bounds for tok in _C_NAME.findall(expr))
+
+    if sk.vuln == "format_string":
+        args = _split_top(_first_arg(stmt, m.end() - 1)[1])
+        idx = _C_FMT_ARG.get(m.group(1), 0)
+        if len(args) <= idx:
+            return None
+        fmt = args[idx].strip()
+        if re.match(r"""(?:L|u8|u|U)?["']|R["(]""", fmt) or re.search(r"\bgettext|\b_\(", fmt):
+            return None
+        return _taint_in(fmt, spec, env)
+    if sk.vuln == "integer_overflow":
+        if m.group(0).lstrip().startswith("new") or "[" in m.group(0):
+            size = stmt[m.end():].split("]")[0]
+        else:
+            args = _split_top(_first_arg(stmt, m.end() - 1)[1])
+            idx = _C_ALLOC_ARG.get(m.group(1), 0)
+            size = args[idx] if len(args) > idx else ""
+        if not size.strip() or _C_CONST_SIZE.match(size) or _C_CLAMP.search(size) or bounded(size):
+            return None
+        tv = _taint_in(size, spec, env)
+        if tv is None:
+            return None
+        return tv if _unchecked_arith(size) or any(n in arith_vars for n in _C_NAME.findall(size)) else None
+    # out_of_bounds: an array index, or a length argument
+    if m.group(0).rstrip().endswith("["):
+        if re.match(r"\s*(?:(?:const|static|unsigned|signed|struct|volatile)\s+)*[\w:<>*&]+\s+[\w*&]+\s*\[", stmt) \
+                or re.match(r"\s*(?:for|while|if|switch)\b", stmt):
+            return None  # a declaration, or a loop header whose bound is the loop's business
+        if len(re.findall(r'(?<!\\)"', stmt[:m.start()])) % 2 == 1:
+            return None  # the bracket is inside a string literal
+        depth, i = 1, m.end()
+        while i < len(stmt) and depth:
+            depth += {"[": 1, "]": -1}.get(stmt[i], 0)
+            i += 1
+        index = stmt[m.end(): i - 1]
+        if re.match(r"\s*(?:argv|envp|environ)\b", stmt[m.start():]):
+            return None
+        tv = _taint_in(index, spec, env)
+        # only a number derived from input: a string key into a map is not an offset
+        return tv if tv is not None and _NUM <= tv.sanitized and not bounded(index) and not _C_CONST_SIZE.match(index) else None
+    args = _split_top(_first_arg(stmt, m.end() - 1)[1])
+    for pos in _C_LEN_ARGS.get(m.group(1), (2,)):
+        if len(args) > pos:
+            n = args[pos]
+            if _C_CONST_SIZE.match(n) or _C_CLAMP.search(n) or bounded(n):
+                continue
+            tv = _taint_in(n, spec, env)
+            if tv is not None:
+                return tv
+    return None
 
 
 def _apply_php_guards(stmt: str, env: dict[str, _Var]) -> None:
@@ -1259,7 +1361,8 @@ def _seed_params(spec: LangSpec, sf: SourceFile, lineno: int, text: str, env: di
             env[groups[0]] = _Var(f"route parameter '{groups[0]}' ({groups[1]})", lineno, frozenset(), text.strip()[:200])
             continue
         if sf.language in ("c", "c++"):
-            env[groups[1]] = _Var(f"request parameter '{groups[1]}' ({groups[0]})", lineno, frozenset(), text.strip()[:200])
+            name, kind = (groups[1], groups[0]) if groups[1] else (groups[2], "raw request")
+            env[name] = _Var(f"request parameter '{name}' ({kind})", lineno, frozenset(), text.strip()[:200])
             continue
         if sf.language == "rust":
             name, typ = groups[0] or groups[2], groups[1] or groups[3]
@@ -1493,15 +1596,6 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
         if re.search(r"\b\w*(?:Service|Repository|Repo|Dao|DAO|Store|Manager)\s*\.\s*\w+\s*\(\s*[A-Za-z_][\w.]*\s*[,)]", stmt) \
                 and not re.search(r"[\"`]", hay.split(",")[0]):
             return True  # `articleService.update(id, dto)`: the application's own method, whose body is the interprocedural pass's concern
-    if sk.vuln == "buffer_overflow":
-        call = re.search(r"(?<![.>\w])(memcpy|memmove|strncpy|strncat|memset)\s*\(", stmt)
-        if call:  # only the length argument matters: a literal, a sizeof or a clamp bounds it
-            args = _split_top(_first_arg(stmt, call.end() - 1)[1])
-            n = args[2] if len(args) > 2 else ""
-            if not n.strip() or re.fullmatch(r"\s*(?:\(\w+\)\s*)?(?:sizeof\b.*|\d+u?l*|[A-Z][A-Z0-9_]+)\s*", n) \
-                    or re.search(r"\bsizeof\b|\bmin\s*\(|\bMIN\s*\(|\bstd::min\b", n):
-                return True
-            return False
     if sk.vuln == "xss" and sf.language == "rust" and re.match(r"\s*let\b", stmt) and "format!" in stmt \
             and not re.search(r"\bHtml\s*\(|Response::with|HttpResponse|text/html", stmt):
         return True  # `let page = format!("<h1>{}", x);` only builds text: the response that sends it is the sink
@@ -1594,8 +1688,8 @@ def _param_name(piece: str, language: str) -> str | None:
     if language == "php":
         m = re.search(r"\$([A-Za-z_]\w*)", p)
         return "$" + m.group(1) if m else None
-    if ":" in p:
-        m = re.search(r"([A-Za-z_]\w*)\s*\??\s*:", p)
+    if re.search(r"(?<!:):(?!:)", p):  # `name: Type` (Kotlin, Swift, Scala, Rust), not a C++ scope `std::string`
+        m = re.search(r"([A-Za-z_]\w*)\s*\??\s*:(?!:)", p)
         return m.group(1) if m else None
     toks = re.findall(r"[A-Za-z_]\w*", p)
     return toks[-1] if toks else None

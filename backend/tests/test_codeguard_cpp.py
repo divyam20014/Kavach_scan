@@ -120,5 +120,5 @@ def test_c_copy_length_from_the_request_is_flagged_unless_it_was_compared_first(
             "void safe(const HttpRequest& req) {\n  char buf[64];\n  size_t n = req.body.size();\n  if (n > sizeof(buf)) return;\n  memcpy(buf, req.body.data(), n);\n}\n"
             "void fixed(const HttpRequest& req) {\n  char buf[64];\n  memcpy(buf, req.body.data(), sizeof(buf));\n}\n")
     (tmp_path / "a.cpp").write_text(code, encoding="utf-8")
-    lines = sorted(f.line for f in analyze(build_inventory(tmp_path).files) if f.extra["vuln_class"] == "buffer_overflow")
+    lines = sorted(f.line for f in analyze(build_inventory(tmp_path).files) if f.extra["vuln_class"] == "out_of_bounds")
     assert lines == [4]

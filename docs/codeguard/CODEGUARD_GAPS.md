@@ -19,8 +19,8 @@ guards, CORS) and Scala (Play, Ebean, XPath, helper functions that return reques
 
 | Area | Gap | Evidence |
 | --- | --- | --- |
-| C / C++ | No use-after-free, double free, integer overflow before allocation, type confusion, format-string (`printf(user)`) or out-of-bounds index detection; `buffer_overflow` is limited to unbounded copies, unbounded `scanf`/`gets` and request-controlled copy lengths. | damn-vulnerable-web-server documents 14 challenges; the scan reports its path `strcpy` and a few sinks only. |
-| C / C++ | Route inventory for the less common HTTP frameworks (custom parsers such as DVWS, libmicrohttpd, Drogon, Crow, Pistache) is missing, so the findings carry no route, auth state or attack path. | DVWS: 0 entry points. |
+| C / C++ | Memory safety is covered for the patterns that are visible in one function (unbounded copies, format strings, input-sized allocations, input lengths and indexes, use-after-free and double free). Not covered: use-after-free across functions or threads, type confusion, an out-of-bounds read of a fixed record, heap overflows caused by a size estimator that disagrees with the code that fills the buffer, zip-slip in C (archive entry names are not sources), races (`/tmp` files, TOCTOU), and `new`/`delete` ownership through smart-pointer misuse. | damn-vulnerable-web-server: 6 of the 14 planted bugs reported (see LIMITATIONS). |
+| C / C++ | Route inventory covers cpp-httplib, Crow, Drogon, Pistache, Oat++ and hand-written `strcmp` dispatchers and function-pointer tables; libmicrohttpd, mongoose (`mg_http_match_uri`), CivetWeb, Wt and routers that dispatch on an `std::map<std::string, handler>` filled at run time are not read; dispatcher routes carry no HTTP method. | DVWS has 11 entry points, mongoose 0. |
 | Swift / Objective-C | No iOS-specific categories: secrets in `NSUserDefaults`/plist, `UIPasteboard`, URL-scheme and universal-link handlers, ATS exceptions, keychain accessibility, WKWebView bridges, weak biometric checks. | DVIA, DVIA-v2, iGoat-Swift, Swift.nV yield secrets-engine findings only. |
 | Swift (Vapor) | Taint engine and routes are unvalidated on a vulnerable server: no deliberately vulnerable Vapor application was found. | Only a clean Vapor template was scanned. |
 | Kotlin | No deliberately vulnerable Spring/Ktor backend was found, so recall is unmeasured; precision was checked on the Ktor samples and PetClinic. | Two false positives fixed. |
@@ -65,7 +65,7 @@ guards, CORS) and Scala (Play, Ebean, XPath, helper functions that return reques
 | Scala (Play) | HelloShiftLeft, play-webgoat, Play samples | validated; gaps in section 2 |
 | Kotlin (Android) | Goatlin, InsecureShop | validated |
 | Kotlin (Spring, Ktor) | Ktor samples, PetClinic | precision only, no vulnerable backend |
-| C / C++ | DVWS, CGI login, mongoose, cpp-httplib | first pass; memory-safety classes missing |
+| C / C++ | DVWS, CGI login, buffer-overflow demo, mongoose, cpp-httplib | second pass; single-function memory-safety classes and dispatcher routes done, cross-function lifetime bugs missing |
 | Swift / Objective-C | DVIA, DVIA-v2, iGoat-Swift, Swift.nV, Vapor template | first pass; no injection-class corpus, iOS categories missing |
 
 ## 5. Pending (planned, not built or partly built)

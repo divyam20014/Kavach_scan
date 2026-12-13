@@ -88,6 +88,22 @@
     {
      "rule": "CG-LX-BOF",
      "path": "src/http/request.cpp"
+    },
+    {
+     "rule": "CG-LX-FMT",
+     "path": "request_logger.cpp"
+    },
+    {
+     "rule": "CG-LX-INTOV",
+     "path": "handlers/admin.cpp"
+    },
+    {
+     "rule": "CG-LX-CMDI",
+     "path": "request_logger.cpp"
+    },
+    {
+     "rule": "CG-AUTHN-001",
+     "path": "router.cpp"
     }
    ]
   },
