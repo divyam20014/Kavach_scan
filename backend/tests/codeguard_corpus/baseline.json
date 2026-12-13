@@ -14,7 +14,7 @@
   "failed_engines": []
  },
  "brokencrystals": {
-  "total": 118,
+  "total": 120,
   "by_rule": {
    "CG-API-005": 1,
    "CG-API-006": 1,
@@ -46,6 +46,7 @@
    "CG-LX-SSRF": 5,
    "CG-LX-SSTI": 1,
    "CG-LX-XPATHI": 1,
+   "CG-LX-XSS": 2,
    "CG-LX-XXE": 2,
    "CG-SAST-009": 3,
    "CG-SEC-001": 1,
@@ -309,7 +310,7 @@
   "failed_engines": []
  },
  "juice-shop": {
-  "total": 245,
+  "total": 254,
   "by_rule": {
    "CG-API-002": 2,
    "CG-API-006": 2,
@@ -339,6 +340,7 @@
    "CG-LX-REDIR": 1,
    "CG-LX-SQLI": 13,
    "CG-LX-SSRF": 1,
+   "CG-LX-XSS": 9,
    "CG-LX-XXE": 2,
    "CG-RAND-001": 1,
    "CG-SAST-009": 4,
@@ -814,7 +816,7 @@
   "failed_engines": []
  },
  "webgoat": {
-  "total": 122,
+  "total": 123,
   "by_rule": {
    "CG-API-006": 3,
    "CG-AUTH-005": 2,
@@ -838,6 +840,7 @@
    "CG-LX-REDIR": 1,
    "CG-LX-SQLI": 14,
    "CG-LX-SSRF": 8,
+   "CG-LX-XSS": 1,
    "CG-LX-XXE": 2,
    "CG-MASS-001": 3,
    "CG-RAND-001": 3,

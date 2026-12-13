@@ -58,6 +58,7 @@ class LangSpec:
     stored_info: dict[str, str] | None = field(default=None, compare=False)
     # vulnerability classes a stored value is NOT treated as reaching: SQL-style sinks for Java/C#, everything but XSS for JS/TS
     stored_safe: frozenset[str] = field(default=frozenset({"xss", "ssti"}), compare=False)
+    browser: bool = False  # JavaScript that runs in a page: DOM sources and sinks instead of request handlers
 
 
 # a number parsed from input is still attacker-chosen when it becomes a size or an index
@@ -134,7 +135,7 @@ JS = LangSpec(
     ),
     func_start=_c(r"^\s*(export\s+)?(async\s+)?function\b|=>\s*\{\s*$|=\s*(async\s+)?function\b[^{]*\{\s*$|^\s*(public|private|protected|async|static)?\s*"
                   r"(async\s+)?\w+\s*\((?:[^()]|\([^()]*\))*\)\s*(:\s*[\w<>\[\]|,. ]+\s*)?\{\s*$|\.(get|post|put|delete|patch|use)\s*\(\s*['\"`]"),
-    assign=_c(rf"^\s*(?:(?:const|let|var)\s+)?(?:[\{{\[]\s*)?((?:\.\.\.)?{IDENT}(?:\s*,\s*(?:\.\.\.)?{IDENT})*)(?:\s*[\}}\]])?\s*(?::\s*[\w<>\[\]|]+\s*)?=(?!=)\s*(.+)$"),
+    assign=_c(rf"^\s*(?:(?:const|let|var)\s+)?(?:[\{{\[]\s*)?((?:\.\.\.)?{IDENT}(?:\s*,\s*(?:\.\.\.)?{IDENT})*)(?:\s*[\}}\]])?\s*(?::\s*[\w<>\[\]|,.?\s]+?\s*)?=(?!=)\s*(.+)$"),
     param_sources=_c(rf"@(Query|Param|Body|Headers|Req)\s*\(\s*(?:['\"][^'\"]*['\"])?\s*\)\s*(?:readonly\s+)?({IDENT})\s*(?::\s*([\w\[\]<>]+))?"),
 )
 
@@ -647,6 +648,76 @@ OBJC = LangSpec(
     param_sources=_c(r"\(\s*(?:NSString|NSURL|NSDictionary|NSData|NSArray)\s*\*\s*\)\s*(\w+)"),
 )
 
+_BROWSER_SOURCES = (
+    r"\b(?:window\.|document\.|top\.|self\.)?location\.(?:hash|search|href|pathname)\b|\bdocument\.(?:URL|documentURI|referrer|cookie|baseURI)\b|"
+    r"\bwindow\.name\b|\bnew\s+URLSearchParams\s*\(|\b(?:localStorage|sessionStorage)\.getItem\s*\(|\b(?:localStorage|sessionStorage)\[|"
+    r"\b(?:snapshot\.)?(?:queryParams|params|fragment)(?:\[\s*['\"]|\.[A-Za-z_$])|\b(?:queryParamMap|paramMap)\.get\s*\(|\buseSearchParams\s*\(|"
+    r"\buseParams\s*\(|\bsearchParams\.get\s*\(|\b(?:event|evt|ev)\.data\b|\bnew\s+URL\s*\(\s*(?:window\.|document\.)?location|"
+    r"\bhistory\.state\b"
+)
+BROWSER_JS = replace(
+    JS,
+    sources=_c(_BROWSER_SOURCES),
+    sinks=(
+        LexSink("xss", _c(r"\.(?:innerHTML|outerHTML)\s*\+?=(?!=)|\.srcdoc\s*=(?!=)"), "innerHTML / outerHTML assignment"),
+        LexSink("xss", _c(r"\.insertAdjacentHTML\s*\(|\bdocument\.(?:write|writeln)\s*\(|\bdangerouslySetInnerHTML\s*=\s*\{\s*\{\s*__html\s*:|"
+                          r"\.(?:html|append|prepend|after|before|replaceWith)\s*\(\s*(?:['\"`]\s*<|\w)|\$\s*\(\s*['\"`]?\s*<|"
+                          r"\.setAttribute\s*\(\s*['\"](?:on\w+|srcdoc)['\"]\s*,"),
+                "HTML sink"),
+        LexSink("xss", _c(r"\.(?:href|src|action|formAction)\s*=(?!=)"), "URL attribute (javascript: scheme)"),
+        # Angular's sanitiser is switched off for a value that is not a constant: whatever reaches it is rendered as markup
+        LexSink("xss", _c(r"\bbypassSecurityTrust(?:Html|Script|Url|ResourceUrl|Style)\s*\(\s*(?![\"'`][^\"'`$]*[\"'`]\s*\))"),
+                "Angular sanitiser bypass", always=True),
+        LexSink("code_injection", _c(r"(?<![\w.])eval\s*\(|\bnew\s+Function\s*\(|\bsetTimeout\s*\(\s*[\"'`]|\bsetInterval\s*\(\s*[\"'`]"), "dynamic code"),
+        LexSink("open_redirect", _c(r"\b(?:window\.|document\.|top\.|self\.)?location(?:\.href)?\s*=(?!=)|\blocation\.(?:assign|replace)\s*\(|\bwindow\.open\s*\("),
+                "navigation"),
+    ),
+    sanitizers=(
+        (_c(r"\b(?:DOMPurify\.sanitize|sanitizeHtml|sanitize|xss|escapeHtml|escapeHTML|_\.escape|he\.encode|DomSanitizer\.sanitize|"
+            r"\.sanitize)\s*\(|\bencodeURIComponent\s*\(|\bencodeURI\s*\("), frozenset({"xss", "ssti", "open_redirect"})),
+        (_c(r"\b(?:parseInt|parseFloat|Number|Boolean)\s*\(|\bMath\.(?:floor|round|trunc)\s*\(|\bBigInt\s*\(|\bUUID\b"), _NUM),
+        (_c(r"\.(?:startsWith|includes|test)\s*\([^)]*\)\s*\?|\b(?:allowed|allowList|allowlist|whitelist|safeHosts?|ALLOWED\w*)\w*\.(?:includes|has|indexOf)\s*\("),
+         frozenset({"open_redirect"})),
+    ),
+    param_sources=None,
+    # no Express-style `.get('/path'` route heads: `searchParams.get('q')` is a read, not a handler
+    func_start=re.compile(JS.func_start.pattern.replace(r"|\.(get|post|put|delete|patch|use)\s*\(\s*['\"`]", "")),
+    browser=True,
+)
+
+_BROWSER_PATH = re.compile(r"(?i)(?:^|/)(?:frontend|client|public|static|web|browser|www|webapp|ui|resources/js|assets/js|src/app)/|"
+                           r"\.component\.[jt]s$|\.(?:tsx|jsx)$|(?:^|/)(?:main|index)\.(?:js|ts)$")
+_SERVER_MARK = re.compile(r"\brequire\(\s*['\"](?:express|koa|fastify|hapi|restify|http|https|fs|child_process|net)['\"]\s*\)|"
+                          r"\bfrom\s+['\"](?:express|koa|fastify|@nestjs/[\w-]+|http|https|fs|child_process|node:\w+)['\"]|@(?:Controller|Injectable|Module)\s*\(|"
+                          r"\bapp\.(?:get|post|put|delete|use)\s*\(|\bprocess\.(?:argv|env)\b|\bres\.(?:send|json|render|redirect)\s*\(")
+_BROWSER_MARK = re.compile(r"\b(?:document|window)\.(?:location|document|addEventListener|getElementById|querySelector)\b|\bdocument\.(?:getElementById|querySelector\w*|"
+                           r"createElement|write|body|cookie|URL|referrer)\b|\b(?:localStorage|sessionStorage)\.|dangerouslySetInnerHTML|@Component\s*\(|"
+                           r"\buse(?:State|Effect|Ref|Params|SearchParams|Location|Navigate)\s*\(|\bReactDOM\b|\bnew\s+URLSearchParams\b|\blocation\.(?:hash|search|href)\b")
+
+
+_FRONTEND_IMPORT = re.compile(r"""\bfrom\s+['"](?:@angular/[\w/-]+|react|react-dom(?:/[\w-]+)?|react-router(?:-dom)?|vue|@vue/[\w-]+|svelte|preact|solid-js|lit|@ionic/[\w-]+)['"]|"""
+                              r"""\brequire\(\s*['"](?:react|react-dom)['"]\s*\)""")
+
+
+def _is_browser(sf: SourceFile) -> bool:
+    """JavaScript or TypeScript that runs in a page. A file that talks to Express/Nest/Node modules is server code whatever its
+    folder is called; otherwise a front-end folder, a component or JSX file, or DOM calls make it browser code."""
+    if sf.language not in ("javascript", "typescript"):
+        return False
+    if _FRONTEND_IMPORT.search(sf.text):
+        return True  # Angular, React, Vue and friends only run in a page, `@Injectable` services included
+    if _SERVER_MARK.search(sf.text):
+        return False
+    return bool(_BROWSER_MARK.search(sf.text)) and (_BROWSER_PATH.search(sf.path) is not None or sf.path.endswith((".tsx", ".jsx")))
+
+
+def _spec_for(sf: SourceFile) -> LangSpec | None:
+    spec = SPECS.get(sf.language)
+    if spec is not None and _is_browser(sf):
+        return BROWSER_JS
+    return spec
+
+
 SPECS: dict[str, LangSpec] = {
     "objective-c": OBJC, "scala": SCALA, "swift": SWIFT, "c": CPP, "c++": CPP, "go": GO, "ruby": RUBY, "kotlin": KOTLIN, "rust": RUST, "javascript": JS, "typescript": JS, "java": JAVA, "csharp": CSHARP, "php": PHP,
 }
@@ -758,7 +829,7 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
     inter = _Inter(_build_summaries(files, checkpoint), {f.path: f.text for f in files})
     helpers = _source_helpers(files)
     for sf in files:
-        spec = SPECS.get(sf.language)
+        spec = _spec_for(sf)
         if spec is None:
             continue
         checkpoint()
@@ -766,7 +837,7 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
             spec = replace(spec, sources=re.compile(spec.sources.pattern + "|" + _helper_rx(helpers[sf.language]).pattern))
         out.extend(_analyze_file(sf, spec, inter=inter if inter.summaries else None,
                                  writes=writes.setdefault(sf.language, {}) if sf.language in _STORED_LANGS else None,
-                                 js_stored=js_idx if sf.language in _JS_LANGS else None))
+                                 js_stored=js_idx if sf.language in _JS_LANGS and not spec.browser else None))
     js_fields = js_idx.fields(writes.get("javascript", {}), writes.get("typescript", {}))
     for lang in _JS_LANGS:
         writes[lang] = js_fields
@@ -1015,6 +1086,7 @@ def _with_archive_vars(spec: LangSpec, text: str) -> LangSpec:
     return replace(spec, archive=re.compile(spec.archive.pattern + rf"|\b(?:{alt})\.{member}"))
 
 
+_LOCAL_CLOSURE_ANY = re.compile(r"^\s+(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?::[^=]+)?=\s*(?:async\s+)?(?:\((?:[^()]|\([^()]*\))*\)|[A-Za-z_$][\w$]*)\s*(?::\s*[^=]+?)?\s*=>")
 _LOCAL_CLOSURE = re.compile(r"^\s+(?:const|let|var)\s+[A-Za-z_$][\w$]*\s*(?::[^=]+)?=\s*(?:async\s+)?(?:\(\s*\)|[A-Za-z_$][\w$]*)\s*=>")
 
 
@@ -1055,7 +1127,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             # function's variables, so taint is kept; the statement itself may hold a sink (`.find(q).then(...)`)
             is_func = False
         if is_func:
-            if not (js and env and _LOCAL_CLOSURE.match(stmt)):  # a local `const f = () => {` still sees the enclosing scope
+            if not (js and env and (_LOCAL_CLOSURE.match(stmt) or (spec.browser and _LOCAL_CLOSURE_ANY.match(stmt)))):  # a local `const f = () => {` still sees the enclosing scope
                 env = {}
             guarded = {}
             c_bounds = set()
@@ -1069,6 +1141,8 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             for pname in seed_params:
                 env[pname] = _Var(f"parameter '{pname}'", lineno, frozenset(), raw)
             pending_annotations = ""
+        if spec.browser and ".subscribe(" in stmt:
+            _seed_route_subscribe(stmt, lineno, raw, env)
         if js and ("=>" in stmt or "function" in stmt):  # also `return ({ params }: Request, res) => {` in a factory
             _seed_destructured_request(stmt, lineno, raw, env)
         if raw.startswith(("@", "[", "#[")) and not raw.startswith("[]"):
@@ -1107,7 +1181,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
         for sk in spec.sinks:
             if sk.always and (am2 := sk.rx.search(stmt)) and (sk.vuln, lineno) not in seen:
                 seen.add((sk.vuln, lineno))
-                findings.append(_finding(sf, sk, _Var(f"{am2.group(0).strip()[:40]}... reads without a bound", lineno, frozenset(), raw), lineno, raw))
+                findings.append(_finding(sf, sk, _Var(f"{am2.group(0).strip()[:40]}... ({sk.desc})", lineno, frozenset(), raw), lineno, raw))
         # sinks (checked before assignment so `x = sink(x)` still reports)
         if rhs_taint is not None or src_m:
             for sk in spec.sinks:
@@ -1424,6 +1498,15 @@ def _is_callback(stmt: str) -> bool:
 
 
 _CLOSURE_PARAM = re.compile(r"\|\s*(?:mut\s+)?(\w+)\s*:\s*(String|&str|&String|HashMap<[^|]*>|Option<String>|[\w:]*Query\w*)\s*\|")
+
+
+_ROUTE_SUBSCRIBE = re.compile(r"\.(?:queryParams|params|queryParamMap|paramMap|fragment|data)\.subscribe\s*\(\s*(?:\(\s*)?(\w+)")
+
+
+def _seed_route_subscribe(stmt: str, lineno: int, raw: str, env: dict[str, _Var]) -> None:
+    """Angular: `this.route.queryParams.subscribe(params => ...)` hands the query string to the callback."""
+    for m in _ROUTE_SUBSCRIBE.finditer(stmt):
+        env[m.group(1)] = _Var(f"route parameter '{m.group(1)}'", lineno, frozenset(), raw[:200])
 
 
 def _seed_closure_params(stmt: str, lineno: int, raw: str, env: dict[str, _Var]) -> None:
@@ -1900,7 +1983,7 @@ def _source_helpers(files: list[SourceFile]) -> dict[str, set[str]]:
     comment_re = re.compile(r"^\s*(//|#|\*|/\*)")
     defs: dict[tuple[str, str], list[tuple[LangSpec, list[tuple[int, str]], str]]] = {}
     for sf in files:
-        spec = SPECS.get(sf.language)
+        spec = _spec_for(sf)
         if spec is None or sf.language == "objective-c":
             continue
         stmts = [(ln, st) for ln, st in _statements(sf.text.splitlines())
@@ -1923,7 +2006,7 @@ def _source_helpers(files: list[SourceFile]) -> dict[str, set[str]]:
             sources = spec.sources
             if found.get(lang):
                 sources = re.compile(sources.pattern + "|" + _helper_rx(found[lang]).pattern)
-            assigned = {m.group(1) for _, st in body if (m := re.match(rf"\s*(?:var\s+)?({IDENT})\s*:?=(?!=)\s*(.+)", st))
+            assigned = {m.group(1) for _, st in body if (m := re.match(rf"\s*(?:(?:var|const|let|val)\s+)?({IDENT})(?:\s*:\s*[\w<>\[\]|?. ]+?)?\s*:?=(?!=)\s*(.+)", st))
                         and sources.search(m.group(2))}
             if lang == "scala" and _SCALA_VALUE_RETURN.search(head) and any(sources.search(st) for _, st in body) \
                     and not any(re.match(r"\s*(?:Ok|BadRequest|Redirect|Action)\b", st) for _, st in body):
@@ -1954,7 +2037,7 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
     comment_re = re.compile(r"^\s*(//|#|\*|/\*)")
     defs: dict[tuple[str, str], list[tuple[SourceFile, LangSpec, list[str], int, int, list[str]]]] = {}
     for sf in files:
-        spec = SPECS.get(sf.language)
+        spec = _spec_for(sf)
         if spec is None or sf.language == "objective-c":  # selector syntax has no positional parameter list
             continue
         lines = sf.text.splitlines()

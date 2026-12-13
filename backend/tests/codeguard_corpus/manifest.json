@@ -53,6 +53,16 @@
     {
      "rule": "CG-JWT-006",
      "path": ".env"
+    },
+    {
+     "rule": "CG-LX-XSS",
+     "path": "client/src/pages/marketplace/Marketplace.tsx",
+     "line": 161
+    },
+    {
+     "rule": "CG-LX-XSS",
+     "path": "client/src/pages/marketplace/Marketplace.tsx",
+     "line": 126
     }
    ]
   },
@@ -208,6 +218,15 @@
     {
      "rule": "CG-CRYPTO-010",
      "path": "lib/insecurity.ts"
+    },
+    {
+     "rule": "CG-LX-XSS",
+     "path": "search-result/search-result.component.ts",
+     "line": 146
+    },
+    {
+     "rule": "CG-LX-XSS",
+     "path": "last-login-ip/last-login-ip.component.ts"
     }
    ]
   },
