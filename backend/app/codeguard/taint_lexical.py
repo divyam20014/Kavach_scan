@@ -2005,7 +2005,8 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str) -> bool:
         h = hay.strip()
         if (re.fullmatch(r"(['\"`])(?:(?!\1).)*\1", h) and "${" not in h and "#{" not in h
                 and not (sf.language == "kotlin" and re.search(r"\$[A-Za-z_]", h))
-                and not (sf.language == "swift" and "\\(" in h)):
+                and not (sf.language == "swift" and "\\(" in h)
+                and not (sf.language == "php" and h.startswith('"') and re.search(r"\$[A-Za-z_{]", h))):  # "... $id" interpolates
             return True
         if sf.language == "ruby" and re.match(r"\s*\w+:\s", h):  # hash conditions are parameterised
             return True
@@ -2367,6 +2368,11 @@ def _build_summaries(files: list[SourceFile], checkpoint: Callable[[], None] = l
     return out
 
 
+_GO_FUNC_ALIAS = re.compile(r"(?m)^\s*(?:var\s+)?([A-Za-z_]\w*)\s*(?::=|=)\s*([A-Za-z_]\w*)\s*$")
+_GO_MAP_LITERAL = re.compile(r"(?:^|\n)\s*(?:var\s+)?([A-Za-z_]\w*)\s*(?::=|=)\s*map\[[^\]]+\][\w.*\[\]()]*(?:func\([^)]*\)[^{\n]*)?\{")
+_GO_MAP_ENTRY = re.compile(r'(?:"[^"]*"|\w+)\s*:\s*(?:&?\w+\{\}\s*\.\s*)?([A-Za-z_]\w*)\s*[,}\n]')
+_GO_INTERFACE = re.compile(r"\binterface\s*\{([^{}]*)\}")
+_GO_MAP_CALL = re.compile(r"(?<![\w$.])([A-Za-z_]\w*)\s*\[[^\]]*\]\s*\(")
 _GO_FIELD_CALL = re.compile(r"[\w\])]\s*\.\s*([A-Za-z_]\w*)\s*\(")
 _GO_FIELD_ASSIGN = re.compile(r"\.\s*([A-Za-z_]\w*)\s*(?:,\s*[\w.]+\s*)?:?=\s*(?:[\w.]*\.)?([A-Za-z_]\w*)\s*\(")
 _GO_FIELD_FUNC = re.compile(r"(?m)(?:^|[{,])\s*([A-Za-z_]\w*)\s*:\s*(?:&?[A-Za-z_]\w*\{\}\s*\.\s*)?([A-Za-z_]\w*)\s*(?=[,}\n])")
@@ -2385,6 +2391,46 @@ class _Inter:
                 stem = key[2].rsplit("/", 1)[-1].rsplit(".", 1)[0]
                 self._by_type.setdefault((key[0], key[1], stem), []).append((int(key[3]) if len(key) == 4 else None, summ))
         self._go_fields: dict[str, list[_FuncSummary]] | None = None
+        self._go_values: dict[str, list[_FuncSummary]] | None = None
+        self._go_iface: frozenset[str] | None = None
+
+    def _go_function_values(self) -> dict[str, list[_FuncSummary]]:
+        """Go functions held in variables or maps: `h := execHandler` (then `h(in)`) and
+        `var handlers = map[string]Handler{"exec": execHandler}` (then `handlers[name](in)`), keyed by the variable."""
+        if self._go_values is not None:
+            return self._go_values
+        out: dict[str, list[_FuncSummary]] = {}
+        for path, text in ((p, t) for p, t in self._texts.items() if p.endswith(".go")):
+            def lookup(fn: str, _path: str = path) -> _FuncSummary | None:
+                return self.summaries.get(("go", fn)) or self.summaries.get(("go", fn, _path))
+            for am in _GO_FUNC_ALIAS.finditer(text):
+                found = lookup(am.group(2))
+                if found is not None and found not in out.setdefault(am.group(1), []):
+                    out[am.group(1)].append(found)
+            for mm in _GO_MAP_LITERAL.finditer(text):
+                depth, end = 0, len(text)
+                for i in range(mm.end() - 1, len(text)):
+                    depth += (text[i] == "{") - (text[i] == "}")
+                    if depth == 0:
+                        end = i
+                        break
+                for em in _GO_MAP_ENTRY.finditer(text[mm.end():end + 1]):
+                    found = lookup(em.group(1))
+                    if found is not None and found not in out.setdefault(mm.group(1), []):
+                        out[mm.group(1)].append(found)
+        self._go_values = out
+        return out
+
+    def _go_interface_methods(self) -> frozenset[str]:
+        """Method names declared by some Go interface of the project."""
+        if self._go_iface is None:
+            names: set[str] = set()
+            for p, t in self._texts.items():
+                if p.endswith(".go"):
+                    for im in _GO_INTERFACE.finditer(t):
+                        names.update(re.findall(r"(?m)^\s*([A-Za-z_]\w*)\s*\(", im.group(1)))
+            self._go_iface = frozenset(names)
+        return self._go_iface
 
     def _go_handler_fields(self) -> dict[str, list[_FuncSummary]]:
         """Go: functions stored in a struct field or map (`{Name: "exec", Handler: execHandler}`) and called through
@@ -2541,14 +2587,30 @@ class _Inter:
     def call_findings(self, sf: SourceFile, spec: LangSpec, lineno: int, stmt: str,
                       env: dict[str, _Var], raw: str) -> list[EngineFinding]:
         out: list[EngineFinding] = []
+        for mm in (_GO_MAP_CALL.finditer(stmt) if sf.language == "go" else ()):
+            _, margs = _first_arg(stmt, mm.end() - 1)
+            for summ in self._go_function_values().get(mm.group(1), []):
+                for i, arg in enumerate(_split_top(margs)):
+                    if i >= len(summ.params):
+                        break
+                    t = _taint_in(arg, spec, env)
+                    if t is not None:
+                        out.extend(_finding_inter(sf, summ, summ.params[i], r, t, lineno, raw)
+                                   for r in summ.reach.get(summ.params[i], ()) if r.vuln not in t.sanitized)
         for m in re.finditer(r"(?<![@\w$])([A-Za-z_]\w*)\s*\(", stmt):
             _, allargs = _first_arg(stmt, m.end() - 1)
             args = _split_top(allargs)
             one = self._resolve(sf, stmt[:m.start()], m.group(1), len(args))
             targets = [one] if one is not None else (
                 self._implementations(sf, stmt[:m.start()], m.group(1), len(args)) if sf.language in ("java", "csharp", "kotlin") else [])
-            if sf.language == "go" and one is None and re.search(r"[\w\])]\s*\.\s*$", stmt[:m.start()]):
-                targets = targets + self._go_handler_fields().get(m.group(1), [])
+            if sf.language == "go" and one is None:
+                if re.search(r"[\w\])]\s*\.\s*$", stmt[:m.start()]):
+                    targets = targets + self._go_handler_fields().get(m.group(1), [])
+                    if m.group(1) in self._go_interface_methods():  # `r.Run(in)` on an interface: every implementation
+                        targets = targets + [x for k, x in self.summaries.items() if k[0] == "go" and k[1] == m.group(1)
+                                             and len(x.params) == len(args) and x not in targets]
+                else:
+                    targets = targets + self._go_function_values().get(m.group(1), [])
             for summ in targets:
                 for i, arg in enumerate(args):
                     named = re.match(r"\s*([A-Za-z_]\w*)\s*[:=](?![=:])", arg)

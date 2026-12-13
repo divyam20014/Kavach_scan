@@ -489,7 +489,7 @@
    "CG-LX-XSS": 27,
    "CG-SESS-001": 1
   },
-  "entry_points": 14,
+  "entry_points": 15,
   "attack_paths": 44,
   "failed_engines": []
  },

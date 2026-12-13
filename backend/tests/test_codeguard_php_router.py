@@ -73,3 +73,29 @@ def test_switch_on_a_request_parameter_makes_a_route_per_case(tmp_path: Path) ->
     assert ("ANY", "/index.php?page=login") in by and ("ANY", "/index.php?page=profile") in by
     assert by[("ANY", "/index.php?page=profile")].auth == "required" and by[("ANY", "/index.php?page=login")].auth != "required"
     assert by[("ANY", "/index.php?page=login")].includes == ("login.php",)
+
+
+def test_variable_include_makes_a_route_per_candidate_page(tmp_path: Path) -> None:
+    by = _eps(tmp_path, {
+        "site/index.php": "<?php\nsession_start();\n$page = $_GET['page'];\nif (empty($page)) { $page = 'home'; }\ninclude_once(\"{$page}.php\");\n",
+        "site/login.php": "<?php\n$u = $_POST['user'];\n",
+        "site/account.php": "<?php\nif (!isset($_SESSION['uid'])) { die('no'); }\n$id = $_GET['id'];\n",
+        "site/header.php": "<?php\necho '<html>';\n",
+        "site/lib.php": "<?php\nfunction clean($s) { return $s; }\n",
+    })
+    assert ("ANY", "/site/index.php?page=login") in by and ("ANY", "/site/index.php?page=account") in by
+    assert ("ANY", "/site/index.php?page=header") not in by and ("ANY", "/site/index.php?page=lib") not in by
+    assert by[("ANY", "/site/index.php?page=account")].auth == "required"
+    assert by[("ANY", "/site/index.php?page=login")].includes == ("site/login.php",)
+
+
+def test_vapor_route_collection_inherits_the_group_it_is_registered_on(tmp_path: Path) -> None:
+    by = _eps(tmp_path, {
+        "Sources/App/routes.swift": "import Vapor\nfunc routes(_ app: Application) throws {\n    let api = app.grouped(\"api\").grouped(UserAuthenticator())\n"
+                                    "    try api.register(collection: OrdersController())\n}\n",
+        "Sources/App/OrdersController.swift": "import Vapor\nstruct OrdersController: RouteCollection {\n    func boot(routes: RoutesBuilder) throws {\n"
+                                              "        let orders = routes.grouped(\"orders\")\n        orders.get(use: index)\n    }\n"
+                                              "    func index(req: Request) throws -> String { return req.query[String.self, at: \"q\"] ?? \"\" }\n}\n",
+    })
+    got = {p: e for (_, p), e in by.items()}
+    assert "/api/orders" in got and got["/api/orders"].auth == "required"

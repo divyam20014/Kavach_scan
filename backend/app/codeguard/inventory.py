@@ -30,6 +30,7 @@ EXT_LANG = {
     ".c": "c", ".h": "c", ".cpp": "c++", ".cc": "c++", ".cxx": "c++", ".hpp": "c++", ".hh": "c++",
     ".swift": "swift", ".scala": "scala", ".sc": "scala",
     ".cshtml": "razor", ".razor": "razor",  # Razor views: pattern rules only, no taint engine
+    ".leaf": "leaf",  # Vapor/Leaf views: pattern rules only
 }
 # Server-side template engines: read by the stored-taint pass (unescaped output of a stored field), no other engine
 TEMPLATE_EXT = frozenset({".ejs", ".hbs", ".handlebars", ".pug", ".jade", ".swig", ".njk", ".nunjucks", ".mustache", ".twig"})

@@ -224,3 +224,71 @@ def test_returned_closure_is_not_a_handler_unless_its_factory_is_assigned_to_a_c
     _write(tmp_path, "fs/table.go", TABLE)
     _write(tmp_path, "server/serve.go", DISPATCH2.replace("s.Handler, _ = common.GenericHandler(s)", "_ = s"))
     assert [f for f in analyze(build_inventory(tmp_path).files) if f.extra.get("interprocedural") == "true"] == []
+
+
+VALUES = '''package app
+
+import (
+	"net/http"
+	"os/exec"
+)
+
+type Runner interface {
+	Run(in string) string
+}
+
+type shellRunner struct{}
+
+func (shellRunner) Run(in string) string {
+	out, _ := exec.Command("sh", "-c", in).Output()
+	return string(out)
+}
+
+type echoRunner struct{}
+
+func (echoRunner) Run(in string) string {
+	return in
+}
+
+func runShell(in string) string {
+	out, _ := exec.Command("sh", "-c", in).Output()
+	return string(out)
+}
+
+func noop(in string) string { return "" }
+
+var handlers = map[string]func(string) string{
+	"shell": runShell,
+	"noop":  noop,
+}
+
+func viaMap(w http.ResponseWriter, r *http.Request) {
+	in := r.URL.Query().Get("c")
+	w.Write([]byte(handlers["shell"](in)))
+}
+
+func viaAlias(w http.ResponseWriter, r *http.Request) {
+	in := r.URL.Query().Get("c")
+	fn := runShell
+	fn(in)
+}
+
+func viaInterface(w http.ResponseWriter, r *http.Request, rn Runner) {
+	in := r.URL.Query().Get("c")
+	rn.Run(in)
+}
+'''
+
+
+def test_go_functions_held_in_maps_variables_and_interfaces_are_followed(tmp_path: Path) -> None:
+    head, rest = VALUES.split("type shellRunner struct{}", 1)
+    shell_impl, rest = rest.split("type echoRunner struct{}", 1)
+    echo_impl, tail = rest.split("func runShell", 1)
+    _write(tmp_path, "app.go", head + "func runShell" + tail)
+    _write(tmp_path, "shell.go", 'package app\n\nimport "os/exec"\n\ntype shellRunner struct{}' + shell_impl)
+    _write(tmp_path, "echo.go", "package app\n\ntype echoRunner struct{}" + echo_impl)
+    got = sorted((f.path, f.line, f.extra["vuln_class"]) for f in analyze(build_inventory(tmp_path).files)
+                 if f.extra.get("interprocedural") == "true")
+    # runShell's sink is reached from the map call and the alias; shellRunner.Run's from the interface call
+    assert [p for p, _, _ in got] == ["app.go", "shell.go"] or {p for p, _, _ in got} == {"app.go", "shell.go"}
+    assert all(v == "command_injection" for _, _, v in got)

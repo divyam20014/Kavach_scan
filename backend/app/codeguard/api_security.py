@@ -1025,6 +1025,7 @@ class _LexAnalyzer:
         self._rails_idx: tuple[dict[str, SourceFile], dict[str, str]] | None = None
         self.express_prefix = _express_mount_prefixes(files)
         self._js_funcs: dict[str, list[tuple[str, int]]] | None = None
+        self._vapor_collections: dict[str, dict[str, Any]] = {}  # RouteCollection type -> prefix/auth of the group it is registered on
         self._scan_globals()
 
     def _scan_globals(self) -> None:
@@ -1104,6 +1105,8 @@ class _LexAnalyzer:
                 out.extend(self._objc(sf))
         out.extend(self._php_scripts(framework_routes=any(r.framework in ("laravel", "symfony") for r in out)))
         out.extend(self._php_switch_pages())
+        out.extend(self._php_include_pages())
+        self._apply_vapor_collections(out)
         return out
 
     def _objc(self, sf: SourceFile) -> list[_Route]:
@@ -2040,6 +2043,20 @@ class _LexAnalyzer:
             out.append(r)
         return out
 
+    def _apply_vapor_collections(self, routes: list[_Route]) -> None:
+        """`try api.register(collection: UsersController())` in one file, `struct UsersController: RouteCollection` in
+        another: the collection's routes sit under the group's prefix and behind its middleware."""
+        done: set[int] = set()
+        for cname, g in self._vapor_collections.items():
+            files = {f.path for f in self.files if f.language == "swift"
+                     and re.search(rf"\b(?:struct|class|final\s+class)\s+{re.escape(cname)}\s*:[^{{]*\bRouteCollection\b", f.text)}
+            for r in routes:
+                if r.framework == "vapor" and r.file in files and id(r) not in done:
+                    r.path = _join_path(g["prefix"], r.path)
+                    r.auth_evidence.extend(g["auth"])
+                    r.role_evidence = r.role_evidence or g["role"]
+                    done.add(id(r))
+
     def _vapor(self, sf: SourceFile) -> list[_Route]:
         """Vapor routes: `app.get("users", ":id") { ... }`, `use: handler`, `grouped(...)` / `group(...) { x in }`."""
         if "Vapor" not in sf.text and "RoutesBuilder" not in sf.text:
@@ -2063,6 +2080,10 @@ class _LexAnalyzer:
 
         for i, raw in enumerate(lines):
             st = re.sub(r"\s//.*$", "", raw).strip()
+            rc = re.search(r"\b(\w+)\.register\(\s*collection:\s*(\w+)\s*\(", st)
+            if rc and (rc.group(1) in builders or rc.group(1) in groups):
+                self._vapor_collections[rc.group(2)] = {k: (list(v) if isinstance(v, list) else v) for k, v in info(rc.group(1)).items()}
+                continue
             gm = re.match(r"(?:let|var)\s+(\w+)\s*=\s*(\w+)\.grouped\((.*)\)\s*$", st)
             if gm:
                 new, parent, args = gm.groups()
@@ -2258,19 +2279,21 @@ class _LexAnalyzer:
         if "add_action" not in t and "register_rest_route" not in t:
             return []
         out: list[_Route] = []
-        groups: dict[tuple[str, str], list[tuple[str, int, str, str]]] = {}
+        groups: dict[tuple[str, str], list[tuple[str, int, str, str, str]]] = {}
         for m in _WP_HOOK.finditer(t):
             kind, name = m.group(2), m.group(3)
             args = self._php_args(t, t.index("(", m.start()))
             if len(args) < 2:
                 continue
             base = ("ajax" if kind.startswith("wp_ajax") else "post", name)
-            groups.setdefault(base, []).append((kind, t.count("\n", 0, m.start()) + 1, *self._php_callback(t, m.start(), args[1])))
+            hnd, fn_name = self._php_callback(t, m.start(), args[1])
+            closure = args[1] if re.match(r"\s*(?:static\s+)?(?:function\b|fn\s*\()", args[1]) else ""
+            groups.setdefault(base, []).append((kind, t.count("\n", 0, m.start()) + 1, hnd, fn_name, closure))
         for (family, name), regs in groups.items():
             public = any("nopriv" in k for k, *_ in regs)
-            kind, line, handler, fname = regs[0]
+            kind, line, handler, fname, closure = regs[0]
             path = f"/wp-admin/admin-ajax.php?action={name}" if family == "ajax" else f"/wp-admin/admin-post.php?action={name}"
-            body = self._php_function_body(fname, sf.path) if fname else ""
+            body = self._php_function_body(fname, sf.path) if fname else closure
             r = _Route("ANY", path, "wordpress", sf.path, line, handler or f"{family}_{name}")
             r.params = sorted(set(_PHP_PARAM.findall(body)))
             self._body_evidence(r, body)
@@ -2313,7 +2336,7 @@ class _LexAnalyzer:
                         verbs = ["ANY"]
                 cbm = re.search(r"""['"]callback['"]\s*=>\s*((?:\[|array\s*\()[^\]\)]*[\]\)]|['"][\w\\:]+['"]|function\b[^{]*\{)""", spec)
                 handler, fname = self._php_callback(t, m.start(), cbm.group(1)) if cbm and not cbm.group(1).startswith("function") else ("", "")
-                body = self._php_function_body(fname, sf.path) if fname else ""
+                body = self._php_function_body(fname, sf.path) if fname else (spec[cbm.start(1):] if cbm and cbm.group(1).startswith("function") else "")
                 pm = re.search(r"""['"]permission_callback['"]\s*=>\s*((?:\[|array\s*\()[^\]\)]*[\]\)]|['"][\w\\:]+['"]|function\b[^{]*\{[^}]*\})""", spec)
                 perm_body = ""
                 if pm:
@@ -2385,7 +2408,8 @@ class _LexAnalyzer:
             pre = "".join(g[2] for g in groups if g[0] < pos < g[1])
             guarded = any(g[3] for g in groups if g[0] < pos < g[1]) or bool(_PHP_AUTH_MIDDLEWARE.search(chain))
             handler, fname = self._php_callback(t, pos, handler_cb) if handler_cb else ("", "")
-            body = self._php_function_body(fname, sf.path) if fname else ""
+            body = self._php_function_body(fname, sf.path) if fname else (
+                handler_cb if re.match(r"\s*(?:static\s+)?(?:function\b|fn\s*\()", handler_cb) else "")
             full = re.sub(r"\{(\w+)(?::[^}]*)?\}|:(\w+)", lambda m: "{" + (m.group(1) or m.group(2)) + "}", (pre + path).replace("//", "/"))
             line = t.count("\n", 0, pos) + 1
             for verb in verbs or ["ANY"]:
@@ -2430,6 +2454,59 @@ class _LexAnalyzer:
             if not re.search(r"@|::|->|#|\w:\w|::class", hcb):
                 continue
             add(em.start(), [verb] if verb and verb != "ANY" else [], path, hcb, "")
+        return out
+
+    def _php_include_pages(self) -> list[_Route]:
+        """`$page = $_GET['page']; include_once("{$page}.php");` (or `include $_GET['p'] . '.php'`): the request parameter
+        picks a file, so every file the pattern can name in that directory is a page, `/index.php?page=login`, with the
+        parameters and guards of the file it includes. A bare `include $page` with no literal text names no pattern."""
+        out: list[_Route] = []
+        php = [f for f in self.files if f.language == "php" and not f.path.endswith(".blade.php")]
+        for f in php:
+            t = f.text
+            if "include" not in t and "require" not in t:
+                continue
+            seen: set[str] = set()
+            for im in _PHP_INCLUDE.finditer(t):
+                expr = im.group(1)
+                key = ""
+                km = re.search(r"\$_(?:GET|POST|REQUEST)\s*\[\s*['\"](\w+)['\"]\s*\]", expr)
+                if km:
+                    key = km.group(1)
+                else:
+                    vm = re.search(r"\$(\w+)", expr)
+                    am = re.search(rf"\${re.escape(vm.group(1))}\s*=\s*(?:isset\s*\([^)]*\)\s*\?\s*)?\$_(?:GET|POST|REQUEST)\s*\[\s*['\"](\w+)['\"]\s*\]",
+                                   t[:im.start()]) if vm else None
+                    key = am.group(1) if am else ""
+                if not key or key in seen:
+                    continue
+                rx = _php_include_regex(expr)
+                quoted = [re.sub(r"\{\$[^}]*\}|\$\w+", "\0", q[1]) for q in re.findall(r"""(['"])((?:\\.|(?!\1).)*)\1""", expr)]
+                if not quoted:
+                    continue
+                last = quoted[-1]
+                ext = last.rsplit("\0", 1)[-1] if "\0" in last or len(quoted) > 1 else ""
+                if rx is not None or len(ext) < 3 or not ext.startswith("."):
+                    continue  # a pattern with enough literal text is already read as an include; no suffix names no file
+                seen.add(key)
+                base = f.path.rsplit("/", 1)[0] + "/" if "/" in f.path else ""
+                first = quoted[0]
+                pre = first.split("\0", 1)[0] if "\0" in first else (first if len(quoted) > 1 and expr.lstrip().startswith(("'", '"')) else "")
+                folder = base + pre.lstrip("./")
+                for c in php:
+                    if c.path == f.path or not c.path.startswith(folder) or "/" in c.path[len(folder):] or not c.path.endswith(ext):
+                        continue
+                    if _php_definitions_only(c.text) or not (_PHP_REQUEST.search(c.text) or "$_SESSION" in c.text):
+                        continue  # header, footer and connection helpers read nothing from the request
+                    name = c.path[len(folder):-len(ext)] if ext else c.path[len(folder):]
+                    r = _Route("ANY", f"/{f.path}?{key}={name}", "php-script", f.path, t.count("\n", 0, im.start()) + 1, f.path,
+                               params=sorted({key, *_PHP_PARAM.findall(c.text)}))
+                    self._body_evidence(r, c.text)
+                    r.includes = [c.path]
+                    guard = _PHP_AUTH_GUARD.search(c.text) or _PHP_AUTH_GUARD.search(t[:im.start()][-1500:])
+                    if guard:
+                        r.auth_evidence.append(f"page guards itself: {guard.group(0).strip()[:60]}")
+                    out.append(r)
         return out
 
     def _php_switch_pages(self) -> list[_Route]:

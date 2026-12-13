@@ -348,6 +348,14 @@ RULES: tuple[Rule, ...] = (
           _fx("a.blade.php", "{!! $errors->first('x') !!}\n", True)),
          pattern=r"\{!!\s*(?!(?:csrf_field|method_field|csrf_token|__\(|trans\(|json_encode|Js::|\$slot|\$attributes|\$__env|"
                  r"\$errors->all|\$paginator|\$\w+->links|\$\w+->render)\b)[$\w]"),
+    Rule("CG-SAST-014", "Leaf unescaped output",
+         "`#unsafeHTML(...)` prints a value without HTML-escaping it; when the value is user-supplied (or stored from a user) it is XSS.",
+         "xss", "medium", "potential", ("leaf",), "regex", (79,), ("A03:2021-Injection",),
+         "Use `#(value)` so Leaf escapes it; sanitise rich HTML with a vetted sanitiser before it reaches the template.",
+         (_fx("a.leaf", "<h2>#unsafeHTML(post.title)</h2>\n", True),
+          _fx("a.leaf", "<h2>#(post.title)</h2>\n", False),
+          _fx("a.leaf", "#unsafeHTML(\"<br>\")\n", False)),
+         pattern=r"#unsafeHTML\(\s*(?![\"'])[A-Za-z_]"),
     # ---------------------------------------------------------------- file security
     Rule("CG-FILE-001", "Upload saved under the client-supplied filename",
          "Using the original filename lets attackers choose the path, extension and overwrite files.",

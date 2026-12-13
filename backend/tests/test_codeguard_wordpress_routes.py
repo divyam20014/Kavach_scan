@@ -88,3 +88,23 @@ def test_class_files_and_direct_access_guarded_files_are_not_urls(tmp_path: Path
     })
     assert "/page.php" in by
     assert "/lib/Model.php" not in by and "/lib/guarded.php" not in by and "/demo.php" not in by
+
+
+def test_closure_callbacks_still_give_the_route_its_access_evidence(tmp_path: Path) -> None:
+    by = _eps(tmp_path, {"demo.php": (
+        "<?php\nif (!defined('ABSPATH')) { exit; }\n"
+        "add_action('wp_ajax_demo_admin', function () {\n    if (!current_user_can('manage_options')) { wp_die(); }\n    update_option('x', $_POST['v']);\n});\n"
+        "add_action('wp_ajax_nopriv_demo_open', function () {\n    echo $_GET['q'];\n});\n"
+        "register_rest_route('demo/v1', '/c', ['methods' => 'GET', 'callback' => function ($r) {\n    if (!current_user_can('read')) { return 0; }\n    return 1;\n}]);\n")})
+    admin = by["/wp-admin/admin-ajax.php?action=demo_admin"]
+    assert admin.auth == "required" and "current_user_can" in admin.auth_evidence
+    assert by["/wp-admin/admin-ajax.php?action=demo_open"].auth == "public"
+    assert by["/wp-json/demo/v1/c"].auth == "required"
+
+
+def test_php_query_with_an_interpolated_double_quoted_string_is_injectable(tmp_path: Path) -> None:
+    from app.codeguard.taint_lexical import analyze
+    (tmp_path / "a.php").write_text(
+        "<?php\nfunction h() {\n  global $wpdb;\n  $q = $_POST['q'];\n  $wpdb->query(\"SELECT * FROM t WHERE n = '$q'\");\n"
+        "  $wpdb->query('SELECT * FROM t WHERE n = ?');\n  $wpdb->query(\"SELECT 1\");\n}\n", encoding="utf-8")
+    assert [(f.line, f.extra["vuln_class"]) for f in analyze(build_inventory(tmp_path).files)] == [(5, "sql_injection")]
