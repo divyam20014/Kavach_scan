@@ -690,13 +690,17 @@ class JobManager:
                 return current
             if target not in (S.CANCELLED,) or current.state != S.QUEUED:
                 check_transition(current.state, target)
-            return current.model_copy(
-                update={
-                    "state": target,
-                    "finished_at": utc_now(),
-                    "final_reason": redact_text(reason, max_chars=480),
-                }
-            )
+            update: dict[str, object] = {
+                "state": target,
+                "finished_at": utc_now(),
+                "final_reason": redact_text(reason, max_chars=480),
+            }
+            # Runners report stage checkpoints (e.g. 92/96/98) and stop short of 100 once the
+            # last stage returns. A run that finished has done all its work, so show it as
+            # complete; cancelled/failed runs keep the partial value they actually reached.
+            if target in (S.COMPLETED, S.COMPLETED_WITH_WARNINGS):
+                update["progress"] = current.progress.model_copy(update={"percent": 100.0})
+            return current.model_copy(update=update)
 
         try:
             updated = self.repo.update_scan(project_id, scan_id, apply)

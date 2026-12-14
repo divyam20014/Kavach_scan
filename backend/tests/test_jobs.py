@@ -151,6 +151,22 @@ def test_idempotency_key_prevents_duplicate_jobs(
     assert repo.list_scans(pid).total == 1 and len(repo.spool_entries()) == 1
 
 
+def test_finished_job_reports_100_percent_even_if_runner_stopped_at_96(
+    repo: StorageRepository, settings: RuntimeSettings
+) -> None:
+    # Real runners report stage checkpoints (92/96/98) and return; the bar must not stay there.
+    pid = attested_project(repo).project_id
+    runner = LoopRunner(steps=2, pause=0.01, on_step=lambda ctx, _i: ctx.set_percent(96))
+    jm = manager(repo, selftest_settings(settings), {ScanModule.SELF_TEST: runner})
+    scan, _ = jm.submit(pid, start_req())
+    jm.start()
+    try:
+        done = wait_for(repo, pid, scan.scan_id, terminal)
+    finally:
+        jm.stop()
+    assert done.state == S.COMPLETED and done.progress.percent == 100.0
+
+
 def test_concurrent_claims_run_a_job_exactly_once(
     repo: StorageRepository, settings: RuntimeSettings
 ) -> None:
