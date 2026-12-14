@@ -145,3 +145,9 @@ main#main { min-width: 0; }
   .kv-project-cols > * { flex-basis: 100% !important; }
   .mantine-Table-table { font-size: 13px; }
 }
+
+/* Findings workbench */
+.kv-meter { width: 64px; height: 8px; border-radius: 4px; background: #e9ecef; overflow: hidden; flex: none; }
+.kv-meter > span { display: block; height: 100%; border-radius: 4px; }
+.kv-sort { font: inherit; font-weight: inherit; text-transform: inherit; letter-spacing: inherit; color: inherit; }
+.kv-sort:hover { color: #1c7ed6; }

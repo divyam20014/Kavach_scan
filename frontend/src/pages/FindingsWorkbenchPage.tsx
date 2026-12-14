@@ -1,10 +1,13 @@
-import { Anchor, Badge, Card, Group, MultiSelect, Pagination, Select, Stack, Table, Text, TextInput } from "@mantine/core";
+import { Anchor, Badge, Button, Card, CloseButton, Collapse, Group, MultiSelect, Pagination, Select, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useFindings } from "../api/hooks";
+import { useDashboard, useFindings } from "../api/hooks";
 import type { AnalystStatus, Confidence, Severity } from "../api/types";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, QueryState } from "../components/QueryState";
+import { SeverityTiles } from "../components/SeverityChart";
 import { SeverityLabel } from "../components/StatusLabel";
+import { severityToken } from "../theme/tokens";
 import { formatDateTime, humanize } from "../lib/format";
 
 const PAGE_SIZE = 25;
@@ -58,14 +61,66 @@ function useWorkbenchFilters() {
     module.length || reviewed,
   );
   return {
-    query, page, setPage, get, set, project_id, scan_id, severity, confidence, analyst_status,
+    params, setParams, query, page, setPage, get, set, project_id, scan_id, severity, confidence, analyst_status,
     module, q, reviewed, hasFilters,
   };
+}
+
+const STATUS_COLOR: Record<string, string> = {
+  new: "gray", confirmed: "orange", needs_review: "violet", retest_needed: "blue",
+  fixed: "green", accepted_risk: "yellow", false_positive: "gray",
+};
+
+/** Risk as a small meter + number: the bar length is the internal 0-100 score, the colour is
+ * the tier's severity colour. The number stays as text so it never depends on colour alone. */
+function RiskMeter({ score, tier }: { score: number; tier: string }) {
+  return (
+    <Group gap={8} wrap="nowrap" title={`Internal risk score: ${score}/100 (not CVSS)`}>
+      <div className="kv-meter" aria-hidden="true">
+        <span style={{ width: `${Math.max(4, Math.min(100, score))}%`, background: severityToken(tier).hex }} />
+      </div>
+      <Text size="xs" fw={600}>{humanize(tier)} ({score})</Text>
+    </Group>
+  );
+}
+
+function SortHeader({ label, field, f }: { label: string; field: string; f: ReturnType<typeof useWorkbenchFilters> }) {
+  const current = f.get("sort") || "updated_at";
+  const order = f.get("order") || "desc";
+  const active = current === field;
+  return (
+    <Table.Th scope="col" aria-sort={active ? (order === "asc" ? "ascending" : "descending") : "none"}>
+      <UnstyledButton
+        className="kv-sort"
+        onClick={() => {
+          const next = new URLSearchParams(f.params);
+          next.set("sort", field);
+          next.set("order", active && order === "desc" ? "asc" : "desc");
+          next.delete("page");
+          f.setParams(next);
+        }}
+      >
+        {label}
+        <span aria-hidden="true">{active ? (order === "asc" ? " ↑" : " ↓") : ""}</span>
+      </UnstyledButton>
+    </Table.Th>
+  );
 }
 
 export function FindingsWorkbenchPage() {
   const f = useWorkbenchFilters();
   const result = useFindings(f.query);
+  const dash = useDashboard(f.project_id || undefined);
+  const [moreOpen, setMoreOpen] = useState(
+    f.confidence.length > 0 || f.module.length > 0 || Boolean(f.reviewed),
+  );
+  const chips: { key: string; label: string; clear: () => void }[] = [
+    ...f.severity.map((v) => ({ key: `s-${v}`, label: `Severity: ${humanize(v)}`, clear: () => f.set("severity", f.severity.filter((x) => x !== v)) })),
+    ...f.analyst_status.map((v) => ({ key: `a-${v}`, label: `Status: ${humanize(v)}`, clear: () => f.set("analyst_status", f.analyst_status.filter((x) => x !== v)) })),
+    ...f.confidence.map((v) => ({ key: `c-${v}`, label: `Confidence: ${humanize(v)}`, clear: () => f.set("confidence", f.confidence.filter((x) => x !== v)) })),
+    ...f.module.map((v) => ({ key: `m-${v}`, label: `Module: ${humanize(v)}`, clear: () => f.set("module", f.module.filter((x) => x !== v)) })),
+    ...(f.reviewed ? [{ key: "r", label: f.reviewed === "true" ? "Reviewed" : "Not reviewed", clear: () => f.set("reviewed", null) }] : []),
+  ];
 
   return (
     <>
@@ -86,49 +141,79 @@ export function FindingsWorkbenchPage() {
             {f.scan_id && <Badge variant="outline">Scan id: {f.scan_id.slice(0, 12)}…</Badge>}
           </Group>
         )}
-        <Card withBorder>
+
+        {dash.data && dash.data.findings.total > 0 && (
+          <section aria-label="Filter by severity">
+            <SeverityTiles
+              counts={dash.data.findings.by_severity}
+              onSelect={(sev) => f.set("severity", f.severity.includes(sev) ? f.severity.filter((x) => x !== sev) : [...f.severity, sev])}
+            />
+          </section>
+        )}
+
+        <Card component="section" aria-label="Filters">
           <Group gap="sm" wrap="wrap" align="flex-end">
             <TextInput
               label="Search" placeholder="Title, summary, URL…" value={f.q}
               onChange={(e) => f.set("q", e.currentTarget.value || null)}
-              style={{ minWidth: 220 }}
+              style={{ flex: "1 1 240px", minWidth: 200 }}
             />
             <MultiSelect
               label="Severity" data={SEVERITIES.map((s) => ({ value: s, label: humanize(s) }))}
               value={f.severity} onChange={(v) => f.set("severity", v)} clearable style={{ minWidth: 180 }}
             />
             <MultiSelect
-              label="Confidence" data={CONFIDENCES.map((c) => ({ value: c, label: humanize(c) }))}
-              value={f.confidence} onChange={(v) => f.set("confidence", v)} clearable style={{ minWidth: 180 }}
-            />
-            <MultiSelect
               label="Analyst status" data={STATUSES.map((s) => ({ value: s, label: humanize(s) }))}
               value={f.analyst_status} onChange={(v) => f.set("analyst_status", v)} clearable style={{ minWidth: 200 }}
             />
-            <MultiSelect
-              label="Module" data={MODULES.map((m) => ({ value: m, label: humanize(m) }))}
-              value={f.module} onChange={(v) => f.set("module", v)} clearable style={{ minWidth: 180 }}
-            />
-            <Select
-              label="Reviewed" data={[{ value: "true", label: "Reviewed" }, { value: "false", label: "Not reviewed" }]}
-              value={f.reviewed || null} onChange={(v) => f.set("reviewed", v)} clearable style={{ minWidth: 150 }}
-            />
-            <Select
-              label="Sort by"
-              data={[
-                { value: "updated_at", label: "Last seen" }, { value: "created_at", label: "First seen" },
-                { value: "severity", label: "Severity" }, { value: "risk_score", label: "Risk score" },
-                { value: "title", label: "Title" }, { value: "analyst_status", label: "Analyst status" },
-              ]}
-              value={f.get("sort") || "updated_at"} onChange={(v) => f.set("sort", v)} style={{ minWidth: 160 }}
-            />
+            <Button variant="subtle" onClick={() => setMoreOpen((o) => !o)} aria-expanded={moreOpen} aria-controls="more-filters">
+              {moreOpen ? "Fewer filters" : "More filters"}
+            </Button>
           </Group>
+          <Collapse in={moreOpen} id="more-filters">
+            <Group gap="sm" wrap="wrap" align="flex-end" mt="sm">
+              <MultiSelect
+                label="Confidence" data={CONFIDENCES.map((c) => ({ value: c, label: humanize(c) }))}
+                value={f.confidence} onChange={(v) => f.set("confidence", v)} clearable style={{ minWidth: 180 }}
+              />
+              <MultiSelect
+                label="Module" data={MODULES.map((m) => ({ value: m, label: humanize(m) }))}
+                value={f.module} onChange={(v) => f.set("module", v)} clearable style={{ minWidth: 180 }}
+              />
+              <Select
+                label="Reviewed" data={[{ value: "true", label: "Reviewed" }, { value: "false", label: "Not reviewed" }]}
+                value={f.reviewed || null} onChange={(v) => f.set("reviewed", v)} clearable style={{ minWidth: 150 }}
+              />
+              <Select
+                label="Sort by"
+                data={[
+                  { value: "updated_at", label: "Last seen" }, { value: "created_at", label: "First seen" },
+                  { value: "severity", label: "Severity" }, { value: "risk_score", label: "Risk score" },
+                  { value: "title", label: "Title" }, { value: "analyst_status", label: "Analyst status" },
+                ]}
+                value={f.get("sort") || "updated_at"} onChange={(v) => f.set("sort", v)} style={{ minWidth: 160 }}
+              />
+            </Group>
+          </Collapse>
+          {chips.length > 0 && (
+            <Group gap={6} mt="sm" aria-label="Applied filters">
+              {chips.map((c) => (
+                <Badge key={c.key} variant="light" size="lg" rightSection={<CloseButton size="xs" aria-label={`Remove ${c.label}`} onClick={c.clear} />}>
+                  {c.label}
+                </Badge>
+              ))}
+            </Group>
+          )}
         </Card>
+
         <QueryState query={result} loadingLabel="Loading findings…">
           {(page) =>
             page.total === 0 ? (
               <Card withBorder>
-                <EmptyState title="No findings match these filters">
+                <EmptyState
+                  title="No findings match these filters"
+                  action={f.hasFilters ? <Button component={Link} to="/findings" variant="light">Reset filters</Button> : undefined}
+                >
                   Findings come from live scans (web/attack-surface/API) and imports.
                 </EmptyState>
               </Card>
@@ -136,24 +221,29 @@ export function FindingsWorkbenchPage() {
               <Stack>
                 <Card withBorder p={0}>
                   <Table.ScrollContainer minWidth={900}>
-                    <Table striped aria-label="Findings">
-                      <Table.Caption>{page.total} finding(s)</Table.Caption>
+                    <Table aria-label="Findings">
+                      <Table.Caption>
+                        {page.total} finding(s) · showing {page.offset + 1}–{Math.min(page.offset + page.items.length, page.total)}
+                      </Table.Caption>
                       <Table.Thead>
                         <Table.Tr>
-                          <Table.Th scope="col">Title</Table.Th>
-                          <Table.Th scope="col">Severity</Table.Th>
+                          <SortHeader label="Severity" field="severity" f={f} />
+                          <SortHeader label="Title" field="title" f={f} />
+                          <SortHeader label="Risk" field="risk_score" f={f} />
+                          <SortHeader label="Status" field="analyst_status" f={f} />
                           <Table.Th scope="col">Confidence</Table.Th>
-                          <Table.Th scope="col">Risk</Table.Th>
-                          <Table.Th scope="col">Status</Table.Th>
                           <Table.Th scope="col">Module</Table.Th>
-                          <Table.Th scope="col">Last seen</Table.Th>
+                          <SortHeader label="Last seen" field="updated_at" f={f} />
                         </Table.Tr>
                       </Table.Thead>
                       <Table.Tbody>
                         {page.items.map((item) => (
                           <Table.Tr key={item.finding.finding_id}>
-                            <Table.Td>
-                              <Anchor component={Link} to={`/projects/${item.finding.project_id}/findings/${item.finding.finding_id}`} size="sm">
+                            <Table.Td style={{ boxShadow: `inset 4px 0 0 ${severityToken(item.finding.severity).hex}` }}>
+                              <SeverityLabel severity={item.finding.severity} />
+                            </Table.Td>
+                            <Table.Td style={{ maxWidth: 420 }}>
+                              <Anchor component={Link} to={`/projects/${item.finding.project_id}/findings/${item.finding.finding_id}`} size="sm" fw={600}>
                                 {item.finding.title}
                               </Anchor>
                               {item.finding.merged_into && (
@@ -163,14 +253,11 @@ export function FindingsWorkbenchPage() {
                                 <Text size="xs" c="dimmed" style={{ wordBreak: "break-all" }}>{item.finding.url}</Text>
                               )}
                             </Table.Td>
-                            <Table.Td><SeverityLabel severity={item.finding.severity} /></Table.Td>
-                            <Table.Td>{humanize(item.finding.confidence)}</Table.Td>
+                            <Table.Td><RiskMeter score={item.risk_score} tier={item.risk_tier} /></Table.Td>
                             <Table.Td>
-                              <Badge variant="outline" title={`Internal risk score: ${item.risk_score}/100 (not CVSS)`}>
-                                {humanize(item.risk_tier)} ({item.risk_score})
-                              </Badge>
+                              <Badge color={STATUS_COLOR[item.finding.analyst_status] ?? "gray"}>{humanize(item.finding.analyst_status)}</Badge>
                             </Table.Td>
-                            <Table.Td>{humanize(item.finding.analyst_status)}</Table.Td>
+                            <Table.Td>{humanize(item.finding.confidence)}</Table.Td>
                             <Table.Td>{humanize(item.module)}</Table.Td>
                             <Table.Td>{formatDateTime(item.finding.updated_at)}</Table.Td>
                           </Table.Tr>
