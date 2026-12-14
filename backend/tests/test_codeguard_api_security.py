@@ -778,3 +778,43 @@ def test_nest_dto_with_privileged_property_is_flagged_unless_excluded() -> None:
              SourceFile("users.controller.ts", "typescript", textwrap.dedent(ctl), 1)]
     found = {f.extra["field"] for f in nestdto.analyze(files, eps)}
     assert found == {"isAdmin", "role"}, found
+
+
+FASTAPI_PERMISSION_CTX = """
+    from fastapi import APIRouter, Depends
+    router = APIRouter()
+    def require_permission(name):
+        def dep():
+            raise HTTPException(status_code=403)
+        return dep
+    def require_platform_admin():
+        raise HTTPException(status_code=403)
+    @router.delete("/rules/{rule_id}")
+    def delete_rule(rule_id: int, ctx=Depends(require_permission("rule.manage")), db=None):
+        service.delete_rule(db, ctx.tenant_id, rule_id)
+    @router.get("/platform/cases/{case_id}")
+    def admin_get_case(case_id: int, admin=Depends(require_platform_admin), db=None):
+        return db.query(Case).get(case_id)
+"""
+
+
+def test_permission_dependency_and_tenant_scoped_ctx_are_not_idor_or_bfla() -> None:
+    _, findings = run(app_dot_py=FASTAPI_PERMISSION_CTX)
+    ids = rules(findings)
+    assert "CG-AUTHZ-002" not in ids
+    assert "CG-AUTHZ-001" not in ids
+
+
+FASTAPI_ALIAS_CTX = """
+    from fastapi import APIRouter, Depends
+    router = APIRouter()
+    _Ctx = Depends(require_permission("dash.view"))
+    @router.get("/dashboards/{dashboard_id}")
+    def get_dashboard(dashboard_id: int, ctx=_Ctx, db=None):
+        return svc.get_dashboard(db, ctx, dashboard_id)
+"""
+
+
+def test_module_level_depends_alias_with_principal_passed_on_is_not_idor() -> None:
+    _, findings = run(app_dot_py=FASTAPI_ALIAS_CTX)
+    assert "CG-AUTHZ-002" not in rules(findings)

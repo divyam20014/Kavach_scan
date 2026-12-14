@@ -32,7 +32,8 @@ AUTH_NAME = re.compile(
 ROLE_NAME = re.compile(
     r"(?i)(is_admin|is_staff|is_superuser|has_role|has_permission|has_perm|hasRole|hasAuthority|hasAnyRole|role|roles|"
     r"require_role|require_admin|admin_only|roles_required|admin_required|permission_required|IsAdminUser|can\(|Gate::|@Roles|RolesGuard|"
-    r"PreAuthorize|Secured|RolesAllowed|\bscopes?\b|policy|authorize\()")
+    r"PreAuthorize|Secured|RolesAllowed|\bscopes?\b|policy|authorize\(|"
+    r"require_\w*admin\w*|require_permissions?|require_policy|require_service_token|require_scim_token)")
 OWNER_NAME = re.compile(
     r"(?i)(owner|tenant|organi[sz]ation_id|org_id|user_id|userId|ownerId|tenantId|created_by|belongs_to|"
     r"check_object_permissions|has_object_permission|can_access|check_permission|assert_owner|authorize\(|"
@@ -213,6 +214,15 @@ class _PyAnalyzer:
             for n in ast.walk(tree):
                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     self.funcs.setdefault(n.name, []).append((sf, n))
+        # module-level `_Ctx = Depends(require_permission("x"))` aliases, reused as `ctx: SessionContext = _Ctx`
+        self.dep_alias: dict[tuple[str, str], ast.Call] = {}
+        for tp, tr in self.trees.items():
+            for st in tr.body:
+                if (isinstance(st, ast.Assign) and isinstance(st.value, ast.Call)
+                        and _dotted(st.value.func).endswith(("Depends", "Security"))):
+                    for tg in st.targets:
+                        if isinstance(tg, ast.Name):
+                            self.dep_alias[(tp, tg.id)] = st.value
         self.global_auth: list[str] = []
         self.router_deps: dict[str, list[str]] = {}  # variable -> auth evidence
         self.router_prefix: dict[str, str] = {}
@@ -587,12 +597,21 @@ class _PyAnalyzer:
             if kwdv is not None:
                 dflt[kwarg.arg] = kwdv
         for name, dv in dflt.items():
+            if isinstance(dv, ast.Name) and (sf.path, dv.id) in self.dep_alias:
+                dv = self.dep_alias[(sf.path, dv.id)]
             if isinstance(dv, ast.Call) and _dotted(dv.func).endswith(("Depends", "Security")) and dv.args:
                 dep = _dotted(dv.args[0])
-                if dep and (AUTH_NAME.search(dep) or self._is_auth_fn(dep)):
+                if dep and (AUTH_NAME.search(dep) or ROLE_NAME.search(dep) or self._is_auth_fn(dep)):
                     r.auth_evidence.append(f"dependency {dep}")
                     if ROLE_NAME.search(dep):
                         r.role_evidence = f"dependency {dep}"
+                    # a principal/session-context injected by an auth dependency and used to scope the call
+                    # (ctx.tenant_id / ctx.user_id ...) is ownership evidence whatever the parameter is called
+                    body_nodef = re.sub(r"def .*?:\n", "", body, count=1)
+                    if (re.search(rf"\b{re.escape(name)}\.(tenant_id|user_id|org_id|organi[sz]ation_id|owner_id|project_ids?)\b",
+                                  body_nodef)
+                            or re.search(rf"[(,]\s*{re.escape(name)}\s*[,)]", body_nodef)):
+                        r.owner_evidence = f"tenant/user scoping from injected principal '{name}' ({dep})"
                     if re.search(r"(?i)user|principal|identity", name + dep):
                         # the authenticated principal is injected; is it *used*?
                         if re.search(rf"\b{re.escape(name)}\b", re.sub(r"def .*?:\n", "", body, count=1)):
