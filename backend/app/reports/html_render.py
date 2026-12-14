@@ -26,37 +26,90 @@ _SEVERITY_ORDER = [
 ]
 
 _STYLE = """
-:root { color-scheme: light; }
-body { font-family: -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; color: #1a1a1a;
-  margin: 0; line-height: 1.5; }
-header.cover { padding: 4rem 2rem; text-align: center; border-bottom: 4px solid #1a1a1a; }
-header.cover h1 { font-size: 2rem; margin-bottom: 0.25rem; }
-.classification { display: inline-block; padding: 0.25rem 0.75rem; background: #b00020;
-  color: #fff; font-weight: 700; letter-spacing: 0.05em; border-radius: 4px; }
+:root { color-scheme: light; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --bg:#f8fafc;
+  --crit:#b91c1c; --high:#ea580c; --med:#ca8a04; --low:#2563eb; --info:#64748b; --ok:#15803d; }
+* { box-sizing: border-box; }
+body { font-family: -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; color: var(--ink);
+  margin: 0; line-height: 1.55; background: #fff; }
+header.cover { padding: 3.5rem 2rem 2.5rem; background: #0f172a; color: #fff; }
+header.cover > * { max-width: 960px; margin-left: auto; margin-right: auto; }
+header.cover h1 { font-size: 2.1rem; margin: 0.75rem auto 0.25rem; letter-spacing: -0.01em; }
+header.cover p { margin: 0.2rem auto; color: #cbd5e1; }
+header.cover .muted { color: #94a3b8; }
+.classification { display: block; width: fit-content; padding: 0.2rem 0.7rem; background: #b91c1c;
+  color: #fff !important; font-weight: 700; font-size: 0.75rem; letter-spacing: 0.08em;
+  text-transform: uppercase; border-radius: 4px; }
 main { max-width: 960px; margin: 0 auto; padding: 1rem 2rem 4rem; }
-section { margin: 2.5rem 0; page-break-inside: avoid; }
-h2 { border-bottom: 2px solid #ccc; padding-bottom: 0.25rem; }
-table { width: 100%; border-collapse: collapse; margin: 1rem 0; }
-th, td { border: 1px solid #ccc; padding: 0.5rem; text-align: left; vertical-align: top; }
+section { margin: 2.5rem 0; }
+h2 { font-size: 1.35rem; border-bottom: 2px solid var(--ink); padding-bottom: 0.3rem; }
+h3 { font-size: 1.1rem; }
+h4 { margin: 0 0 0.35rem; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; }
+table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: 0.92rem; }
+th, td { border-bottom: 1px solid var(--line); padding: 0.5rem 0.6rem; text-align: left;
+  vertical-align: top; }
+thead th { background: var(--bg); border-bottom: 2px solid var(--line); font-size: 0.78rem;
+  text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+tbody th { font-weight: 600; width: 11rem; color: var(--muted); }
 thead { display: table-header-group; } /* repeats on each printed page */
 tr { page-break-inside: avoid; }
-.sev-critical { color: #b00020; font-weight: 700; }
-.sev-high { color: #d2691e; font-weight: 700; }
-.sev-medium { color: #b8860b; }
-.sev-low { color: #2a6fa3; }
-.sev-informational { color: #555; }
-.finding { border: 1px solid #ddd; border-radius: 6px; padding: 1rem; margin: 1rem 0;
-  page-break-inside: avoid; }
-.finding h3 { margin-top: 0; }
-.muted { color: #666; font-size: 0.9em; }
-.evidence { background: #f6f6f6; border-left: 4px solid #999; padding: 0.75rem;
-  white-space: pre-wrap; font-family: ui-monospace, Consolas, monospace; font-size: 0.85em; }
-footer.page-footer { text-align: center; color: #888; font-size: 0.8em; padding: 1rem; }
+.sev-critical { color: var(--crit); font-weight: 700; }
+.sev-high { color: var(--high); font-weight: 700; }
+.sev-medium { color: var(--med); font-weight: 700; }
+.sev-low { color: var(--low); font-weight: 600; }
+.sev-informational { color: var(--info); }
+.badge { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; color: #fff;
+  font-size: 0.7rem; font-weight: 700; letter-spacing: 0.04em; vertical-align: middle; }
+.badge.sev-critical { background: var(--crit); color: #fff; }
+.badge.sev-high { background: var(--high); color: #fff; }
+.badge.sev-medium { background: var(--med); color: #fff; }
+.badge.sev-low { background: var(--low); color: #fff; }
+.badge.sev-informational { background: var(--info); color: #fff; }
+.sevbar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--line);
+  margin: 0.75rem 0; }
+.sevbar span { display: block; height: 100%; }
+.sevbar .b-critical { background: var(--crit); } .sevbar .b-high { background: var(--high); }
+.sevbar .b-medium { background: var(--med); } .sevbar .b-low { background: var(--low); }
+.sevbar .b-informational { background: var(--info); }
+.tiles { display: flex; gap: 0.6rem; flex-wrap: wrap; margin: 1rem 0; }
+.tile { flex: 1 1 120px; border: 1px solid var(--line); border-radius: 8px; padding: 0.6rem 0.8rem;
+  border-top: 4px solid var(--info); }
+.tile b { display: block; font-size: 1.6rem; line-height: 1.1; }
+.tile span { font-size: 0.75rem; color: var(--muted); text-transform: uppercase;
+  letter-spacing: 0.05em; }
+.tile.t-critical { border-top-color: var(--crit); } .tile.t-high { border-top-color: var(--high); }
+.tile.t-medium { border-top-color: var(--med); } .tile.t-low { border-top-color: var(--low); }
+.finding { border: 1px solid var(--line); border-left: 5px solid var(--info); border-radius: 8px;
+  padding: 1rem 1.25rem; margin: 1.25rem 0; }
+.finding.f-critical { border-left-color: var(--crit); } .finding.f-high { border-left-color: var(--high); }
+.finding.f-medium { border-left-color: var(--med); } .finding.f-low { border-left-color: var(--low); }
+.finding h3 { margin: 0 0 0.3rem; }
+.meta { color: var(--muted); font-size: 0.82rem; margin: 0 0 0.75rem; }
+.blk { margin: 0.8rem 0; padding: 0.6rem 0.9rem; border-radius: 6px; background: var(--bg);
+  border-left: 4px solid var(--line); }
+.blk p { margin: 0.3rem 0; } .blk ul, .blk ol { margin: 0.3rem 0; padding-left: 1.2rem; }
+.blk-issue { border-left-color: var(--low); } .blk-issue h4 { color: var(--low); }
+.blk-evidence { border-left-color: #475569; } .blk-evidence h4 { color: #475569; }
+.blk-solution { border-left-color: var(--ok); background: #f0fdf4; } .blk-solution h4 { color: var(--ok); }
+.blk-ref { background: transparent; border-left-color: var(--line); font-size: 0.85rem; }
+.blk-ref h4 { color: var(--muted); }
+.muted { color: var(--muted); font-size: 0.9em; }
+.evidence, .code { background: #0f172a; color: #e2e8f0; border-radius: 6px; padding: 0.7rem 0.9rem;
+  white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, Consolas, monospace;
+  font-size: 0.82em; margin: 0.4rem 0; display: block; }
+code { font-family: ui-monospace, Consolas, monospace; font-size: 0.88em; background: #eef2f6;
+  padding: 0 0.25rem; border-radius: 3px; }
+.toc ol { columns: 2; padding-left: 1.2rem; } .toc a { color: var(--ink); }
+.idx td:first-child { white-space: nowrap; }
+footer.page-footer { text-align: center; color: #94a3b8; font-size: 0.8em; padding: 1.5rem;
+  border-top: 1px solid var(--line); }
 @media print {
   @page { margin: 2cm; }
+  header.cover { background: #fff; color: #000; border-bottom: 4px solid #000; }
+  header.cover p { color: #333; }
   a { color: inherit; text-decoration: none; }
   .finding { break-inside: avoid; }
-  section { break-inside: avoid-page; }
+  .toc { display: none; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 """
 
@@ -67,6 +120,26 @@ def _sev_class(sev: str) -> str:
 
 def _fmt(dt: object) -> str:
     return _e(str(dt)) if dt else "—"
+
+
+def blk(kind: str, title: str, inner: str) -> str:
+    """One labelled report block: kind is issue | evidence | solution | ref."""
+    return f'<div class="blk blk-{kind}"><h4>{_e(title)}</h4>{inner}</div>'
+
+
+def sev_bar(counts: dict[str, int], order: list[str]) -> str:
+    total = sum(counts.get(k, 0) for k in order) or 1
+    segs = "".join(
+        f'<span class="b-{k}" style="width:{counts.get(k, 0) * 100 / total:.2f}%" '
+        f'title="{k.title()}: {counts.get(k, 0)}"></span>'
+        for k in order
+        if counts.get(k, 0)
+    )
+    tiles = "".join(
+        f'<div class="tile t-{k}"><b>{counts.get(k, 0)}</b><span>{k.title()}</span></div>'
+        for k in order
+    )
+    return f'<div class="tiles">{tiles}</div><div class="sevbar" aria-hidden="true">{segs}</div>'
 
 
 def _cover(data: ReportData) -> str:
@@ -102,6 +175,7 @@ def _executive_summary(data: ReportData) -> str:
   <p>This assessment identified <strong>{total}</strong> finding(s) meeting the selected
   criteria, of which <strong>{confirmed}</strong> are analyst-confirmed. The table below shows
   the distribution by severity, as reported by the checks that were actually executed.</p>
+  {sev_bar(data.severity_counts, [x.value for x in _SEVERITY_ORDER])}
   <table aria-label="Findings by severity">
     <thead><tr><th scope="col">Severity</th><th scope="col">Count</th></tr></thead>
     <tbody>{rows}</tbody>
@@ -221,41 +295,70 @@ def _finding_html(data: ReportData, f: Finding) -> str:
         f"{f', original rating: {_e(s.original_severity)}' if s.original_severity else ''}</li>"
         for s in f.sources
     )
-    reproduction = ""
-    if f.technical_detail:
-        reproduction = (
-            "<p><strong>Reproduction / technical detail:</strong></p>"
-            f'<div class="evidence">{_e(f.technical_detail)}</div>'
-        )
-    url_line = f"<p><strong>Affected URL/endpoint:</strong> {_e(f.url)}</p>" if f.url else ""
+    url_line = f"<p><strong>Affected:</strong> <code>{_e(f.url)}</code></p>" if f.url else ""
     impact_line = (
         f"<p><strong>Business impact:</strong> {_e(f.business_impact)}</p>"
         if f.business_impact
         else ""
     )
-    refs_block = f"<p><strong>References:</strong></p><ul>{refs}</ul>" if refs else ""
+    issue = blk(
+        "issue",
+        "Issue",
+        f"<p>{_e(f.summary) or '<em>No summary provided.</em>'}</p>{url_line}{impact_line}",
+    )
+    ev_parts = evidence_html
+    if f.technical_detail:
+        ev_parts += f'<div class="evidence">{_e(f.technical_detail)}</div>'
+    if not ev_parts:
+        ev_parts = '<p class="muted">No captured evidence is attached to this finding.</p>'
+    evidence_block = blk("evidence", "Evidence", ev_parts)
+    solution = blk(
+        "solution",
+        "Solution",
+        f"<p>{_e(f.remediation) or '<em>Not yet documented.</em>'}</p>",
+    )
+    ref_inner = cvss_html + f"<p>Standards mapping:</p><ul>{mappings}</ul>"
+    if refs:
+        ref_inner += f"<p>References:</p><ul>{refs}</ul>"
+    if sources:
+        ref_inner += f"<p>Source provenance:</p><ul>{sources}</ul>"
     status_line = (
         f"Confidence: {_e(f.confidence.value)} · "
         f"Analyst status: {_e(f.analyst_status.value)} · "
         f"Module: {_e(module_for(f))} · "
         f"Internal risk score: {breakdown.score}/100 ({_e(breakdown.tier)}) — not CVSS"
     )
+    sev = f.severity.value
     return f"""
-<article class="finding" id="finding-{_e(f.finding_id)}">
-  <h3><span class="{_sev_class(f.severity.value)}">{_e(f.severity.value.upper())}</span>
-  {_e(f.title)}</h3>
-  <p class="muted">{status_line}</p>
-  {url_line}
-  <p>{_e(f.summary) or "<em>No summary provided.</em>"}</p>
-  {reproduction}
-  {evidence_html}
-  {impact_line}
-  <p><strong>Remediation:</strong> {_e(f.remediation) or "Not yet documented."}</p>
-  {cvss_html}
-  <p><strong>Standards mapping:</strong></p><ul>{mappings}</ul>
-  {refs_block}
-  <p><strong>Source provenance:</strong></p><ul>{sources}</ul>
+<article class="finding f-{sev}" id="finding-{_e(f.finding_id)}">
+  <h3><span class="badge sev-{sev}">{_e(sev.upper())}</span> {_e(f.title)}</h3>
+  <p class="meta">{status_line}</p>
+  {issue}
+  {evidence_block}
+  {solution}
+  {blk("ref", "Classification and references", ref_inner)}
 </article>
+"""
+
+
+def _findings_index(data: ReportData) -> str:
+    if not data.findings:
+        return ""
+    rows = "".join(
+        f'<tr><td><span class="badge sev-{f.severity.value}">{_e(f.severity.value.upper())}'
+        f'</span></td><td><a href="#finding-{_e(f.finding_id)}">{_e(f.title)}</a></td>'
+        f"<td>{_e(f.url or '—')}</td></tr>"
+        for f in data.findings
+    )
+    return f"""
+<section aria-labelledby="index-h">
+  <h2 id="index-h">Findings at a glance</h2>
+  <table class="idx" aria-label="Findings index">
+    <thead><tr><th scope="col">Severity</th><th scope="col">Issue</th>
+    <th scope="col">Affected</th></tr></thead>
+    <tbody>{rows}</tbody>
+  </table>
+</section>
 """
 
 
@@ -338,6 +441,7 @@ def render_html(data: ReportData) -> str:
     sections = "".join(
         [
             _executive_summary(data),
+            _findings_index(data),
             _scope_section(data),
             _methodology_section(data),
             _coverage_section(data),

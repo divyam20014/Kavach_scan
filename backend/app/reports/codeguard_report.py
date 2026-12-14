@@ -29,7 +29,7 @@ from app.core.redaction import redact_text
 from app.models.common import AnalystStatus
 from app.models.finding import Finding
 from app.reports.exports import _csv_safe
-from app.reports.html_render import _STYLE
+from app.reports.html_render import _STYLE, blk, sev_bar
 from app.reports.pdf_render import ReportPDF, _ascii_safe, _h2, _p, _table
 from app.storage.errors import StorageError
 from app.storage.repository import StorageRepository
@@ -452,24 +452,29 @@ def _finding_html(rf: ReportFinding, include_code: bool) -> str:
         )
         trace = f"<h4>Data-flow trace (source → sink)</h4><ol class='trace'>{items}</ol>"
     refs = ", ".join([*(f"CWE-{c}" for c in d["cwe"]), *d["owasp"]])
+    sev = _e(str(d["severity"]))
+    issue = blk(
+        "issue",
+        "Issue",
+        f"<p>{_e(d['message'])}</p>"
+        + (f"<p><strong>Impact:</strong> {_e(d['impact'])}</p>" if d["impact"] else ""),
+    )
+    ev = f"<p>Location: <code>{_e(d['path'])}:{_e(str(d['line']))}</code></p>"
+    if include_code and d.get("code"):
+        ev += f"<span class='code'>{_e(d['code'])}</span>"
+    ev += trace
+    evidence = blk("evidence", "Evidence", ev)
+    sol = f"<p>{_e(d['remediation'])}</p>" if d["remediation"] else "<p class='muted'>No remediation guidance recorded for this rule.</p>"
+    if include_code and d.get("secure_example"):
+        sol += f"<span class='code'>{_e(d['secure_example'])}</span>"
+    solution = blk("solution", "Solution", sol)
     return (
-        f"<article class='finding'><h3><span class='sev-{_e(str(d['severity']))}'>{_e(str(d['severity']).upper())}</span> — {_e(d['title'])}</h3>"
-        f"<p class='muted'>{_e(d['rule_id'])} · {_e(d['engine'])} · confidence {_e(str(d['confidence']))} · status {_e(d['status'])}"
-        f" · <code>{_e(d['path'])}:{_e(str(d['line']))}</code></p><p>{_e(d['message'])}</p>"
-        + (f"<span class='code'>{_e(d['code'])}</span>" if include_code and d.get("code") else "")
-        + trace
-        + (f"<p><strong>Impact:</strong> {_e(d['impact'])}</p>" if d["impact"] else "")
-        + (
-            f"<p><strong>Remediation:</strong> {_e(d['remediation'])}</p>"
-            if d["remediation"]
-            else ""
-        )
-        + (
-            f"<span class='code'>{_e(d['secure_example'])}</span>"
-            if include_code and d.get("secure_example")
-            else ""
-        )
-        + (f"<p class='muted'>{_e(refs)}</p>" if refs else "")
+        f"<article class='finding f-{sev}'><h3><span class='badge sev-{sev}'>{sev.upper()}</span> {_e(d['title'])}</h3>"
+        f"<p class='meta'>{_e(d['rule_id'])} · {_e(d['engine'])} · confidence {_e(str(d['confidence']))} · status {_e(d['status'])}</p>"
+        + issue
+        + evidence
+        + solution
+        + (blk("ref", "Classification", f"<p>{_e(refs)}</p>") if refs else "")
         + f"<p class='muted'>fingerprint {_e(str(d['fingerprint'])[:16])}</p></article>"
     )
 
@@ -482,6 +487,7 @@ def render_html(rep: CodeGuardReport) -> str:
         f"<section><h2>Executive summary</h2><div class='banner{' partial' if partial else ''}' role='status'>{_e(headline(rep))}</div>",
         f"<p>The scan found {_e(str(s.get('findings_total', 0)))} issue(s); this report lists {len(rep.findings)} after the selected filters "
         f"({_e(str(rep.excluded['false_positive_or_status']))} excluded by analyst status, {_e(str(rep.excluded['below_severity']))} below the severity threshold).</p>",
+        sev_bar(rep.counts["severity"], list(SEVERITIES)),
         _table_html(["Severity", "Findings"], sev_rows, "Findings by severity"),
         "<p>This report does not claim the repository is secure. It reflects only what the listed engines could determine statically.</p></section>",
     ]

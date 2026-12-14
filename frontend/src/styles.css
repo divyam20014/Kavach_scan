@@ -21,3 +21,64 @@
   top: 8px;
   outline: 3px solid #fab005;
 }
+
+/* ───────── Design system ─────────
+   One neutral surface scale + a single accent. Mantine supplies components; this file
+   only sets the shell, surfaces and the Issue / Evidence / Solution report blocks. */
+:root {
+  --kv-bg: #f4f6fa;
+  --kv-surface: #ffffff;
+  --kv-line: #e3e8ef;
+  --kv-nav: #0f172a;
+  --kv-nav-hover: #1e293b;
+  --kv-nav-text: #cbd5e1;
+  --kv-accent: #4c6ef5;
+}
+body { background: var(--kv-bg); }
+.mantine-AppShell-main { background: var(--kv-bg); }
+
+.app-header { box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04); }
+.kv-brand { color: #fff; font-weight: 700; letter-spacing: -0.01em; text-decoration: none; }
+.kv-mode-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; color: #e2e8f0; background: rgba(148, 163, 184, 0.16);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+.kv-mode-pill i { width: 7px; height: 7px; border-radius: 50%; background: #4ade80; display: inline-block; }
+
+/* Dark sidebar */
+.mantine-AppShell-navbar { background: var(--kv-nav); border-right: 1px solid #1e293b; }
+.kv-nav-label { color: #64748b; letter-spacing: 0.08em; }
+.mantine-AppShell-navbar .mantine-NavLink-root {
+  color: var(--kv-nav-text); border-radius: 8px; margin-bottom: 2px; font-weight: 500;
+}
+.mantine-AppShell-navbar .mantine-NavLink-root:hover { background: var(--kv-nav-hover); color: #fff; }
+.mantine-AppShell-navbar .mantine-NavLink-root[data-active] {
+  background: rgba(76, 110, 245, 0.2); color: #fff; box-shadow: inset 3px 0 0 var(--kv-accent);
+}
+.mantine-AppShell-navbar .mantine-Divider-root { border-color: #1e293b; }
+.mantine-AppShell-navbar .mantine-ActionIcon-root { color: #94a3b8; }
+.mantine-AppShell-navbar .mantine-ActionIcon-root:hover { background: var(--kv-nav-hover); color: #fff; }
+
+/* Cards: flat, quiet, interactive ones lift */
+.mantine-Card-root { background: var(--kv-surface); border-color: var(--kv-line); }
+a .mantine-Card-root, button .mantine-Card-root { transition: transform 0.12s, box-shadow 0.12s, border-color 0.12s; }
+a:hover .mantine-Card-root, button:hover .mantine-Card-root {
+  transform: translateY(-2px); box-shadow: 0 6px 18px rgba(15, 23, 42, 0.08); border-color: #c7d2fe;
+}
+.mantine-Table-th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: #64748b; }
+
+/* Issue / Evidence / Solution blocks (same vocabulary as the exported reports) */
+.kv-block { border-left: 4px solid var(--kv-line) !important; }
+.kv-block-evidence { border-left-color: #475569 !important; }
+.kv-block-solution { border-left-color: #16a34a !important; background: #f0fdf4; }
+
+/* Mode chooser */
+.kv-mode-card { height: 100%; border-top: 4px solid var(--kv-accent); }
+.kv-mode-card.repo { border-top-color: #12b886; }
+.kv-mode-card ul { margin: 8px 0 0; padding-left: 18px; color: #475569; font-size: 14px; }
+.kv-mode-card li { margin: 2px 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  a .mantine-Card-root, button .mantine-Card-root { transition: none; transform: none !important; }
+}

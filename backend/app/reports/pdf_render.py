@@ -97,16 +97,28 @@ def _finding_block(pdf: ReportPDF, data: ReportData, f: Finding) -> None:
         f"Module: {module_for(f)} | Internal risk: {breakdown.score}/100 "
         f"({breakdown.tier}) - not CVSS",
     )
-    pdf.set_font("Helvetica", size=9)
+    def heading(label: str) -> None:
+        pdf.set_font("Helvetica", "B", 9)
+        _p(pdf, label)
+        pdf.set_font("Helvetica", size=9)
+
+    heading("ISSUE")
     if f.url:
         _p(pdf, f"Affected: {f.url}")
-    if f.summary:
-        _p(pdf, f.summary)
-    if f.technical_detail:
-        _p(pdf, f"Technical detail: {f.technical_detail}")
+    _p(pdf, f.summary or "No summary provided.")
     if f.business_impact:
         _p(pdf, f"Business impact: {f.business_impact}")
-    _p(pdf, f"Remediation: {f.remediation or 'Not yet documented.'}")
+    heading("EVIDENCE")
+    evidence = data.evidence_by_finding.get(f.finding_id, [])
+    for ev in evidence:
+        _p(pdf, f"Request: {ev.request_excerpt}")
+        _p(pdf, f"Response: {ev.response_excerpt}")
+    if f.technical_detail:
+        _p(pdf, f.technical_detail)
+    if not evidence and not f.technical_detail:
+        _p(pdf, "No captured evidence is attached to this finding.")
+    heading("SOLUTION")
+    _p(pdf, f.remediation or "Not yet documented.")
     if f.cvss:
         _p(
             pdf,

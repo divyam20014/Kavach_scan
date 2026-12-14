@@ -73,6 +73,17 @@ export function ReportBuilderPage() {
           { label: project.data?.project.name ?? "…", to: `/projects/${projectId}` }, { label: "Reports" }]}
       />
       <Stack gap="md">
+        <Card component="section" aria-label="Report structure" bg="var(--mantine-color-blue-0)">
+          <Text size="sm" fw={600} mb={6}>Every finding in a report is laid out the same way</Text>
+          <Group gap="lg" wrap="wrap">
+            <Text size="sm"><b>1 · Issue</b> — what is wrong, where, and the business impact</Text>
+            <Text size="sm"><b>2 · Evidence</b> — sanitized request/response and technical detail</Text>
+            <Text size="sm"><b>3 · Solution</b> — the remediation to apply</Text>
+          </Group>
+          <Text size="xs" c="dimmed" mt={6}>
+            Findings with no evidence or remediation say so explicitly. Fill gaps on the finding page before generating.
+          </Text>
+        </Card>
         <Card withBorder component="section" aria-labelledby="builder-h">
           <Title order={2} size="h4" id="builder-h" mb="sm">Build a report</Title>
           <Stack gap="sm">

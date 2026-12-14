@@ -42,31 +42,27 @@ type NavSection = { label: string; items: { to: string; label: string; icon: str
 // at all (the chooser itself has nothing to navigate to).
 function navSectionsFor(mode: AppMode): NavSection[] {
   if (mode === "repo") {
-    return [{ label: "Workspace", items: [
-          { to: "/repo-scan", label: "Repository Scan", icon: "repo" },
-          { to: "/codeguard", label: "CodeGuard", icon: "findings", end: true },
-          { to: "/codeguard/rules", label: "CodeGuard rules", icon: "audit" },
-        ],
+    return [
+      { label: "Scan", items: [{ to: "/repo-scan", label: "Repository Scan", icon: "repo" }] },
+      {
+        label: "Results",
+        items: [{ to: "/codeguard", label: "CodeGuard", icon: "findings", end: true }],
       },
+      { label: "Configure", items: [{ to: "/codeguard/rules", label: "CodeGuard rules", icon: "audit" }] },
     ];
   }
   if (mode === "vapt") {
     return [
+      { label: "Overview", items: [{ to: "/", label: "Dashboard", icon: "dashboard", end: true }] },
       {
-        label: "Workspace",
+        label: "Assess",
         items: [
-          { to: "/", label: "Dashboard", icon: "dashboard", end: true },
           { to: "/projects", label: "Projects", icon: "projects" },
-        ],
-      },
-      {
-        label: "Records",
-        items: [
-          { to: "/findings", label: "Findings", icon: "findings" },
-          { to: "/assets", label: "Assets", icon: "assets" },
           { to: "/scans", label: "Scans", icon: "scans" },
+          { to: "/assets", label: "Assets", icon: "assets" },
         ],
       },
+      { label: "Results", items: [{ to: "/findings", label: "Findings", icon: "findings" }] },
       {
         label: "System",
         items: [
@@ -183,16 +179,22 @@ export function AppLayout() {
                 />
                 <path d="m9 12 2 2 4-4" stroke="white" strokeWidth="1.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
-              <Title order={2} size="h4" c="white" visibleFrom="xs">
+              <Title order={2} size="h4" c="white" visibleFrom="xs" className="kv-brand">
                 VAPT Workbench
               </Title>
             </Group>
           </Group>
           <Group gap="md" wrap="nowrap">
             {mode !== "" && (
+              <span className="kv-mode-pill" aria-hidden="true">
+                <i />
+                {mode === "repo" ? "Repository Scan" : "VAPT Scan"}
+              </span>
+            )}
+            {mode !== "" && (
               <Button
-                variant="subtle"
-                color="gray.3"
+                variant="light"
+                color="gray"
                 size="xs"
                 onClick={() => {
                   setMode("");
@@ -221,7 +223,7 @@ export function AppLayout() {
             <div key={section.label} role="group" aria-label={section.label}>
               {i > 0 && <Divider my="sm" />}
               {showLabels && (
-                <Text size="xs" fw={600} c="dimmed" tt="uppercase" px="sm" mb={4}>
+                <Text size="xs" fw={700} className="kv-nav-label" tt="uppercase" px="sm" mb={4}>
                   {section.label}
                 </Text>
               )}

@@ -7,6 +7,7 @@ interface ModeOption {
   title: string;
   description: string;
   to: string;
+  points: string[];
 }
 
 const OPTIONS: ModeOption[] = [
@@ -16,12 +17,14 @@ const OPTIONS: ModeOption[] = [
     description:
       "Projects, authorization and scope, web application / attack surface / API security scanning, findings, reports.",
     to: "/",
+    points: ["Authorization and scope guardrails", "Web, attack-surface and API checks", "Findings with evidence and fixes", "HTML / PDF / JSON reports"],
   },
   {
     mode: "repo",
     title: "Repository Scan",
     description: "Scan a local repository or a git URL for code, secret and dependency issues. No scope or authorization setup needed.",
     to: "/repo-scan",
+    points: ["Local folder or git URL", "Code, secret and dependency issues", "Data-flow traces and fix guidance", "SARIF, HTML and PDF reports"],
   },
 ];
 
@@ -50,13 +53,18 @@ export function ModeSelectPage() {
       <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="lg" maw={720} w="100%">
         {OPTIONS.map((option) => (
           <UnstyledButton key={option.mode} onClick={() => choose(option)} aria-label={option.title}>
-            <Card withBorder p="xl" h="100%">
+            <Card withBorder p="xl" h="100%" className={`kv-mode-card ${option.mode}`}>
               <Title order={2} size="h3" mb="xs">
                 {option.title}
               </Title>
               <Text size="sm" c="dimmed">
                 {option.description}
               </Text>
+              <ul>
+                {option.points.map((pt) => (
+                  <li key={pt}>{pt}</li>
+                ))}
+              </ul>
             </Card>
           </UnstyledButton>
         ))}

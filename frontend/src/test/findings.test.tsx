@@ -182,11 +182,13 @@ describe("Finding detail page", () => {
     expect((window as unknown as { __pwned?: boolean }).__pwned).toBeUndefined();
   });
 
-  it("does not show an Evidence section when the finding has no evidence_ids", async () => {
+  it("shows an explicit empty Evidence block when the finding has no evidence_ids", async () => {
     detailApi();
     renderAt(`/projects/${PID}/findings/${FID}`);
     await screen.findByRole("heading", { name: "Reflected XSS in search" });
-    expect(screen.queryByRole("heading", { name: "Evidence" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Evidence" })).toBeInTheDocument();
+    expect(screen.getByText(/No captured request\/response evidence/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Solution" })).toBeInTheDocument();
   });
 
   it("fetches and shows sanitized evidence excerpts when the finding references evidence", async () => {

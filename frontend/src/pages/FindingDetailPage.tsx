@@ -48,7 +48,7 @@ function RiskBadge({ tier, score }: { tier: string; score: number }) {
 function EvidenceCard({ projectId, findingId }: { projectId: string; findingId: string }) {
   const query = useFindingEvidence(projectId, findingId);
   return (
-    <Card withBorder component="section" aria-labelledby="evidence-h">
+    <Card withBorder component="section" aria-labelledby="evidence-h" className="kv-block kv-block-evidence">
       <Title order={3} size="h5" id="evidence-h" mb="xs">Evidence</Title>
       <Text size="xs" c="dimmed" mb="sm">
         Sanitized excerpts captured at scan time — secrets, cookies and tokens are redacted before storage.
@@ -195,7 +195,8 @@ function FindingDetailBody({
             </List>
           </Alert>
         )}
-        {f.summary && <Text size="sm" mb="sm">{f.summary}</Text>}
+        <Text size="xs" fw={700} c="blue.7" tt="uppercase" style={{ letterSpacing: "0.06em" }} mb={4}>Issue</Text>
+        {f.summary ? <Text size="sm" mb="sm">{f.summary}</Text> : <Text size="sm" c="dimmed" mb="sm">No summary was provided for this finding.</Text>}
         {f.url && <Text size="sm" c="dimmed" mb="sm" style={{ wordBreak: "break-all" }}>{f.url}{f.parameter ? ` · ${f.parameter}` : ""}</Text>}
         {f.technical_detail && (
           <Card withBorder bg="var(--mantine-color-gray-0)" mb="sm">
@@ -209,7 +210,26 @@ function FindingDetailBody({
         )}
       </Card>
 
-      {f.evidence_ids.length > 0 && <EvidenceCard projectId={projectId} findingId={findingId} />}
+      {f.evidence_ids.length > 0 ? (
+        <EvidenceCard projectId={projectId} findingId={findingId} />
+      ) : (
+        <Card component="section" aria-labelledby="evidence-empty-h" className="kv-block kv-block-evidence">
+          <Title order={3} size="h5" id="evidence-empty-h" mb={4}>Evidence</Title>
+          <Text size="sm" c="dimmed">No captured request/response evidence is attached to this finding.</Text>
+        </Card>
+      )}
+
+      <Card component="section" aria-labelledby="solution-h" className="kv-block kv-block-solution">
+        <Title order={3} size="h5" id="solution-h" mb={4}>Solution</Title>
+        {f.remediation ? (
+          <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{f.remediation}</Text>
+        ) : (
+          <Text size="sm" c="dimmed">No remediation guidance is recorded yet — add it under Analyst triage below; it appears in reports.</Text>
+        )}
+        {f.business_impact && (
+          <Text size="sm" mt="xs"><b>Business impact:</b> {f.business_impact}</Text>
+        )}
+      </Card>
 
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
         <Card withBorder component="section" aria-labelledby="triage-h">
