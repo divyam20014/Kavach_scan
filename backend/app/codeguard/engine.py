@@ -29,6 +29,7 @@ from app.codeguard import (
     memsafety,
     nestdto,
     secrets,
+    suppressions,
     taint_lexical,
     taint_python,
 )
@@ -337,6 +338,10 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
     endpoints = ctx.api[0] if ctx.api else []
     cor = correlate.correlate(raw, endpoints, ctx.all_files())
     res.findings, res.suppressed, res.duplicates_merged = cor.findings, cor.suppressed, cor.duplicates_merged
+    sup = suppressions.load(root)
+    res.findings, file_supp, stale = suppressions.apply(res.findings, sup)
+    res.suppressed = [*res.suppressed, *file_supp]
+    sup_warnings = [*sup.warnings, *stale]
     res.endpoints = endpoints
     res.secret_fingerprints = ctx.secret_fps
     res.flows = ctx.data_result.flows if ctx.data_result else []
@@ -370,7 +375,7 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
             log.warning("codeguard sbom failed: %s", res.sbom_error)
     res.versions = {"engine": ENGINE_VERSION, "rule_catalog": CATALOG_VERSION,
                     "rules": {r.id: r.version for r in ctx.rules}, "engines": list(engines)}
-    if inv.warnings:
+    if inv.warnings or sup_warnings:
         for st in res.statuses[:1]:
-            st.warnings.extend(inv.warnings)
+            st.warnings.extend([*inv.warnings, *sup_warnings])
     return res
