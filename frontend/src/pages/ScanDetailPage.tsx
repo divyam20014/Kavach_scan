@@ -22,6 +22,16 @@ import { RepoScanSummaryPanel, WebCoverageTab, WebFindingsTab, WebPagesTab, WebS
 import { SurfaceChangesTab, SurfaceCoverageTab, SurfaceFindingsTab, SurfaceHostsTab, SurfaceOriginsTab, SurfaceSummaryPanel } from "./SurfaceResultTabs";
 import { ApiCoverageTab, ApiFindingsTab, ApiSummaryPanel } from "./ApiResultTabs";
 
+/** Colour tone for the hero's left edge: running = blue, clean finish = green,
+ * finished-with-caveats = amber, failed/blocked = red. Purely presentational. */
+function tone(state: string, live: boolean): "running" | "ok" | "warn" | "bad" | "idle" {
+  if (live) return "running";
+  if (state === "completed") return "ok";
+  if (state === "completed_with_warnings" || state === "cancelled" || state === "interrupted") return "warn";
+  if (state === "failed" || state === "blocked_scope" || state === "expired_authorization") return "bad";
+  return "idle";
+}
+
 const RETRYABLE = new Set(["failed", "interrupted", "cancelled", "expired_authorization", "blocked_scope", "completed_with_warnings"]);
 
 export function ScanDetailPage() {
@@ -92,20 +102,28 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
         }
       />
       <Stack gap="md">
-        <Card withBorder>
-          <Group gap="md" wrap="wrap">
-            <ScanStateLabel state={scan.state} />
-            {live && <Badge variant="dot" color="blue">Live: refreshing every 1.5 s</Badge>}
-            <Text size="sm">Stage: <strong>{scan.progress.stage || "—"}</strong></Text>
-            <Text size="sm">Elapsed: {detail.elapsed_seconds === null ? "—" : `${detail.elapsed_seconds}s`}</Text>
-            {scan.retry_of && (
-              <Text size="sm">
-                Retry of{" "}
-                <Anchor component={Link} to={`/projects/${scan.project_id}/scans/${scan.retry_of}`}>
-                  {scan.retry_of.slice(0, 12)}…
-                </Anchor>
-              </Text>
-            )}
+        <Card withBorder className="kv-scan-hero" data-tone={tone(scan.state, live)}>
+          <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
+            <Group gap="md" wrap="wrap">
+              <ScanStateLabel state={scan.state} />
+              {live && <Badge variant="dot" color="blue">Live: refreshing every 1.5 s</Badge>}
+              <Text size="sm">Stage: <strong>{scan.progress.stage || "—"}</strong></Text>
+              <Text size="sm">Elapsed: {detail.elapsed_seconds === null ? "—" : `${detail.elapsed_seconds}s`}</Text>
+              {scan.retry_of && (
+                <Text size="sm">
+                  Retry of{" "}
+                  <Anchor component={Link} to={`/projects/${scan.project_id}/scans/${scan.retry_of}`}>
+                    {scan.retry_of.slice(0, 12)}…
+                  </Anchor>
+                </Text>
+              )}
+            </Group>
+            <Group gap="sm" wrap="wrap" aria-label="Job statistics">
+              <div className="kv-stat"><b>{scan.authorized_targets.length}</b><span>Targets</span></div>
+              <div className="kv-stat"><b>{scan.warnings.length}</b><span>Warnings</span></div>
+              <div className="kv-stat"><b>{scan.errors.length}</b><span>Errors</span></div>
+              <div className="kv-stat"><b>{scan.progress.percent === null ? "—" : `${scan.progress.percent}%`}</b><span>Progress</span></div>
+            </Group>
           </Group>
           {scan.progress.percent !== null ? (
             <Progress value={scan.progress.percent} mt="sm" aria-label={`Progress ${scan.progress.percent}%`} />
@@ -121,6 +139,11 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
               Result: {scan.final_reason}
             </Text>
           )}
+          {resultsReady && hasResults && (
+            <Text size="xs" c="dimmed" mt="xs">
+              Results are ready — open the Findings tab{isCodeGuard ? ", or Report to export" : ""}.
+            </Text>
+          )}
         </Card>
 
         {scan.errors.length > 0 && (
@@ -133,7 +156,7 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
             {scan.warnings.slice(-5).map((w) => <Text size="sm" key={w}>! {w}</Text>)}
           </Alert>
         )}
-        <Tabs defaultValue="summary" keepMounted={false}>
+        <Tabs defaultValue="summary" keepMounted={false} className="kv-tabs-scroll">
           <Tabs.List aria-label="Job detail sections">
             <Tabs.Tab value="summary">Summary</Tabs.Tab>
             {isWeb && <Tabs.Tab value="pages">Pages / endpoints</Tabs.Tab>}

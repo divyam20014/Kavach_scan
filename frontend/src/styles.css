@@ -82,3 +82,19 @@ a:hover .mantine-Card-root, button:hover .mantine-Card-root {
 @media (prefers-reduced-motion: reduce) {
   a .mantine-Card-root, button .mantine-Card-root { transition: none; transform: none !important; }
 }
+
+/* Wizard: sticky guidance + action bar */
+.kv-wizard-help { position: sticky; top: 72px; background: #eef2ff; border-color: #c7d2fe; }
+.kv-wizard-actions { position: sticky; bottom: 0; background: linear-gradient(to top, #fff 75%, rgba(255,255,255,0)); padding-top: 12px; padding-bottom: 4px; }
+
+/* Scan detail */
+.kv-scan-hero { border-left: 6px solid #94a3b8 !important; }
+.kv-scan-hero[data-tone="running"] { border-left-color: #4c6ef5 !important; }
+.kv-scan-hero[data-tone="ok"] { border-left-color: #16a34a !important; }
+.kv-scan-hero[data-tone="warn"] { border-left-color: #f59f00 !important; }
+.kv-scan-hero[data-tone="bad"] { border-left-color: #e03131 !important; }
+.kv-stat { padding: 8px 14px; border: 1px solid var(--kv-line); border-radius: 8px; background: #fff; min-width: 110px; }
+.kv-stat b { display: block; font-size: 20px; line-height: 1.2; }
+.kv-stat span { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; }
+.kv-tabs-scroll .mantine-Tabs-list { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+.kv-tabs-scroll .mantine-Tabs-tab { white-space: nowrap; }

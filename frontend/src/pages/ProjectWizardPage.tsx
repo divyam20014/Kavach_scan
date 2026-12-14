@@ -6,6 +6,7 @@ import {
   Checkbox,
   Group,
   NumberInput,
+  Progress,
   SegmentedControl,
   Stack,
   Stepper,
@@ -251,6 +252,18 @@ function EditWizard({ projectId }: { projectId: string }) {
 
 const STEPS = ["Project", "Authorization", "Scope", "Modules & limits", "Review"];
 
+// Short, plain-language help shown beside each step (wording kept distinct from the
+// validation messages so the two never read as duplicates).
+const STEP_HELP: { blurb: string; tips: string[] }[] = [
+  { blurb: "Who this engagement is for.", tips: ["Use the client's name as it appears in the contract.", "Labels make projects easy to filter later (e.g. q4, external)."] },
+  { blurb: "Written permission to test, and the dates it covers.", tips: ["Scans are refused outside the window you enter here.", "Quote the ticket or contract number in Reference."] },
+  { blurb: "Exactly which hosts, ports and paths may be touched.", tips: ["One target per line: hostnames, wildcards or CIDR ranges.", "Exclusions always win over inclusions.", "Run the check once; it must come back clean to continue."] },
+  { blurb: "Which scanners may run, and how hard they may push.", tips: ["Defaults are deliberately gentle; raise them only if the target owner agreed.", "Active injection probes are off unless you switch them on."] },
+  { blurb: "One last look before anything is saved.", tips: ["Use Back to change anything.", "Nothing is scanned until you start a scan from the project page."] },
+];
+
+const STEP_DESC = ["Name & client", "Permission", "Targets", "Scanners & limits", "Confirm"];
+
 export function ProjectWizard({ existing }: { existing?: Project }) {
   const navigate = useNavigate();
   const initial = useMemo(() => (existing ? fromProject(existing) : EMPTY), [existing]);
@@ -351,6 +364,8 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
     }
   };
 
+  const help = STEP_HELP[active] ?? STEP_HELP[0]!;
+
   const fieldError = (k: keyof WizardValues, ...serverKeys: string[]) =>
     errors[k] ?? serverKeys.map((s) => serverFieldErrors[s]).find(Boolean);
 
@@ -365,10 +380,16 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
           { label: existing ? "Edit" : "New" },
         ]}
       />
-      <Card withBorder>
+      <Group align="flex-start" gap="lg" wrap="nowrap" className="kv-wizard">
+      <Card withBorder style={{ flex: 1, minWidth: 0 }}>
+        <Group justify="space-between" mb="xs">
+          <Badge variant="light" size="lg">Step {active + 1} of {STEPS.length}</Badge>
+          <Text size="sm" c="dimmed">{help.blurb}</Text>
+        </Group>
+        <Progress value={((active + 1) / STEPS.length) * 100} size="xs" mb="md" aria-hidden="true" />
         <Stepper active={active} onStepClick={(s) => s < active && setActive(s)} size="sm" mb="lg" allowNextStepsSelect={false}>
-          {STEPS.map((label) => (
-            <Stepper.Step key={label} label={label} />
+          {STEPS.map((label, i) => (
+            <Stepper.Step key={label} label={label} description={STEP_DESC[i]} />
           ))}
         </Stepper>
 
@@ -624,7 +645,7 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
 
           {saveError && <ErrorAlert error={saveError} title="Could not save the project" />}
 
-          <Group justify="space-between" mt="xl">
+          <Group justify="space-between" mt="xl" className="kv-wizard-actions">
             <Button variant="default" onClick={() => (active === 0 ? navigate(-1) : setActive(active - 1))}>
               {active === 0 ? "Cancel" : "Back"}
             </Button>
@@ -638,6 +659,17 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
           </Group>
         </form>
       </Card>
+      <Card visibleFrom="md" w={280} className="kv-wizard-help" component="aside" aria-label="Step guidance">
+        <Text size="xs" fw={700} tt="uppercase" c="blue.7" mb={6} style={{ letterSpacing: "0.06em" }}>
+          {STEPS[active]}
+        </Text>
+        <Stack gap={8}>
+          {help.tips.map((t) => (
+            <Text size="sm" key={t}>• {t}</Text>
+          ))}
+        </Stack>
+      </Card>
+      </Group>
     </>
   );
 }
