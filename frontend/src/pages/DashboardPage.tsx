@@ -29,7 +29,7 @@ export function DashboardPage() {
   return (
     <>
       <PageHeader
-        title="Overview"
+        title="Dashboard"
         description="Security posture across all projects. Every number is counted from stored records, never estimated."
         actions={
           <>
