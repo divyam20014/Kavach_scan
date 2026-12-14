@@ -34,6 +34,7 @@ class CodeGuardReportRequest(StrictModel):
     min_severity: Literal["critical", "high", "medium", "low", "informational"] = "informational"
     statuses: list[AnalystStatus] | None = None
     include_code: bool = True
+    group_repeated: bool = True
     formats: list[ReportFormat] = Field(
         default=["html", "pdf", "json", "csv"], min_length=1, max_length=4
     )
@@ -45,6 +46,7 @@ class CodeGuardReportRequest(StrictModel):
             min_severity=self.min_severity,
             statuses={s.value for s in self.statuses} if self.statuses else None,
             include_code=self.include_code,
+            group_repeated=self.group_repeated,
         )
 
 

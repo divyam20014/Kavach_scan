@@ -58,6 +58,8 @@ class ReportOptions:
     min_severity: str = "informational"  # include this severity and worse
     statuses: set[str] | None = None  # None = every status except false_positive
     include_code: bool = True
+    group_repeated: bool = True  # HTML/PDF only: fold repeats of one rule into a single entry with a location table
+    group_min: int = 4
 
 
 @dataclass
@@ -254,6 +256,42 @@ def build_report(
 
 
 # ------------------------------------------------------------------ shared wording
+
+
+@dataclass
+class FindingGroup:
+    """Findings of one rule and severity that differ only by location (153 `GET /x/{id}` without an ownership check)."""
+
+    lead: ReportFinding
+    members: list[ReportFinding]
+
+
+def group_findings(findings: list[ReportFinding], min_size: int = 4) -> list[ReportFinding | FindingGroup]:
+    """Fold repeats of one rule into a group, keeping first-seen order.
+
+    Only findings with a short trace (at most two steps) are grouped: a data-flow finding's path is its evidence, so
+    injection-style findings always stay individual. JSON and CSV never group; they are the complete record."""
+    buckets: dict[tuple[str, str, str, str], list[ReportFinding]] = {}
+    for rf in findings:
+        e = rf.evidence
+        if len(e.get("trace") or []) <= 2:
+            buckets.setdefault((e.get("rule_id", ""), e.get("severity", ""), e.get("engine", ""), e.get("title", "")), []).append(rf)
+    big = {k for k, v in buckets.items() if len(v) >= max(2, min_size)}
+    out: list[ReportFinding | FindingGroup] = []
+    done: set[tuple[str, str, str, str]] = set()
+    for rf in findings:
+        e = rf.evidence
+        key = (e.get("rule_id", ""), e.get("severity", ""), e.get("engine", ""), e.get("title", ""))
+        if key not in big:
+            out.append(rf)
+        elif key not in done:
+            done.add(key)
+            out.append(FindingGroup(rf, buckets[key]))
+    return out
+
+
+def _entries(rep: CodeGuardReport) -> list[ReportFinding | FindingGroup]:
+    return group_findings(rep.findings, rep.options.group_min) if rep.options.group_repeated else list(rep.findings)
 
 
 def headline(rep: CodeGuardReport) -> str:
@@ -479,6 +517,44 @@ def _finding_html(rf: ReportFinding, include_code: bool) -> str:
     )
 
 
+def _grouping_note(rep: CodeGuardReport) -> str:
+    n = len(_entries(rep))
+    if n == len(rep.findings):
+        return ""
+    return (f"<p class='muted'>{len(rep.findings)} findings are shown as {n} entries: repeats of one rule are grouped with a "
+            f"location table. The JSON and CSV exports list every finding.</p>")
+
+
+def _group_html(g: FindingGroup, include_code: bool) -> str:
+    d = _finding_dict(g.lead, include_code)
+    sev = _e(str(d["severity"]))
+    refs = ", ".join([*(f"CWE-{c}" for c in d["cwe"]), *d["owasp"]])
+    rows = [
+        [f"{_finding_dict(m, False)['path']}:{_finding_dict(m, False)['line']}", _r(m.evidence.get("message", ""), 220), m.status]
+        for m in g.members
+    ]
+    body = blk(
+        "issue",
+        "Issue",
+        f"<p>{_e(d['explanation'] or d['message'])}</p>"
+        + (f"<p><strong>Impact:</strong> {_e(d['impact'])}</p>" if d["impact"] else ""),
+    )
+    body += blk("evidence", f"Locations ({len(g.members)})", _table_html(["Location", "Detail", "Status"], rows, "Grouped locations"))
+    sol = f"<p>{_e(d['remediation'])}</p>" if d["remediation"] else ""
+    if include_code and d.get("secure_example"):
+        sol += f"<span class='code'>{_e(d['secure_example'])}</span>"
+    if sol:
+        body += blk("solution", "Solution", sol)
+    if refs:
+        body += blk("ref", "Classification", f"<p>{_e(refs)}</p>")
+    return (
+        f"<article class='finding f-{sev}'><h3><span class='badge sev-{sev}'>{sev.upper()}</span> {_e(d['title'])} "
+        f"<span class='muted'>(&times;{len(g.members)})</span></h3>"
+        f"<p class='meta'>{_e(d['rule_id'])} · {_e(d['engine'])} · {len(g.members)} locations grouped; "
+        f"every one is listed in the JSON and CSV exports</p>{body}</article>"
+    )
+
+
 def render_html(rep: CodeGuardReport) -> str:
     s = rep.summary
     partial = not rep.complete
@@ -521,7 +597,11 @@ def render_html(rep: CodeGuardReport) -> str:
     parts.append(
         "<section><h2>Findings</h2>"
         + (
-            "".join(_finding_html(f, rep.options.include_code) for f in rep.findings)
+            _grouping_note(rep)
+            + "".join(
+                _group_html(f, rep.options.include_code) if isinstance(f, FindingGroup) else _finding_html(f, rep.options.include_code)
+                for f in _entries(rep)
+            )
             or "<p>No findings match the selected filters.</p>"
         )
         + "</section>"
@@ -706,7 +786,25 @@ def render_pdf(rep: CodeGuardReport) -> bytes:
     _h2(pdf, "Findings")
     if not rep.findings:
         _p(pdf, "No findings match the selected filters.")
-    for rf in rep.findings:
+    for entry in _entries(rep):
+        if isinstance(entry, FindingGroup):
+            g = _finding_dict(entry.lead, False)
+            pdf.set_font("Helvetica", "B", 10)
+            pdf.multi_cell(
+                0, 5.5, _ascii_safe(f"[{str(g['severity']).upper()}] {g['title']} (x{len(entry.members)})"),
+                new_x=XPos.LMARGIN, new_y=YPos.NEXT,
+            )
+            pdf.set_font("Helvetica", size=9)
+            _p(pdf, f"{g['rule_id']} | {g['engine']} | {len(entry.members)} locations grouped (all listed in the JSON/CSV exports)")
+            _p(pdf, g["explanation"] or g["message"])
+            for m in entry.members:
+                md = _finding_dict(m, False)
+                _p(pdf, f"  - {md['path']}:{md['line']} [{m.status}]")
+            if g["remediation"]:
+                _p(pdf, f"Remediation: {g['remediation']}")
+            pdf.ln(2)
+            continue
+        rf = entry
         d = _finding_dict(rf, rep.options.include_code)
         pdf.set_font("Helvetica", "B", 10)
         pdf.multi_cell(
