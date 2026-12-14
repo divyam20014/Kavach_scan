@@ -20,7 +20,7 @@ MAX_TOTAL_BYTES = 400_000_000
 SKIP_DIRS = frozenset({
     ".git", "node_modules", "__pycache__", ".venv", "venv", "env", "dist", "build", ".tox",
     ".mypy_cache", ".pytest_cache", "vendor", "bower_components", ".next", "target", "bin", "obj",
-    ".gradle", ".idea", ".vscode", "site-packages", "coverage", ".nuxt", "Pods", "Carthage", ".build", "DerivedData",
+    ".gradle", ".idea", ".vscode", ".claude", ".cursor", ".windsurf", "site-packages", "coverage", ".nuxt", "Pods", "Carthage", ".build", "DerivedData",
 })
 
 EXT_LANG = {

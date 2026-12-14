@@ -41,6 +41,25 @@ def _sev_up(sev: str) -> str:
     return SEVERITIES[max(0, i - 1)]
 
 
+# Test, e2e and fixture code holds throwaway credentials and keys. They are still reported (a real secret can be pasted into a
+# test), but capped at "low" and tagged so a reviewer can filter them out of the headline numbers.
+_FIXTURE_PATH = re.compile(
+    r"(?i)(?:^|/)(?:tests?|spec|specs|__tests__|__mocks__|fixtures?|e2e|cypress|testdata)(?:/|$)|(?:^|/)test_\w+\.py$|"
+    r"(?:^|/)conftest\.py$|\.(?:spec|test)\.[cm]?[jt]sx?$|_test\.(?:go|py)$")
+_FIXTURE_ENGINES = frozenset({"secrets", "git_history", "sensitive_data"})
+_FIXTURE_RULES = frozenset({"CG-CRYPTO-010"})  # hard-coded cryptographic key
+
+
+def _mark_fixtures(findings: list[EngineFinding]) -> None:
+    for f in findings:
+        if not (f.engine in _FIXTURE_ENGINES or f.rule_id in _FIXTURE_RULES) or not _FIXTURE_PATH.search(f.path):
+            continue
+        f.extra["context"] = "test-fixture"
+        if f.severity in SEVERITIES and SEVERITIES.index(f.severity) < SEVERITIES.index("low"):
+            f.extra["severity_basis"] = f"capped at low (was {f.severity}): credential in test/e2e/fixture code"
+            f.severity = "low"
+
+
 def _inline_suppressions(files: list[SourceFile]) -> dict[tuple[str, int], tuple[set[str], str]]:
     out: dict[tuple[str, int], tuple[set[str], str]] = {}
     for sf in files:
@@ -114,6 +133,8 @@ def correlate(findings: list[EngineFinding], endpoints: list[Endpoint], files: l
             fps = [g.fingerprint[:12] for g in group]
             for g in group:
                 g.extra["related"] = ",".join(x for x in fps if x != g.fingerprint[:12])
+    # 6) test/e2e/fixture context
+    _mark_fixtures(merged)
     res.findings = sorted(merged, key=lambda f: (SEVERITIES.index(f.severity) if f.severity in SEVERITIES else 9,
                                                  -_conf_rank(f.confidence), f.path, f.line))
     return res
