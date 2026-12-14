@@ -1,4 +1,4 @@
-import { Alert, Anchor, Button, Checkbox, Group, List, MultiSelect, Select, Stack, Table, Text, TextInput } from "@mantine/core";
+import { Alert, Anchor, Button, Card, Checkbox, Group, List, SimpleGrid, Title, MultiSelect, Select, Stack, Table, Text, TextInput } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
 import { ApiError } from "../api/client";
@@ -50,6 +50,12 @@ export function CodeGuardReportTab({ scan, ready }: { scan: ScanJob; ready: bool
   const excluded = preview ? Object.entries(preview.excluded).filter(([, n]) => n > 0) : [];
   return (
     <Stack gap="md">
+      <Card bg="var(--mantine-color-blue-0)" component="section" aria-label="Report structure">
+        <Text size="sm" fw={600}>Each finding is reported as Issue → Evidence → Solution</Text>
+        <Text size="xs" c="dimmed">What is wrong and its impact, the flagged code and data-flow trace, then the fix with a secure example. Turn off code snippets to share a report without source.</Text>
+      </Card>
+      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md" style={{ alignItems: "start" }}>
+      <Card component="section" aria-labelledby="cg-rep-opts"><Title order={3} size="h5" id="cg-rep-opts" mb="sm">Report options</Title>
       <Stack gap="sm">
         <TextInput label="Title" value={title} onChange={(e) => setTitle(e.currentTarget.value)} error={!title.trim() ? "Title is required" : undefined} />
         <TextInput label="Classification label" value={classification} onChange={(e) => setClassification(e.currentTarget.value)} />
@@ -87,7 +93,11 @@ export function CodeGuardReportTab({ scan, ready }: { scan: ScanJob; ready: bool
           </Button>
         </Group>
       </Stack>
+      </Card>
 
+      <Stack gap="md">
+      <Card component="section" aria-labelledby="cg-rep-prev"><Title order={3} size="h5" id="cg-rep-prev" mb="sm">Preview</Title>
+      {!preview && <Text size="sm" c="dimmed">Choose options and press Preview to see what a report would include.</Text>}
       {preview && (
         <Stack gap="xs" aria-label="Report preview">
           {!preview.complete && (
@@ -104,6 +114,9 @@ export function CodeGuardReportTab({ scan, ready }: { scan: ScanJob; ready: bool
           {preview.notes.length > 0 && <List size="sm">{preview.notes.map((n) => <List.Item key={n}>{n}</List.Item>)}</List>}
         </Stack>
       )}
+      </Card>
+      </Stack>
+      </SimpleGrid>
 
       <Text fw={600}>Reports for this scan</Text>
       <QueryState query={reports} loadingLabel="Loading reports…">

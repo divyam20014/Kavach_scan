@@ -1,4 +1,4 @@
-import { Alert, Badge, Card, Code, Group, List, Select, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Badge, Card, Code, Group, List, Progress, Select, SimpleGrid, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { useState } from "react";
 import { useCodeGuardCompare, useRecords, useScanResult } from "../api/hooks";
 import type {
@@ -35,6 +35,32 @@ function NotReady({ scan }: { scan: ScanJob }) {
   );
 }
 
+const SEV_HEX: Record<string, string> = { critical: "#e03131", high: "#f76707", medium: "#f59f00", low: "#228be6", info: "#868e96" };
+
+/** Severity distribution: one coloured tile per level plus a proportional bar. */
+function SeverityOverview({ counts }: { counts: Record<string, number> }) {
+  const total = SEV_ORDER.reduce((n, k) => n + (counts[k] ?? 0), 0);
+  return (
+    <Stack gap="xs">
+      <SimpleGrid cols={{ base: 3, sm: 5 }} spacing="xs">
+        {SEV_ORDER.map((k) => (
+          <div key={k} className="kv-stat" style={{ borderTop: `4px solid ${SEV_HEX[k]}` }}>
+            <b>{counts[k] ?? 0}</b>
+            <span>{k}</span>
+          </div>
+        ))}
+      </SimpleGrid>
+      {total > 0 && (
+        <Progress.Root size="md" aria-hidden="true">
+          {SEV_ORDER.filter((k) => (counts[k] ?? 0) > 0).map((k) => (
+            <Progress.Section key={k} value={((counts[k] ?? 0) / total) * 100} color={SEV_HEX[k]} />
+          ))}
+        </Progress.Root>
+      )}
+    </Stack>
+  );
+}
+
 const SevBadge = ({ severity }: { severity: string }) => (
   <Badge color={SEV_COLOR[severity] ?? "gray"} variant="light">{severity}</Badge>
 );
@@ -61,10 +87,8 @@ export function CodeGuardSummaryPanel({ scan, ready }: { scan: ScanJob; ready: b
             <Stat label="Re-observed" value={s.findings_reobserved} />
             <Stat label="API endpoints" value={s.endpoints} />
           </SimpleGrid>
+          <SeverityOverview counts={s.findings_by_severity} />
           <Group gap="xs">
-            {SEV_ORDER.filter((k) => (s.findings_by_severity[k] ?? 0) > 0).map((k) => (
-              <Badge key={k} color={SEV_COLOR[k]} variant="light">{k}: {s.findings_by_severity[k]}</Badge>
-            ))}
             <Badge variant="outline">engine {s.engine_version} · rules {s.rule_catalog} · {s.rules_enabled} enabled</Badge>
             {s.duplicates_merged > 0 && <Badge variant="outline">{s.duplicates_merged} duplicate(s) merged</Badge>}
           </Group>
@@ -118,40 +142,55 @@ function CodeBlock({ code, line, label }: { code: string; line?: number; label?:
 
 function EvidenceCard({ f }: { f: CodeGuardEvidence }) {
   return (
-    <Card withBorder component="article" aria-label={`${f.rule_id} ${f.path}:${f.line}`}>
-      <Stack gap="xs">
-        <Group justify="space-between">
+    <Card withBorder component="article" aria-label={`${f.rule_id} ${f.path}:${f.line}`} style={{ borderLeft: `5px solid ${SEV_HEX[f.severity] ?? "#868e96"}` }}>
+      <Stack gap="sm">
+        <Group justify="space-between" align="flex-start" wrap="nowrap">
           <Group gap="xs">
             <SevBadge severity={f.severity} />
-            <Badge variant="outline">{f.confidence}</Badge>
             <Text fw={600}>{f.title}</Text>
           </Group>
-          <Text size="xs" c="dimmed">{f.rule_id} · {f.engine}</Text>
+          <Text size="xs" c="dimmed" ta="right">{f.rule_id} · {f.engine} · <Badge variant="outline" size="xs">{f.confidence}</Badge></Text>
         </Group>
-        <Text size="sm"><Code>{f.path}:{f.line}</Code></Text>
-        <Text size="sm">{f.message}</Text>
-        {f.code && <CodeBlock code={f.code} line={f.line} label="Flagged line" />}
-        {f.trace.length > 0 && (
-          <div>
-            <Text size="sm" fw={600} mb={4}>Data-flow trace (source → sink)</Text>
-            <List type="ordered" size="sm" spacing={4}>
-              {f.trace.map((t, i) => (
-                <List.Item key={i}>
-                  <Badge size="xs" variant="light" mr={6}>{t.kind}</Badge>
-                  <Code>{t.path}:{t.line}</Code> — {t.description}
-                  {t.code && <CodeBlock code={t.code} line={t.line} />}
-                </List.Item>
-              ))}
-            </List>
-          </div>
+
+        <div className="kv-block kv-block-issue" style={{ padding: "8px 12px", background: "#f8fafc" }}>
+          <Text size="xs" fw={700} tt="uppercase" c="blue.7" style={{ letterSpacing: "0.06em" }}>Issue</Text>
+          <Text size="sm">{f.message}</Text>
+          {f.explanation && <Text size="sm" c="dimmed">{f.explanation}</Text>}
+          {f.impact && <Text size="sm"><b>Impact:</b> {f.impact}</Text>}
+        </div>
+
+        <div className="kv-block kv-block-evidence" style={{ padding: "8px 12px", background: "#f8fafc" }}>
+          <Text size="xs" fw={700} tt="uppercase" c="gray.7" style={{ letterSpacing: "0.06em" }}>Evidence</Text>
+          <Text size="sm"><Code>{f.path}:{f.line}</Code></Text>
+          {f.code && <CodeBlock code={f.code} line={f.line} label="Flagged line" />}
+          {f.trace.length > 0 && (
+            <div>
+              <Text size="sm" fw={600} mb={4} mt={4}>Data-flow trace (source → sink)</Text>
+              <List type="ordered" size="sm" spacing={4}>
+                {f.trace.map((t, i) => (
+                  <List.Item key={i}>
+                    <Badge size="xs" variant="light" mr={6}>{t.kind}</Badge>
+                    <Code>{t.path}:{t.line}</Code> — {t.description}
+                    {t.code && <CodeBlock code={t.code} line={t.line} />}
+                  </List.Item>
+                ))}
+              </List>
+            </div>
+          )}
+        </div>
+
+        <div className="kv-block kv-block-solution" style={{ padding: "8px 12px" }}>
+          <Text size="xs" fw={700} tt="uppercase" c="green.8" style={{ letterSpacing: "0.06em" }}>Solution</Text>
+          {f.remediation ? <Text size="sm"><b>Fix:</b> {f.remediation}</Text> : <Text size="sm" c="dimmed">No remediation guidance is recorded for this rule.</Text>}
+          {f.secure_example && <CodeBlock code={f.secure_example} label="Secure example" />}
+        </div>
+
+        {(f.cwe.length > 0 || f.owasp.length > 0) && (
+          <Group gap={4}>
+            {f.cwe.map((c) => <Badge key={`c${c}`} variant="outline" size="sm">CWE-{c}</Badge>)}
+            {f.owasp.map((o) => <Badge key={o} variant="outline" size="sm" color="grape">{o}</Badge>)}
+          </Group>
         )}
-        {f.explanation && <Text size="sm" c="dimmed">{f.explanation}</Text>}
-        {f.impact && <Text size="sm"><b>Impact:</b> {f.impact}</Text>}
-        {f.remediation && <Text size="sm"><b>Fix:</b> {f.remediation}</Text>}
-        {f.secure_example && <CodeBlock code={f.secure_example} label="Secure example" />}
-        <Text size="xs" c="dimmed">
-          {f.cwe.map((c) => `CWE-${c}`).join(", ")}{f.cwe.length > 0 && f.owasp.length > 0 ? " · " : ""}{f.owasp.join(", ")}
-        </Text>
       </Stack>
     </Card>
   );
@@ -161,6 +200,7 @@ export function CodeGuardFindingsTab({ scan, ready }: { scan: ScanJob; ready: bo
   const data = useScanResult<CodeGuardFindingsFile>(scan.project_id, scan.scan_id, "codeguard_findings", ready);
   const [sev, setSev] = useState<string | null>(null);
   const [engine, setEngine] = useState<string | null>(null);
+  const [q, setQ] = useState("");
   if (!ready) return <NotReady scan={scan} />;
   return (
     <QueryState query={data} loadingLabel="Loading findings…">
@@ -168,10 +208,13 @@ export function CodeGuardFindingsTab({ scan, ready }: { scan: ScanJob; ready: bo
         const engines = [...new Set(d.findings.map((f) => f.engine))].sort();
         const rows = d.findings
           .filter((f) => (!sev || f.severity === sev) && (!engine || f.engine === engine))
+          .filter((f) => !q.trim() || `${f.title} ${f.path} ${f.rule_id} ${f.message}`.toLowerCase().includes(q.trim().toLowerCase()))
           .sort((a, b) => SEV_ORDER.indexOf(a.severity) - SEV_ORDER.indexOf(b.severity));
         return (
           <Stack gap="md">
+            <SeverityOverview counts={d.findings.reduce<Record<string, number>>((m, f) => ({ ...m, [f.severity]: (m[f.severity] ?? 0) + 1 }), {})} />
             <Group align="flex-end">
+              <TextInput label="Search" placeholder="Title, file, rule…" value={q} onChange={(e) => setQ(e.currentTarget.value)} />
               <Select label="Severity" clearable data={SEV_ORDER} value={sev} onChange={setSev} />
               <Select label="Engine" clearable data={engines} value={engine} onChange={setEngine} />
               <Text size="sm" c="dimmed">{rows.length} of {d.findings.length} finding(s)</Text>
@@ -248,7 +291,7 @@ export function CodeGuardCoverageTab({ scan, ready }: { scan: ScanJob; ready: bo
               <Table.Thead><Table.Tr><Table.Th>Language</Table.Th><Table.Th>Files</Table.Th><Table.Th>Lines</Table.Th><Table.Th>Share</Table.Th><Table.Th>Frameworks</Table.Th></Table.Tr></Table.Thead>
               <Table.Tbody>
                 {Object.entries(c.languages).map(([k, v]) => (
-                  <Table.Tr key={k}><Table.Td>{k}</Table.Td><Table.Td>{v.files}</Table.Td><Table.Td>{v.lines}</Table.Td><Table.Td>{v.share_pct}%</Table.Td><Table.Td>{v.frameworks.join(", ") || "—"}</Table.Td></Table.Tr>
+                  <Table.Tr key={k}><Table.Td>{k}</Table.Td><Table.Td>{v.files}</Table.Td><Table.Td>{v.lines}</Table.Td><Table.Td style={{ minWidth: 120 }}>{v.share_pct}%<Progress value={v.share_pct} size="xs" mt={2} aria-hidden="true" /></Table.Td><Table.Td>{v.frameworks.join(", ") || "—"}</Table.Td></Table.Tr>
                 ))}
               </Table.Tbody>
             </Table>
