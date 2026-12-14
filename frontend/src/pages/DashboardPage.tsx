@@ -55,7 +55,6 @@ export function DashboardPage() {
 
 function DashboardBody({ data }: { data: DashboardSummary }) {
   const { projects, scans, findings, assets } = data;
-  const criticalHigh = findings.by_severity.critical + findings.by_severity.high;
   return (
     <Stack gap="lg">
       {data.unreadable_records > 0 && (
@@ -70,7 +69,7 @@ function DashboardBody({ data }: { data: DashboardSummary }) {
 
       <section aria-label="Key metrics">
         <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="md">
-          <KpiCard testId="kpi-critical-high" label="Critical & High findings" value={criticalHigh}
+          <KpiCard testId="kpi-critical-high" label="Critical & High findings" value={findings.by_severity.critical + findings.by_severity.high}
             to="/findings?severity=critical&severity=high" tone="danger" hint="Needs attention first" />
           <KpiCard testId="kpi-findings" label="Findings (unique records)" value={findings.total} to="/findings"
             tone="info" hint={`${findings.open} open`} />
