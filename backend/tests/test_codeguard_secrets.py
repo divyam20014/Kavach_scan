@@ -65,3 +65,36 @@ def test_duplicate_credentials_are_correlated_by_fingerprint() -> None:
 
 def test_entropy_helper() -> None:
     assert shannon("aaaa") == 0 and shannon("a1B2c3D4") > 2.5
+
+
+def test_literal_credentials_handed_to_client_apis_are_found() -> None:
+    text = """
+public class C {
+    HttpRequest a() { headers.setBearerAuth("training-token-0001"); return null; }
+    Properties b() { properties.setProperty("password", "training-archive-003"); return properties; }
+    Config c() { return new Config().withApiKey("training-api-key-004"); }
+    PasswordAuthentication d() { char[] password = "training-password-002".toCharArray(); return null; }
+    String e() { String bearer = "Bearer training-shipment-token-001"; return bearer; }
+    private String legacyToken() {
+        return "training-reconciliation-005";
+    }
+}
+"""
+    findings = scan("src/Client.java", text)
+    lines = sorted({f.line for f in findings})
+    assert lines == [3, 4, 5, 6, 7, 9]
+    blob = json.dumps([f.__dict__ for f in findings], default=str)
+    assert "training-" not in blob
+
+
+def test_client_api_credentials_that_are_not_secrets_are_ignored() -> None:
+    text = """
+public class C {
+    String a() { labels.setPassword("Enter your password"); return null; }
+    String b() { props.setProperty("password", System.getenv("PW")); return null; }
+    String c() { return new Config().withApiKey(System.getenv("KEY")); }
+    String d() { props.setProperty("password", "changeme"); return null; }
+    String label() { return "Password"; }
+}
+"""
+    assert scan("src/Client.java", text) == []

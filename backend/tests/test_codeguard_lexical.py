@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from app.codeguard.inventory import EXT_LANG
@@ -144,3 +146,65 @@ def test_js_handler_shapes_positive(name, vuln, code) -> None:
 def test_js_handler_shapes_negative(name, code) -> None:
     findings = run(name, code)
     assert findings == [], [(f.extra["vuln_class"], f.line, f.code) for f in findings]
+
+
+def test_snakeyaml_load_through_a_variable_is_deserialization_unless_a_safe_constructor_is_used(tmp_path: Path) -> None:
+    risky = """import org.yaml.snakeyaml.Yaml;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+public class Y {
+    @PostMapping("/parse")
+    public Object parse(@RequestBody String text) {
+        Yaml yaml = new Yaml();
+        return yaml.load(text);
+    }
+}
+"""
+    (tmp_path / "Y.java").write_text(risky, encoding="utf-8")
+    from app.codeguard.inventory import build_inventory
+    assert [f.line for f in analyze(build_inventory(tmp_path).files) if f.extra["vuln_class"] == "deserialization"] == [9]
+    (tmp_path / "Y.java").write_text(risky.replace("new Yaml()", "new Yaml(new SafeConstructor())"), encoding="utf-8")
+    assert [f for f in analyze(build_inventory(tmp_path).files) if f.extra["vuln_class"] == "deserialization"] == []
+
+
+def test_a_method_declared_and_closed_on_one_line_still_passes_its_argument_on(tmp_path: Path) -> None:
+    (tmp_path / "Svc.java").write_text("""import org.springframework.jdbc.core.JdbcTemplate;
+public class Svc {
+    private JdbcTemplate jdbc;
+    public Object lookup(String value) {
+        return jdbc.queryForList("SELECT * FROM t WHERE e = '" + value + "'");
+    }
+}
+""", encoding="utf-8")
+    (tmp_path / "Ctl.java").write_text("""import org.springframework.web.bind.annotation.*;
+@RestController
+public class Ctl {
+    private Svc service;
+    @GetMapping("/lookup")
+    public Object lookup(@RequestParam("value") String value) { return service.lookup(value); }
+}
+""", encoding="utf-8")
+    from app.codeguard.inventory import build_inventory
+    found = [(f.path, f.line) for f in analyze(build_inventory(tmp_path).files) if f.extra["vuln_class"] == "sql_injection"]
+    assert ("Svc.java", 5) in found
+
+
+def test_two_identical_sink_lines_in_one_file_stay_two_findings() -> None:
+    text = """import jakarta.servlet.http.HttpServletRequest;
+public class S {
+    public Object a(HttpServletRequest request) {
+        String q = request.getParameter("q");
+        String sql = "SELECT * FROM t WHERE x = " + q;
+        return jdbc.queryForList(sql);
+    }
+    public Object b(HttpServletRequest request) {
+        String q = request.getParameter("q");
+        String sql = "SELECT * FROM t WHERE y = " + q;
+        return jdbc.queryForList(sql);
+    }
+}
+"""
+    found = analyze([SourceFile("S.java", "java", text, len(text))])
+    assert sorted(f.line for f in found) == [6, 11]
+    assert len({f.fingerprint for f in found}) == 2

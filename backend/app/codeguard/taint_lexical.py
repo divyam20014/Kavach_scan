@@ -183,6 +183,12 @@ JAVA = LangSpec(
                                       r"setRecipients|addTo|addCc|addBcc)\s*\("), "mail header",
                 needs_file=_c(r"javax\.mail|jakarta\.mail")),
         LexSink("deserialization", _c(r"\.readObject\s*\(|new\s+Yaml\s*\(\s*\)\s*\.load\s*\(|\.fromXML\s*\("), "deserialization"),
+        # `Yaml yaml = new Yaml(); yaml.load(text)` (SnakeYAML builds whatever class the document names, unless a SafeConstructor is used)
+        LexSink("deserialization", _c(r"\b\w*[yY]aml\w*\s*\.\s*(?:load|loadAll|loadAs)\s*\("), "SnakeYAML load",
+                needs_file=_c(r"org\.yaml\.snakeyaml")),
+        # `headers.add("Location", url)` / `response.setHeader("Location", url)`; the `HttpHeaders.LOCATION` form is left to the
+        # `new ResponseEntity(headers, HttpStatus.FOUND)` sink above, which also honours a fixed relative-path prefix
+        LexSink("open_redirect", _c(r"\.(?:add|set|setHeader|addHeader|header)\s*\(\s*\"Location\"\s*,"), "Location header"),
         # `in = new ObjectInputStream(new ByteArrayInputStream(decoded)); in.readObject()`: the stream carries the taint
         LexSink("deserialization", _c(r"\.readObject\s*\(\s*\)|\.readUnshared\s*\(\s*\)"), "deserialization of a stream built from request data",
                 receiver=True, needs_file=_c(r"\bObjectInputStream\b")),
@@ -417,6 +423,13 @@ KOTLIN = LangSpec(
         LexSink("open_redirect", _c(r"sendRedirect\s*\(|\bRedirectView\s*\(|respondRedirect\s*\(|\"redirect:\s*(\"\s*\+|\$)"),
                 "redirect"),
         LexSink("deserialization", _c(r"\.readObject\s*\(|\bObjectInputStream\s*\(|\bYaml\s*\(\s*\)\s*\.load\s*\(|\.fromXML\s*\("), "deserialization"),
+        LexSink("deserialization", _c(r"\b\w*[yY]aml\w*\s*\.\s*(?:load|loadAll|loadAs)\s*\("), "SnakeYAML load",
+                needs_file=_c(r"org\.yaml\.snakeyaml")),
+        LexSink("open_redirect", _c(r"\.(?:add|set|setHeader|addHeader|header)\s*\(\s*(?:\"Location\"|HttpHeaders\.LOCATION)\s*,"), "Location header"),
+        # a Spring handler that answers with a String body (see the Java sinks): the browser renders it as HTML unless the mapping says otherwise
+        LexSink("xss", _c(r"\breturn\s+(?:ResponseEntity\s*(?:<[^>]*>)?\s*\(|ResponseEntity\s*\.\s*(?:ok|accepted)\s*\()|\breturn\b[^\n]*?\.body\s*\("),
+                "HTML response body", True, _c(r"@\w*Controller\b|@ResponseBody")),
+        LexSink("xss", _c(r"\breturn\s+(?=[^\n]*\w)"), "HTML response body (plain return)", True, _c(r"@RestController\b|@ResponseBody")),
         LexSink("xxe", _c(r"\.unmarshal\s*\(|\.createXML(?:Stream|Event)Reader\s*\(|\.newDocumentBuilder\s*\(\s*\)\s*\.parse\s*\(|"
                           r"\b(?:builder|db|documentBuilder|saxParser|xmlReader)\.parse\s*\("), "XML parser",
                 needs_file=_c(r"DocumentBuilderFactory|XMLInputFactory|SAXParserFactory|JAXBContext|XMLReaderFactory")),
@@ -915,9 +928,18 @@ def _statements(lines: list[str]) -> list[tuple[int, str]]:
             j += 1
             text += " " + lines[j].strip()
             depth = text.count("(") + text.count("[") - text.count(")") - text.count("]")
-        out.append((i + 1, text))
+        one = _ONE_LINE_METHOD.match(text) if j == i else None
+        if one is not None and not CONTROL.match(text) and "->" not in one.group("head") and "=>" not in one.group("head"):
+            # `public Object get(@RequestParam String v) { return service.get(v); }`: the body is statements of its own
+            out.extend(((i + 1, one.group("head")), (i + 1, one.group("body")), (i + 1, "}")))
+        else:
+            out.append((i + 1, text))
         i = j + 1
     return out
+
+
+#: A method declared and closed on one line: the head has no `=`/`;`/braces, the body has no braces.
+_ONE_LINE_METHOD = re.compile(r"^(?P<head>[^;{}=]*\)\s*(?:throws\s+[\w.,\s]+)?\s*\{)\s*(?P<body>[^{}]*;)\s*\}\s*$")
 
 
 def _first_arg(text: str, start: int) -> tuple[str, str]:
@@ -982,6 +1004,14 @@ def analyze(files: list[SourceFile], checkpoint: Callable[[], None] = lambda: No
                 continue
             seen.add(key)
         unique.append(f)
+    # Two sinks that read the same on different lines (`return jdbc.queryForList(sql);` in two methods) would share a
+    # fingerprint and be merged into one finding: the second and later ones get their order as part of the anchor.
+    ordinal: dict[tuple[str, str, str], int] = {}
+    for f in sorted(unique, key=lambda g: (g.path, g.line)):
+        okey = (f.rule_id, f.path, f.anchor or f.code.strip())
+        ordinal[okey] = ordinal.get(okey, 0) + 1
+        if ordinal[okey] > 1:
+            f.anchor = f"{f.anchor or f.code.strip()}#{ordinal[okey]}"
     return unique
 
 
@@ -1436,7 +1466,7 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
     seen: set[tuple[str, int]] = set()
     html_ret = True  # Java: the current method returns a String body (not an object that is serialised)
     html_plain = False  # Java: ... and it is a mapped handler whose String is the body itself
-    rest_class = sf.language == "java" and re.search(r"@RestController\b", sf.text) is not None
+    rest_class = sf.language in ("java", "kotlin") and re.search(r"@RestController\b", sf.text) is not None
     comment_re = re.compile(r"^\s*(//|#(?!\[)|\*|\/\*)")
     # a call-summary body is padded with blank lines so line numbers stay absolute: do not split the padding again
     if pad is None:
@@ -1471,7 +1501,14 @@ def _analyze_file(sf: SourceFile, spec: LangSpec, seed_params: tuple[str, ...] =
             guarded = {}
             c_bounds = set()
             arith_vars = set()
-            if sf.language == "java":
+            if sf.language == "kotlin":
+                html_ret = re.search(r"\bfun\s+\w+\s*\(.*\)\s*:\s*(?:ResponseEntity\s*<\s*String\s*>|String)\s*[{=]", stmt) is not None
+                ann = pending_annotations
+                html_plain = html_ret and re.search(r"\)\s*:\s*String\s*[{=]", stmt) is not None \
+                    and not re.search(r"produces\s*=\s*[^)]*(?:TEXT_PLAIN|JSON|text/plain|application/json)", ann, re.I) \
+                    and re.search(r"@(?:Get|Post|Put|Delete|Patch|Request)Mapping\b|@\w*RequestMapping\b", ann) is not None \
+                    and (rest_class or re.search(r"@ResponseBody\b", ann) is not None)
+            elif sf.language == "java":
                 html_ret = _STRING_RETURN.search(stmt) is not None
                 ann = pending_annotations
                 html_plain = html_ret and re.search(r"(?<![\w<])String\s+\w+\s*\(", stmt) is not None \
@@ -2346,6 +2383,10 @@ def _is_safe_use(sk: LexSink, sf: SourceFile, stmt: str, hay: str, file_text: st
         # a method that builds its own parser is judged by its own hardening; one that is handed a parser by its caller by the file's
         if _xxe_hardened(body if _XXE_CREATES.search(body) else whole):
             return True
+    if sk.desc == "HTML response body" and re.search(r"HttpStatus\.(?:FOUND|SEE_OTHER|MOVED_\w+|TEMPORARY_REDIRECT|PERMANENT_REDIRECT)\b", stmt):
+        return True  # a redirect carries no body: the open-redirect sink judges it
+    if sk.desc == "SnakeYAML load" and re.search(r"SafeConstructor|new\s+Yaml\s*\(\s*new\s+SafeConstructor|safeLoad", file_text if file_text is not None else sf.text):
+        return True
     if sk.desc == "Jackson polymorphic deserialization":
         rm = re.search(r"\b([A-Za-z_]\w*)\s*\.\s*readValue\s*\(", stmt)
         mapper = rm.group(1) if rm else ""

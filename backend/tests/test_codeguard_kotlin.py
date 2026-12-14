@@ -129,3 +129,48 @@ def test_kotlin_dollar_interpolation_is_tracked_when_the_name_is_not_in_the_sql_
     )
     findings = analyze(build_inventory(tmp_path).files)
     assert [(f.extra["vuln_class"], f.line) for f in findings] == [("sql_injection", 3)]
+
+
+SPRING_KOTLIN = """package demo
+
+import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.*
+
+@RestController
+class HelloController {
+
+  @GetMapping("/greet")
+  fun greet(@RequestParam("username") username: String): String {
+    return "Greetings ${username}!"
+  }
+
+  @GetMapping("/plain")
+  fun plain(): String {
+    return "ok"
+  }
+
+  @GetMapping("/debug")
+  fun debug(@RequestParam("url") url: String): ResponseEntity<String> {
+    val headers = HttpHeaders()
+    headers.add("Location", url)
+    return ResponseEntity(headers, HttpStatus.FOUND)
+  }
+
+  @GetMapping("/render")
+  fun render(@RequestParam("name") name: String): ResponseEntity<String> {
+    val out = StringBuilder().append("<h1>Hello, ").append("$name").append("</h1>").toString()
+    return ResponseEntity(out, HttpStatus.OK)
+  }
+}
+"""
+
+
+def test_spring_kotlin_string_body_and_location_header_are_sinks(tmp_path: Path) -> None:
+    _write(tmp_path, "HelloController.kt", SPRING_KOTLIN)
+    found = {(f.extra["vuln_class"], f.line) for f in analyze(build_inventory(tmp_path).files)}
+    assert ("xss", 13) in found  # a String returned from a @RestController is the page
+    assert ("xss", 31) in found  # ResponseEntity(out, OK) with the reflected name
+    assert ("open_redirect", 24) in found  # headers.add("Location", url)
+    assert not any(v == "xss" and line in (18, 25) for v, line in found)  # a constant, and a redirect (no body)

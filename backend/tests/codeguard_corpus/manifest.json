@@ -696,6 +696,120 @@
      "path": "servlet/DocumentServlet.java"
     }
    ]
+  },
+  "kotlinwebgoat": {
+   "url": "https://github.com/ShiftLeftSecurity/springboot-kotlin-webgoat",
+   "commit": "9d4ff9ea468d1e91186cf340a4fbc75365aa5575",
+   "must_find": [
+    {
+     "rule": "CG-LX-XSS",
+     "path": "HelloController.kt"
+    },
+    {
+     "rule": "CG-LX-REDIR",
+     "path": "HelloController.kt"
+    },
+    {
+     "rule": "CG-LX-CMDI",
+     "path": "HelloController.kt"
+    },
+    {
+     "rule": "CG-LX-PATH",
+     "path": "HelloController.kt"
+    }
+   ]
+  },
+  "contrastspring": {
+   "url": "https://github.com/Contrast-Security-OSS/vulnerable-spring-boot-application",
+   "commit": "c36de809fa3cac37a4f54b73811fd06094b5300a",
+   "must_find": [
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "ProviderSearchDAO.java"
+    }
+   ]
+  },
+  "insecurejava": {
+   "url": "https://github.com/colintkn/insecure-java-app",
+   "commit": "891fe3d4525bdf8a9b9678edd625bb484323388d",
+   "must_find": [
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "DatabaseUtil.java"
+    },
+    {
+     "rule": "CG-SEC-018",
+     "path": "UserController.java"
+    }
+   ]
+  },
+  "stockconsult": {
+   "url": "https://github.com/laurentlevi/stockconsult",
+   "commit": "36afee689b0fa65cad371d18ee02123d760aaa3d",
+   "must_find": [
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "AuthController.java"
+    },
+    {
+     "rule": "CG-LX-CMDI",
+     "path": "ToolsController.java"
+    },
+    {
+     "rule": "CG-LX-SSRF",
+     "path": "ToolsController.java"
+    }
+   ]
+  },
+  "unisoftwaretech": {
+   "url": "https://github.com/IrisHormoviti/uni-project-softwaretech",
+   "commit": "df0cde2de457fc427f753cb014dc9f79d58bd759",
+   "must_find": [
+    {
+     "rule": "CG-LX-DESER",
+     "path": "VulnerableController.java"
+    },
+    {
+     "rule": "CG-LX-XXE",
+     "path": "VulnerableController.java"
+    },
+    {
+     "rule": "CG-LX-REDIR",
+     "path": "VulnerableController.java"
+    },
+    {
+     "rule": "CG-LX-XSS",
+     "path": "VulnerableController.java"
+    },
+    {
+     "rule": "CG-LX-CMDI",
+     "path": "VulnerableController.java"
+    }
+   ]
+  },
+  "harivulnspring": {
+   "url": "https://github.com/Hari-Harish-24/vulnerable-spring-app",
+   "commit": "99a945810aeb780187f202a296656aeb87456c47",
+   "must_find": [
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "UserLookupService.java"
+    }
+   ]
+  },
+  "sbseclab": {
+   "url": "https://github.com/kuchbhiuser/springboot-security-lab",
+   "commit": "6a220380921e37694c11583bd5edc4494385a60a",
+   "must_find": [
+    {
+     "rule": "CG-LX-SQLI",
+     "path": "CustomerService.java"
+    },
+    {
+     "rule": "CG-SEC-018",
+     "path": "CustomerPartnerClient.java"
+    }
+   ]
   }
  }
 }
