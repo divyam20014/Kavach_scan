@@ -160,6 +160,7 @@ class _PyFlow:
         self.protections: dict[str, str] = {}
         self.deco_has_schema = False
         self.seen: set[tuple[str, str, int]] = set()
+        self.hashers: frozenset[str] = frozenset()  # project functions that hash a password argument before storing it
 
     # ---- expression sensitivity -------------------------------------------------------------
     def sens(self, node: ast.AST | None, masked_ok: bool = False) -> tuple[Category, str, int, bool] | None:
@@ -457,7 +458,9 @@ class _PyFlow:
         for slot, h in self._arg_hits(node):
             cat = h[0]
             hashed = False
-            if cat.key == "password":
+            if cat.key == "password" and name.split(".")[-1] in self.hashers:
+                hashed = True  # the callee hashes it (see _hashing_functions)
+            if cat.key == "password" and not hashed:
                 hashed = any(MASKERS.search(_dotted(a.func)) for a in [*node.args, *[k.value for k in node.keywords]] if isinstance(a, ast.Call))
                 if slot in ("arg0",) and name.endswith(("execute", "executemany")):
                     pass
@@ -600,13 +603,60 @@ def _py_models(tree: ast.Module, policy: Policy, models: dict[str, dict[str, str
             models[node.name] = fields
 
 
-def _analyze_python(sf: SourceFile, policy: Policy, handlers: dict[str, Endpoint], models: dict[str, dict[str, str]], out: DataResult) -> None:
+_STRONG_HASH = re.compile(r"(?:^|\.)(?:\w*hash\w*|bcrypt\w*|argon2\w*|scrypt\w*|pbkdf2\w*|make_password|hashpw|encode_password)$", re.I)
+
+
+def _hashing_functions(files: list[SourceFile]) -> frozenset[str]:
+    """Names of project functions that hash one of their parameters (directly, or by handing it to another such function).
+
+    `upsert_admin(db, email, password)` calling `hash_password(password)` stores a hash even though its name looks like a plain
+    write, so a caller passing a password to it is not persisting clear text. A name defined more than once counts only if
+    every definition hashes; the analysis is by name, like the rest of this module."""
+    defs: dict[str, list[tuple[set[str], list[ast.Call]]]] = {}
+    for sf in files:
+        if sf.language != "python":
+            continue
+        try:
+            tree = parse_python(sf.text)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            continue
+        for n in ast.walk(tree):
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                a = n.args
+                params = {x.arg for x in [*a.posonlyargs, *a.args, *a.kwonlyargs]} - {"self", "cls"}
+                calls = [c for c in ast.walk(n) if isinstance(c, ast.Call)]
+                defs.setdefault(n.name, []).append((params, calls))
+    hashers: set[str] = set()
+
+    def hashes(params: set[str], calls: list[ast.Call]) -> bool:
+        for c in calls:
+            nm = _dotted(c.func)
+            if nm and (_STRONG_HASH.search(nm) or nm.split(".")[-1] in hashers):
+                used = {x.id for a in [*c.args, *[k.value for k in c.keywords]] for x in ast.walk(a) if isinstance(x, ast.Name)}
+                if used & params:
+                    return True
+        return False
+
+    for _ in range(4):  # a chain of wrappers: create_admin -> upsert_admin -> hash_password
+        grew = False
+        for name, versions in defs.items():
+            if name not in hashers and all(hashes(p, c) for p, c in versions):
+                hashers.add(name)
+                grew = True
+        if not grew:
+            break
+    return frozenset(hashers)
+
+
+def _analyze_python(sf: SourceFile, policy: Policy, handlers: dict[str, Endpoint], models: dict[str, dict[str, str]], out: DataResult,
+                    hashers: frozenset[str] = frozenset()) -> None:
     try:
         tree = parse_python(sf.text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         out.warnings.append(f"{sf.path}: could not be parsed; sensitive-data flow skipped")
         return
     pf = _PyFlow(sf, policy, models, handlers, out)
+    pf.hashers = hashers
 
     def walk(body: list[ast.stmt], cls: str) -> None:
         for n in body:
@@ -820,12 +870,13 @@ def analyze(files: list[SourceFile], endpoints: list[Endpoint], policy: Policy,
             _py_models(parse_python(sf.text), policy, out.models)
         except (SyntaxError, ValueError, RecursionError, MemoryError):
             continue
+    hashers = _hashing_functions(py)
     for sf in files:
         checkpoint()
         if _TEST_PATH.search(sf.path):
             continue  # fixtures and specs hold fake data; flows there are noise
         if sf.language == "python":
-            _analyze_python(sf, policy, handlers, out.models, out)
+            _analyze_python(sf, policy, handlers, out.models, out, hashers)
         elif sf.language in _LANG_FAMILY:
             _analyze_lexical(sf, policy, by_file, out)
         else:

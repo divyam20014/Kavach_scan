@@ -241,3 +241,27 @@ def test_token_issued_by_a_hyphenated_token_route_is_not_a_leak() -> None:
             return jsonify({"token": token})
     """, [ep("app.py", "get_token", method="POST", route="/lab3/get-token")])
     assert "CG-DATA-002" not in rules(res)
+
+
+def test_password_passed_to_a_project_function_that_hashes_it_is_not_flagged() -> None:
+    res = run("svc.py", "python", """
+        def upsert_admin(db, email, password):
+            row = Admin(email=email)
+            row.password_hash = hash_password(password)
+            db.add(row)
+
+        def create_admin(db, req):
+            return upsert_admin(db, req.email, req.password)
+    """)
+    assert "CG-DATA-004" not in rules(res)
+
+
+def test_password_passed_to_a_project_function_that_does_not_hash_is_still_flagged() -> None:
+    res = run("svc.py", "python", """
+        def upsert_admin(db, email, password):
+            db.add(Admin(email=email, secret=password))
+
+        def create_admin(db, req):
+            return upsert_admin(db, req.email, req.password)
+    """)
+    assert "CG-DATA-004" in rules(res)
