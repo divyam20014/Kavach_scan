@@ -61,6 +61,7 @@ const NAV_SECTIONS: NavSection[] = [
         to: "/codeguard",
         label: "CodeGuard",
         icon: "repo",
+        end: true, // stop react-router's own prefix match; `match` below decides the highlight
         preload: "CodeGuardPage",
         match: (p) => p.startsWith("/codeguard") && !p.startsWith("/codeguard/rules"),
       },

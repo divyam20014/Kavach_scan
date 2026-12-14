@@ -21,7 +21,6 @@ export default defineConfig({
         // Long-lived vendor chunks cache across releases; app code changes don't invalidate them.
         manualChunks(id: string) {
           if (!id.includes("node_modules")) return undefined;
-          if (/[\\/](react|react-dom|scheduler|react-router|react-router-dom)[\\/]/.test(id)) return "react";
           if (id.includes("@mantine")) return "mantine";
           if (id.includes("@tanstack")) return "query";
           return "vendor";
