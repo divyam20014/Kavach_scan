@@ -86,6 +86,12 @@ class VictimHandler(_Logged):
         self._send(200, b"internal secret")
 
 
+LOGIN_FORM = (
+    '<form action="/login" method="post"><input type="hidden" name="csrf" value="tok-123">'
+    '<input name="user"><input type="password" name="pw"><input type="submit" value="Go"></form>'
+)
+
+
 def _page(title: str, body: str) -> bytes:
     return f"<!doctype html><html><head><title>{title}</title></head><body>{body}</body></html>".encode()
 
@@ -95,6 +101,43 @@ class LabHandler(_Logged):
     victim_port: ClassVar[int] = 0
     rate_limited_once: ClassVar[set[str]] = set()
     delay: ClassVar[float] = 0.0
+    sessions: ClassVar[set[str]] = set()
+    expire_orders_once: ClassVar[bool] = False
+    logins: ClassVar[int] = 0
+
+    def _signed_in(self) -> bool:
+        cookie = self.headers.get("Cookie", "")
+        return any(f"sid={sid}" in cookie for sid in type(self).sessions)
+
+    def _redirect(self, location: str, headers: list[tuple[str, str]] | None = None) -> None:
+        self.send_response(302)
+        self.send_header("Location", location)
+        for k, v in headers or []:
+            self.send_header(k, v)
+        self.send_header("Content-Length", "0")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+    def do_POST(self) -> None:  # noqa: N802
+        self._record()
+        cls = type(self)
+        length = int(self.headers.get("Content-Length") or 0)
+        form = parse_qs(self.rfile.read(length).decode())
+        if urlsplit(self.path).path != "/login":
+            self._send(404, _page("Not found", "nothing here"))
+            return
+        good = (
+            form.get("user") == ["lab-user"]
+            and form.get("pw") == ["lab-pass"]
+            and form.get("csrf") == ["tok-123"]
+        )
+        if not good:
+            self._send(200, _page("Login", "<p>bad credentials</p>" + LOGIN_FORM))
+            return
+        cls.logins += 1
+        sid = f"sess{cls.logins}"
+        cls.sessions.add(sid)
+        self._redirect("/account", [("Set-Cookie", f"sid={sid}; Path=/; HttpOnly")])
 
     def do_HEAD(self) -> None:  # noqa: N802
         self.do_GET()
@@ -148,6 +191,31 @@ class LabHandler(_Logged):
                     ("Set-Cookie", f"PHPSESSID={SESSION_SECRET}; Path=/"),
                 ],
             )
+        elif path == "/login":
+            self._send(200, _page("Login", LOGIN_FORM))
+        elif path == "/account":
+            if not self._signed_in():
+                self._redirect("/login")
+            else:
+                self._send(
+                    200,
+                    _page(
+                        "Account",
+                        '<a href="/account/orders?id=1">Orders</a> <a href="/logout">Log out</a> '
+                        '<a href="/account/delete-account">Delete account</a>',
+                    ),
+                )
+        elif path == "/account/orders":
+            if cls.expire_orders_once:
+                cls.expire_orders_once = False
+                cls.sessions.clear()
+            if not self._signed_in():
+                self._redirect("/login")
+            else:
+                self._send(200, _page("Orders", "<p>order list</p>"))
+        elif path in ("/logout", "/account/delete-account"):
+            cls.sessions.clear()
+            self._send(200, _page("Bye", "signed out"))
         elif path == "/about":
             self._send(
                 200,
@@ -297,6 +365,9 @@ def lab_servers() -> Iterator[tuple[int, int]]:
     VictimHandler.hits = []
     LabHandler.rate_limited_once = set()
     LabHandler.delay = 0.0
+    LabHandler.sessions = set()
+    LabHandler.expire_orders_once = False
+    LabHandler.logins = 0
     lab = start_server(LabHandler)
     victim = start_server(VictimHandler)
     LabHandler.victim_port = victim.server_address[1]

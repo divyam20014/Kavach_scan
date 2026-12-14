@@ -22,7 +22,7 @@ MAX_SEED_PATHS = 20
 #: "none" (default, unauthenticated) or a single operator-configured session credential,
 #: resolved only from an environment alias at run time -- never a raw secret value (mirrors
 #: `apisec/profile.py`'s `AuthProfile`). See TBD_DECISIONS.md.
-AUTH_SCHEMES: tuple[str, ...] = ("none", "bearer", "header", "cookie", "basic")
+AUTH_SCHEMES: tuple[str, ...] = ("none", "bearer", "header", "cookie", "basic", "form")
 AUTH_ALIAS_PATTERN = re.compile(r"^env:[A-Z][A-Z0-9_]{1,127}$")
 
 
@@ -39,7 +39,20 @@ PARAMETERS: dict[str, tuple[type, Any, str]] = {
     "auth_scheme": (
         str,
         "none",
-        "Authenticated crawling: 'none' (default), 'bearer', 'header', 'cookie', or 'basic'",
+        "Authenticated crawling: 'none' (default), 'bearer', 'header', 'cookie', 'basic', or "
+        "'form' (log in through a login form and keep the session cookies)",
+    ),
+    "auth_login_url": (
+        str,
+        "",
+        "Form login only: login page URL or a path such as /login (must be in scope)",
+    ),
+    "auth_username_ref": (str, "", "Form login only: env:NAME holding the username"),
+    "auth_password_ref": (str, "", "Form login only: env:NAME holding the password"),
+    "auth_username_field": (
+        str,
+        "",
+        "Form login only: username input name, when it cannot be detected",
     ),
     "auth_header_name": (
         str,
@@ -62,8 +75,11 @@ LIMITATIONS = [
     "payload-fuzzing loop, never blind/time-based injection, never a fresh crawl.",
     "JavaScript is not executed; links created only by scripts are not discovered.",
     "Authenticated crawling supports exactly one operator-configured session credential "
-    "(bearer/header/cookie/basic), resolved from an environment alias; it never attempts "
-    "login guessing.",
+    "(bearer/header/cookie/basic) or one form login (auth_scheme=form), resolved from "
+    "environment aliases; it never attempts login guessing. Form login handles a plain "
+    "HTML username/password form (hidden fields such as CSRF tokens are carried over); "
+    "multi-step, CAPTCHA, MFA and JavaScript-built logins are not supported. Links that "
+    "look like logout or account deletion are not followed.",
     "Content-Security-Policy is checked for presence and basic unsafe patterns only.",
     "Sensitive-file probing is not built in; directory listings, debug and default pages "
     "are detected only on pages the crawler reaches.",
@@ -100,7 +116,7 @@ class WebScanProfile(StrictModel):
     safe_mode: bool = True
     # Never the secret or the env alias name -- only the non-sensitive scheme/header-name
     # metadata is persisted/displayed (mirrors apisec's `auth_aliases` minimization).
-    auth_scheme: Literal["none", "bearer", "header", "cookie", "basic"] = "none"
+    auth_scheme: Literal["none", "bearer", "header", "cookie", "basic", "form"] = "none"
     auth_header_name: str = "Authorization"
     respect_robots: bool
     tls_verify: bool
@@ -243,7 +259,23 @@ def validate_parameters(params: dict[str, Any], policy: ScanPolicy) -> list[str]
     scheme = auth_scheme if isinstance(auth_scheme, str) and auth_scheme in AUTH_SCHEMES else None
     if auth_scheme is not None and isinstance(auth_scheme, str) and scheme is None:
         errors.append(f"auth_scheme must be one of {AUTH_SCHEMES}, got {auth_scheme!r}")
-    if (scheme or "none") != "none":
+    if scheme == "form":
+        login = params.get("auth_login_url")
+        if not isinstance(login, str) or not (
+            login.startswith("/")
+            and "://" not in login
+            and "\\" not in login
+            or login.startswith(("http://", "https://"))
+        ):
+            errors.append("auth_login_url must be a path starting with '/' or an http(s) URL")
+        for name in ("auth_username_ref", "auth_password_ref"):
+            ref = params.get(name)
+            if not isinstance(ref, str) or not AUTH_ALIAS_PATTERN.match(ref):
+                errors.append(f"{name} must look like env:NAME (uppercase) for form login")
+        field_name = params.get("auth_username_field")
+        if isinstance(field_name, str) and len(field_name) > 100:
+            errors.append("auth_username_field must be at most 100 characters")
+    elif (scheme or "none") != "none":
         ref = params.get("auth_secret_ref")
         if not isinstance(ref, str) or not AUTH_ALIAS_PATTERN.match(ref):
             errors.append(
@@ -307,7 +339,7 @@ def build_profile(params: dict[str, Any], policy: ScanPolicy) -> WebScanProfile:
     depth = params.get("max_depth")
     seeds = params.get("seed_paths")
     auth_scheme_raw = params.get("auth_scheme")
-    auth_scheme: Literal["none", "bearer", "header", "cookie", "basic"] = (
+    auth_scheme: Literal["none", "bearer", "header", "cookie", "basic", "form"] = (
         auth_scheme_raw if auth_scheme_raw in AUTH_SCHEMES else "none"
     )
     header_name = params.get("auth_header_name")

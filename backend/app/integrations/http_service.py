@@ -46,6 +46,20 @@ IDEMPOTENT = frozenset({"GET", "HEAD", "OPTIONS"})
 RETRY_STATUSES = frozenset({429, 503})
 
 
+class CookieStore(Protocol):
+    """A per-scan cookie jar (see `scanners/webapp/session.py`)."""
+
+    def observe(self, url: str, set_cookie_headers: list[str]) -> None: ...
+
+    def header_for(self, url: str) -> str: ...
+
+
+class SessionRecovery(Protocol):
+    """Re-establishes an expired login; True when the request should be repeated."""
+
+    def recover(self, exchange: Any) -> bool: ...
+
+
 class ServiceContext(Protocol):
     """The subset of `JobContext` the service needs (lets tests use a light fake)."""
 
@@ -122,6 +136,8 @@ class HttpService:
         max_retry_after: float = 30.0,
         default_headers: tuple[tuple[str, str], ...] = (),
         cache: bool = False,
+        jar: CookieStore | None = None,
+        session: SessionRecovery | None = None,
     ) -> None:
         self.ctx = ctx
         # Optional per-run cache of plain GETs (no extra headers/body), so modules that
@@ -133,6 +149,8 @@ class HttpService:
         self.backoff_base = backoff_base
         self.max_retry_after = max_retry_after
         self.default_headers = default_headers
+        self.jar = jar
+        self.session = session
         self._host_backoff: dict[str, float] = {}
         self._lock = threading.Lock()
 
@@ -154,6 +172,8 @@ class HttpService:
             self.ctx.incr("cache_hits")
             return self._cache[cache_key]  # type: ignore[index]
         exchange = self._fetch(method, url, headers, body, follow_redirects)
+        if self.session is not None and self.session.recover(exchange):
+            exchange = self._fetch(method, url, headers, body, follow_redirects)
         if cacheable and exchange.error_kind not in ("connect", "timeout"):
             self._cache[cache_key] = exchange  # type: ignore[index]
         return exchange
@@ -178,14 +198,18 @@ class HttpService:
             exchange.blocked = blocked.decision
             exchange.error_kind, exchange.error = "blocked", blocked.decision.message
             return exchange
-        options = RequestOptions(query=urlsplit(url).query, headers=merged, body=body)
-        current = authorized.target.url + (f"?{options.query}" if options.query else "")
+        current = authorized.target.url + (f"?{urlsplit(url).query}" if urlsplit(url).query else "")
+        options = RequestOptions(
+            query=urlsplit(url).query, headers=self._with_cookies(merged, current), body=body
+        )
         for hop_index in range(self.max_redirects + 1):
             response = self._send_with_retry(requester, method, authorized, options, exchange)
             if response is None:
                 exchange.hops.append(Hop(current, None))
                 return exchange
             exchange.hops.append(Hop(current, response.status, response.location))
+            if self.jar is not None:
+                self.jar.observe(current, response.header_all("Set-Cookie"))
             exchange.response = response
             if response.tls is not None:
                 exchange.tls = response.tls
@@ -207,11 +231,22 @@ class HttpService:
             if method not in IDEMPOTENT and response.status in (301, 302, 303):
                 method, body = "GET", None
             next_url = urljoin(current, response.location.strip())
-            options = RequestOptions(query=urlsplit(next_url).query, headers=merged, body=body)
-            current = authorized.target.url + (f"?{options.query}" if options.query else "")
+            query = urlsplit(next_url).query
+            current = authorized.target.url + (f"?{query}" if query else "")
+            options = RequestOptions(
+                query=query, headers=self._with_cookies(merged, current), body=body
+            )
         return exchange
 
     # ------------------------------------------------------------------ internals
+
+    def _with_cookies(
+        self, headers: tuple[tuple[str, str], ...], url: str
+    ) -> tuple[tuple[str, str], ...]:
+        if self.jar is None:
+            return headers
+        cookie = self.jar.header_for(url)
+        return headers + (("Cookie", cookie),) if cookie else headers
 
     def _wait_for_host(self, host: str) -> None:
         with self._lock:

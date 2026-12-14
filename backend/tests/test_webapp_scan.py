@@ -577,3 +577,110 @@ def test_tls_probe_adapter_is_an_error_not_a_pass_when_nothing_could_be_tested(
     }
     assert ("WEB-TLS-005", "error") in coverage and ("WEB-TLS-005", "pass") not in coverage
     assert ("WEB-TLS-006", "error") in coverage
+
+
+# ---------------------------------------------------------------------- form login
+
+
+def _form_scan(
+    repo: StorageRepository,
+    settings: RuntimeSettings,
+    lab: int,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    secret: str = "lab-pass",  # noqa: S107
+    **params: Any,
+) -> tuple[str, Any]:
+    monkeypatch.setenv("VAPT_TEST_LAB_USER", "lab-user")
+    monkeypatch.setenv("VAPT_TEST_LAB_PW", secret)
+    pid = repo.create_project(lab_project([lab])).project_id
+    done = _scan(
+        repo,
+        _manager(repo, settings),
+        pid,
+        [f"http://lab.test:{lab}/account"],
+        auth_scheme="form",
+        auth_login_url="/login",
+        auth_username_ref="env:VAPT_TEST_LAB_USER",
+        auth_password_ref="env:VAPT_TEST_LAB_PW",  # noqa: S106
+        **params,
+    )
+    return pid, done
+
+
+def test_form_login_crawl_reaches_pages_behind_the_login_and_avoids_logout(
+    repo: StorageRepository,
+    settings: RuntimeSettings,
+    ports: tuple[int, int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lab, _ = ports
+    pid, done = _form_scan(repo, settings, lab, monkeypatch)
+    assert done.state in (ScanState.COMPLETED, ScanState.COMPLETED_WITH_WARNINGS), done.final_reason
+    paths = [h.path for h in LabHandler.hits]
+    assert "/account/orders?id=1" in paths  # only reachable with the session cookie
+    assert "/logout" not in paths and "/account/delete-account" not in paths
+    assert LabHandler.logins == 1
+    # The login form's hidden CSRF field was carried over, so the login was accepted.
+    orders = [h for h in LabHandler.hits if h.path.startswith("/account/orders")]
+    assert orders and all("sid=sess1" in h.headers.get("cookie", "") for h in orders)
+    # The account never reaches stored output.
+    blob = b""
+    for path in repo.root.rglob("*"):
+        if path.is_file() and pid in str(path):
+            blob += path.read_bytes()
+    assert b"lab-pass" not in blob
+    profile = _output(repo, pid, done.scan_id, "profile.json")
+    assert profile["auth_scheme"] == "form"
+
+
+def test_form_login_with_wrong_credentials_fails_the_scan_before_crawling(
+    repo: StorageRepository,
+    settings: RuntimeSettings,
+    ports: tuple[int, int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lab, _ = ports
+    _pid, done = _form_scan(repo, settings, lab, monkeypatch, secret="wrong")  # noqa: S106
+    assert done.state == ScanState.FAILED
+    assert "form login failed" in " ".join(done.errors)
+    assert not any(h.path.startswith("/account") for h in LabHandler.hits)
+
+
+def test_form_login_logs_in_again_when_the_session_expires_mid_crawl(
+    repo: StorageRepository,
+    settings: RuntimeSettings,
+    ports: tuple[int, int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lab, _ = ports
+    LabHandler.expire_orders_once = True
+    _pid, done = _form_scan(repo, settings, lab, monkeypatch)
+    assert done.state in (ScanState.COMPLETED, ScanState.COMPLETED_WITH_WARNINGS), done.final_reason
+    assert LabHandler.logins == 2
+    orders = [h for h in LabHandler.hits if h.path.startswith("/account/orders")]
+    assert "sid=sess2" in orders[-1].headers.get("cookie", "")
+
+
+def test_form_login_needs_its_credential_variables(
+    repo: StorageRepository,
+    settings: RuntimeSettings,
+    ports: tuple[int, int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lab, _ = ports
+    monkeypatch.delenv("VAPT_TEST_LAB_PW", raising=False)
+    monkeypatch.setenv("VAPT_TEST_LAB_USER", "lab-user")
+    pid = repo.create_project(lab_project([lab])).project_id
+    done = _scan(
+        repo,
+        _manager(repo, settings),
+        pid,
+        [f"http://lab.test:{lab}/account"],
+        auth_scheme="form",
+        auth_login_url="/login",
+        auth_username_ref="env:VAPT_TEST_LAB_USER",
+        auth_password_ref="env:VAPT_TEST_LAB_PW",  # noqa: S106
+    )
+    assert done.state == ScanState.FAILED
+    assert LabHandler.hits == []

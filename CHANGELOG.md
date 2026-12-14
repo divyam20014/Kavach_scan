@@ -7,6 +7,7 @@ This file is updated at the end of each implementation phase. See `docs/IMPLEMEN
 ## [Unreleased] — 0.0.1 (Phase 13)
 
 ### Added
+- Authenticated web crawl through a login form (`auth_scheme=form`, TBD-117): credentials from environment aliases, an in-memory host-only cookie jar, automatic re-login when the session expires, and no crawling or probing of logout or account-deletion links.
 - Active web checks extended (TBD-116, all opt-in and off by default): context-aware reflected XSS, two-step error-based SQLi, new `WEB-SQLI-002` boolean differential and `WEB-REDIR-001` open redirect, and optional probing of non-login POST forms. Three new policy toggles with wizard checkboxes.
 - Packaging and release documentation: `docs/USER_GUIDE.md`, `docs/SAFE_SCAN_RUNBOOK.md`, `docs/REPORTING.md`, `docs/TROUBLESHOOTING.md`, `docs/RELEASE_CHECKLIST.md`, `docs/LIMITATIONS.md`, `.env.example`, `CHANGELOG.md` (this file), and a GitHub Actions CI workflow (`.github/workflows/ci.yml`).
 - A diagnostic **support bundle** export (`GET /api/diagnostics/support-bundle`, `python -m app support-bundle`): a redacted ZIP (version/storage info, settings, recent audit events, integration status, per-project record counts) for troubleshooting — never a restorable backup, never includes evidence blobs, and full (still redacted) finding records only when explicitly requested.

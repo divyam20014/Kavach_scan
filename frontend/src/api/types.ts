@@ -647,7 +647,7 @@ export interface WebScanProfile {
   profile_version: number;
   catalog_version: string;
   safe_mode: boolean;
-  auth_scheme: "none" | "bearer" | "header" | "cookie" | "basic";
+  auth_scheme: "none" | "bearer" | "header" | "cookie" | "basic" | "form";
   auth_header_name: string;
   respect_robots: boolean;
   tls_verify: boolean;

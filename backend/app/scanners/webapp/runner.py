@@ -51,6 +51,12 @@ from app.scanners.webapp.rules import (
     EvidenceDraft,
     Outcome,
 )
+from app.scanners.webapp.session import (
+    CookieJar,
+    FormLoginConfig,
+    FormSession,
+    LoginFailed,
+)
 from app.scope.guard import ScopeBlocked, Transport
 
 TransportFactory = Callable[[HttpClientConfig], Transport]
@@ -82,7 +88,7 @@ def _auth_headers(params: dict[str, Any]) -> tuple[tuple[str, str], ...]:
     authentication is active.
     """
     scheme = params.get("auth_scheme") or "none"
-    if scheme == "none":
+    if scheme in ("none", "form"):  # form login keeps its session in the cookie jar
         return ()
     ref = str(params.get("auth_secret_ref") or "")
     secret = _resolve_secret(ref)
@@ -103,6 +109,31 @@ def _auth_headers(params: dict[str, Any]) -> tuple[tuple[str, str], ...]:
         token = base64.b64encode(secret.encode("utf-8")).decode("ascii")
         return (("Authorization", f"Basic {token}"),)
     return ()
+
+
+def _form_login(params: dict[str, Any], targets: list[str]) -> FormLoginConfig | None:
+    """The form-login account, resolved from environment aliases at run time only."""
+    if (params.get("auth_scheme") or "none") != "form":
+        return None
+    values = {}
+    for name in ("auth_username_ref", "auth_password_ref"):
+        ref = str(params.get(name) or "")
+        secret = _resolve_secret(ref)
+        if not secret:
+            raise RuntimeError(
+                f"form login is configured but the credential referenced by {ref!r} is not "
+                "available; set that environment variable before starting the scan"
+            )
+        values[name] = secret
+    login = str(params.get("auth_login_url") or "")
+    if login.startswith("/"):
+        login = origin_of(targets[0]) + login
+    return FormLoginConfig(
+        login_url=login,
+        username=values["auth_username_ref"],
+        password=values["auth_password_ref"],
+        username_field=str(params.get("auth_username_field") or ""),
+    )
 
 
 class WebAppRunner:
@@ -150,7 +181,7 @@ class WebAppRunner:
     # ------------------------------------------------------------------ stages
 
     def _services(
-        self, ctx: JobContext, profile: WebScanProfile
+        self, ctx: JobContext, profile: WebScanProfile, state: _RunState
     ) -> tuple[HttpService, HttpService]:
         crawl_cfg = HttpClientConfig.from_policy(ctx.policy, verify_tls=profile.tls_verify)
         verified_cfg = HttpClientConfig.from_policy(ctx.policy, verify_tls=True)
@@ -158,17 +189,23 @@ class WebAppRunner:
         # `default_headers`; the certificate-only `verified` service deliberately does not
         # receive it -- transport checks don't need an authenticated session.
         auth_headers = _auth_headers(dict(ctx.scan.parameters))
+        login = _form_login(dict(ctx.scan.parameters), list(ctx.scan.authorized_targets))
+        jar = CookieJar() if login is not None else None
+        if login is not None and jar is not None:
+            state.session = FormSession(login, jar, lambda _kind, msg: ctx.emit("auth", msg))
         crawl = HttpService(
             ctx,
             self.transport_factory(crawl_cfg),
             max_redirects=profile.budgets.max_redirects,
             default_headers=auth_headers,
+            jar=jar,
+            session=state.session,
         )
         verified = HttpService(ctx, self.transport_factory(verified_cfg), max_redirects=0)
         return crawl, verified
 
     def _scan(self, ctx: JobContext, profile: WebScanProfile, state: _RunState) -> None:
-        crawl_service, verified_service = self._services(ctx, profile)
+        crawl_service, verified_service = self._services(ctx, profile, state)
         targets = list(ctx.scan.authorized_targets)
         origins = list(dict.fromkeys(origin_of(t) for t in targets))
         hosts = list(dict.fromkeys(urlsplit(t).netloc for t in targets))
@@ -180,6 +217,13 @@ class WebAppRunner:
                 continue
             hosts.remove(netloc)
             state.results += transport_checks(target, verified_service, ctx.guard.policy)
+
+        if state.session is not None:
+            ctx.stage("authentication", 8)
+            try:
+                state.session.login(crawl_service)
+            except LoginFailed as exc:
+                raise RuntimeError(f"form login failed: {exc}") from exc
 
         ctx.stage("crawl", 10)
         passive = PassiveChecks()
@@ -207,6 +251,7 @@ class WebAppRunner:
             checkpoint=ctx.checkpoint,
             progress=progress,
             on_page=on_page,
+            avoid_logout=state.session is not None,
         )
         starts = [(t, "target") for t in targets]
         for origin in origins:
@@ -233,6 +278,7 @@ class WebAppRunner:
                 boolean_enabled=boolean_on,
                 redirect_enabled=redirect_on,
                 post_forms=ctx.policy.active_probes.form_post_probes,
+                avoid_logout=state.session is not None,
             )
             active.run(state.crawl.pages, state.crawl.forms)
             state.results += active.results
@@ -469,6 +515,7 @@ class _RunState:
         self.profile = profile
         self.results: list[CheckResult] = []
         self.passive: PassiveChecks | None = None
+        self.session: FormSession | None = None
         self.crawl: CrawlResult | None = None
         self.components = ComponentDetector()
         self.tool_versions: dict[str, str] = {}

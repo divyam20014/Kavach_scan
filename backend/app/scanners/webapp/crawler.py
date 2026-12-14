@@ -24,6 +24,7 @@ from urllib.robotparser import RobotFileParser
 
 from app.integrations.http_service import HttpExchange, HttpService
 from app.scanners.webapp.html import HtmlInfo, parse_html
+from app.scanners.webapp.session import LOGOUT_URL
 from app.scope.canonical import CanonicalizationError, normalize_target
 from app.scope.engine import ScopePolicy
 
@@ -126,7 +127,9 @@ class Crawler:
         checkpoint: Callable[[], None],
         progress: Callable[[int, int], None] = lambda _done, _total: None,
         on_page: PageCallback | None = None,
+        avoid_logout: bool = False,
     ) -> None:
+        self.avoid_logout = avoid_logout
         self.service = service
         self.policy = policy  # re-read each time: the job refreshes its guard
         self.max_pages = max_pages
@@ -180,6 +183,9 @@ class Crawler:
             result.out_of_scope_links[host[:100]] += 1
             return None
         path = urlsplit(canonical).path
+        if self.avoid_logout and LOGOUT_URL.search(path):
+            result.skipped["logout_link"] += 1
+            return None
         ext = path[path.rfind(".") :].lower() if "." in path.rsplit("/", 1)[-1] else ""
         if ext in SKIP_EXTENSIONS:
             result.resources.add(canonical)

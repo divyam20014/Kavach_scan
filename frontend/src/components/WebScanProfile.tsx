@@ -11,9 +11,12 @@ export interface WebOptions {
   max_pages: number | "";
   max_depth: number | "";
   seed_paths: string;
-  auth_scheme: "none" | "bearer" | "header" | "cookie" | "basic";
+  auth_scheme: "none" | "bearer" | "header" | "cookie" | "basic" | "form";
   auth_header_name: string;
   auth_secret_ref: string;
+  auth_login_url: string;
+  auth_username_ref: string;
+  auth_password_ref: string;
 }
 
 export const DEFAULT_WEB_OPTIONS: WebOptions = {
@@ -27,6 +30,9 @@ export const DEFAULT_WEB_OPTIONS: WebOptions = {
   auth_scheme: "none",
   auth_header_name: "Authorization",
   auth_secret_ref: "",
+  auth_login_url: "/login",
+  auth_username_ref: "",
+  auth_password_ref: "",
 };
 
 /** Start-request parameters: only values that differ from defaults are sent. */
@@ -40,6 +46,12 @@ export function webParams(o: WebOptions): ScanParams {
   if (o.seed_paths.trim()) p.seed_paths = o.seed_paths.trim();
   if (o.auth_scheme !== "none") {
     p.auth_scheme = o.auth_scheme;
+    if (o.auth_scheme === "form") {
+      p.auth_login_url = o.auth_login_url.trim();
+      p.auth_username_ref = o.auth_username_ref.trim();
+      p.auth_password_ref = o.auth_password_ref.trim();
+      return p;
+    }
     if (o.auth_header_name.trim() && o.auth_header_name.trim() !== "Authorization") {
       p.auth_header_name = o.auth_header_name.trim();
     }
@@ -66,19 +78,30 @@ export function WebScanOptions({ value, onChange, limits }: { value: WebOptions;
         <TextInput label="Extra start paths (comma separated, e.g. /app/, /docs/)" value={value.seed_paths} onChange={(e) => set("seed_paths", e.currentTarget.value)} />
         <Select
           label="Authenticated crawling"
-          description="Crawl with a session credential already obtained outside this app. No login is ever attempted here; the secret is never typed here either — only the environment alias it's stored under."
+          description="Crawl with a session credential already obtained outside this app. Form login signs in once through the target's own login form with the account you name; it never guesses credentials. The secret is never typed here either — only the environment alias it's stored under."
           data={[
             { value: "none", label: "None (unauthenticated)" },
             { value: "bearer", label: "Bearer token" },
             { value: "header", label: "Custom header" },
             { value: "cookie", label: "Session cookie" },
             { value: "basic", label: "HTTP Basic" },
+            { value: "form", label: "Form login (username and password)" },
           ]}
           value={value.auth_scheme}
           onChange={(v) => v && set("auth_scheme", v as WebOptions["auth_scheme"])}
           allowDeselect={false}
         />
-        {value.auth_scheme !== "none" && (
+        {value.auth_scheme === "form" && (
+          <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="xs">
+            <TextInput label="Login page" description="A path such as /login (must be in scope)" value={value.auth_login_url}
+              onChange={(e) => set("auth_login_url", e.currentTarget.value)} placeholder="/login" />
+            <TextInput label="Username environment alias" value={value.auth_username_ref}
+              onChange={(e) => set("auth_username_ref", e.currentTarget.value)} placeholder="env:VAPT_APP_USER" />
+            <TextInput label="Password environment alias" value={value.auth_password_ref}
+              onChange={(e) => set("auth_password_ref", e.currentTarget.value)} placeholder="env:VAPT_APP_PASSWORD" />
+          </SimpleGrid>
+        )}
+        {value.auth_scheme !== "none" && value.auth_scheme !== "form" && (
           <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
             {value.auth_scheme !== "basic" && (
               <TextInput

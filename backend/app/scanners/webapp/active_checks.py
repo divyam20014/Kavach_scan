@@ -47,6 +47,7 @@ from app.scanners.webapp.checks import DB_ERRORS
 from app.scanners.webapp.crawler import HTML_TYPES, FormRecord, PageRecord
 from app.scanners.webapp.evidence import http_evidence
 from app.scanners.webapp.rules import CheckResult, Outcome
+from app.scanners.webapp.session import LOGOUT_URL
 from app.scope.engine import ScopePolicy
 
 SQLI_PROBE = "'"
@@ -205,7 +206,9 @@ class ActiveChecks:
         boolean_enabled: bool = False,
         redirect_enabled: bool = False,
         post_forms: bool = False,
+        avoid_logout: bool = False,
     ) -> None:
+        self.avoid_logout = avoid_logout
         self.service = service
         self.policy = policy
         self.sqli_enabled = sqli_enabled
@@ -240,10 +243,14 @@ class ActiveChecks:
             if self.boolean_enabled and self._sent < self.max_requests:
                 self._sqli_boolean(target)
 
+    def _is_logout(self, url: str) -> bool:
+        """With a logged-in session, never send requests to a link that would end it."""
+        return self.avoid_logout and bool(LOGOUT_URL.search(urlsplit(url).path))
+
     def _targets(self, pages: list[PageRecord], forms: list[FormRecord]) -> list[Target]:
         out: list[Target] = []
         for page in pages:
-            if page.content_type not in HTML_TYPES:
+            if page.content_type not in HTML_TYPES or self._is_logout(page.url):
                 continue
             query = tuple(parse_qsl(urlsplit(page.url).query, keep_blank_values=True))
             seen: set[str] = set()
@@ -259,6 +266,7 @@ class ActiveChecks:
                 form.login_form
                 or (form.method == "POST" and not self.post_forms)
                 or form.method not in ("GET", "POST")
+                or self._is_logout(form.action)
             ):
                 continue
             base = tuple((f, form.values.get(f, "")) for f in form.fields)
