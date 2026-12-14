@@ -86,3 +86,10 @@ a:hover .mantine-Card-root, button:hover .mantine-Card-root {
 .kv-stat span { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; }
 .kv-tabs-scroll .mantine-Tabs-list { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
 .kv-tabs-scroll .mantine-Tabs-tab { white-space: nowrap; }
+
+/* Project detail */
+.kv-tile { transition: border-color 0.12s, box-shadow 0.12s; }
+a:hover .kv-tile { border-color: #c7d2fe; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08); }
+.kv-tool { padding: 8px 10px; border: 1px solid var(--kv-line); border-radius: 8px; transition: background 0.12s; }
+.kv-tool:hover { background: #f1f5f9; }
+.kv-danger { border-color: #ffc9c9 !important; }

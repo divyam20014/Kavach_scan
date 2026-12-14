@@ -1,4 +1,4 @@
-import { Alert, Anchor, Badge, Button, Card, Code, Divider, Group, List, Modal, SimpleGrid, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { Anchor, Badge, Button, Card, Code, Group, List, Modal, SimpleGrid, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -37,6 +37,23 @@ function ProjectDetail({ overview }: { overview: ProjectOverview }) {
       },
     );
 
+  const pid = project.project_id;
+  const auth = project.authorization;
+  const tiles: { label: string; value: number; to: string }[] = [
+    { label: "Scans", value: counts.scan, to: `/scans?project_id=${pid}` },
+    { label: "Findings", value: counts.finding, to: `/findings?project_id=${pid}` },
+    { label: "Assets", value: counts.asset, to: `/projects/${pid}/surface` },
+    { label: "Evidence", value: counts.evidence, to: `/findings?project_id=${pid}` },
+    { label: "Imports", value: counts.import, to: `/projects/${pid}/imports` },
+    { label: "Reports", value: counts.report, to: `/projects/${pid}/reports` },
+  ];
+  const tools = [
+    { to: `/projects/${pid}/surface`, title: "Attack surface", text: "Map hosts, ports and web origins" },
+    { to: `/projects/${pid}/api-specs`, title: "API specs", text: "Test an OpenAPI / Swagger definition" },
+    { to: `/projects/${pid}/imports`, title: "Imports", text: "Bring in Nessus, Nmap, SARIF and more" },
+    { to: `/projects/${pid}/reports`, title: "Reports", text: "Issue · Evidence · Solution exports" },
+  ];
+
   return (
     <>
       <PageHeader
@@ -45,158 +62,180 @@ function ProjectDetail({ overview }: { overview: ProjectOverview }) {
         crumbs={[{ label: "Dashboard", to: "/" }, { label: "Projects", to: "/projects" }, { label: project.name }]}
         actions={
           <Group gap="sm" wrap="wrap" justify="flex-end">
-            {/* Primary: where an operator goes next most often. */}
-            <Button component={Link} to={`/findings?project_id=${project.project_id}`}>
+            <Button component={Link} to={`/findings?project_id=${pid}`}>
               Findings
             </Button>
-            <Button component={Link} to={`/projects/${project.project_id}/reports`} variant="filled" color="teal">
+            <Button component={Link} to={`/projects/${pid}/reports`} variant="filled" color="teal">
               Reports
             </Button>
-            <Divider orientation="vertical" />
-            {/* Secondary: the project's own scan/import sub-pages. */}
-            <Button component={Link} to={`/projects/${project.project_id}/surface`} variant="default">
-              Attack surface
-            </Button>
-            <Button component={Link} to={`/projects/${project.project_id}/api-specs`} variant="default">
-              API specs
-            </Button>
-            <Button component={Link} to={`/projects/${project.project_id}/imports`} variant="default">
-              Imports
-            </Button>
-            <Button component={Link} to={`/projects/${project.project_id}/edit`} variant="default">
+            <Button component={Link} to={`/projects/${pid}/edit`} variant="default">
               Edit
-            </Button>
-            <Divider orientation="vertical" />
-            {/* Consequential: archive is reversible, delete is not (see the confirmation modal). */}
-            <Button variant="subtle" color="gray" onClick={toggleArchive} loading={update.isPending}>
-              {archived ? "Restore" : "Archive"}
-            </Button>
-            <Button color="red" variant="light" onClick={() => setDeleting(true)}>
-              Delete…
             </Button>
           </Group>
         }
       />
       <Stack gap="md">
-        <Group gap="sm">
+        <Group gap="sm" align="center">
           <ProjectStatusLabel status={project.status} />
           <AuthorizationLabel status={authorization_status} />
           <Badge variant="outline" color="gray">
             Revision {project.revision}
           </Badge>
+          {auth && (
+            <Text size="sm" c="dimmed">
+              Authorized {formatDateTime(auth.window_start)} → {formatDateTime(auth.window_end)}
+            </Text>
+          )}
         </Group>
 
-        <Alert role="note" color="gray" title="Scanner availability" variant="light">
-          The web application scanner (safe mode), the attack-surface mapper and the API security scanner are available.
-        </Alert>
-
-        <SimpleGrid cols={{ base: 2, sm: 3, md: 6 }}>
-          {(["scan", "finding", "asset", "evidence", "import", "report"] as const).map((k) => (
-            <Card withBorder key={k} padding="sm">
-              <Text size="xs" c="dimmed">
-                {humanize(k)}s
-              </Text>
-              <Text fw={700} fz="xl">
-                {counts[k]}
-              </Text>
-            </Card>
+        <SimpleGrid cols={{ base: 2, sm: 3, md: 6 }} spacing="sm" aria-label="Project totals">
+          {tiles.map((t) => (
+            <Anchor component={Link} to={t.to} key={t.label} underline="never" c="inherit" aria-label={`${t.label}: ${t.value}`}>
+              <Card padding="sm" className="kv-tile">
+                <Text size="xs" c="dimmed" tt="uppercase" style={{ letterSpacing: "0.05em" }}>{t.label}</Text>
+                <Text fw={700} fz={26} lh={1.1}>{t.value}</Text>
+              </Card>
+            </Anchor>
           ))}
         </SimpleGrid>
 
-        <ScanTrendCard projectId={project.project_id} />
+        <Group align="flex-start" gap="md" wrap="wrap" className="kv-project-cols">
+          <Stack gap="md" style={{ flex: "2 1 520px", minWidth: 0 }}>
+            <StartJobCard project={project} />
 
-        <SimpleGrid cols={{ base: 1, md: 2 }}>
-          <Card withBorder component="section" aria-labelledby="auth-h">
-            <Title order={2} size="h4" id="auth-h" mb="sm">
-              Authorization
-            </Title>
-            {project.authorization ? (
-              <Table variant="vertical" layout="fixed">
-                <Table.Tbody>
-                  <Row label="Organization" value={project.authorization.organization} />
-                  <Row label="Target owner" value={project.authorization.target_owner} />
-                  <Row label="Authorized by" value={project.authorization.authorized_by} />
-                  <Row label="Reference" value={project.authorization.reference || "—"} />
-                  <Row label="Window start" value={formatDateTime(project.authorization.window_start)} />
-                  <Row label="Window end" value={formatDateTime(project.authorization.window_end)} />
-                  <Row label="Attestation" value={project.authorization.attestation_event_id ? `Recorded (${project.authorization.attestation_event_id})` : "Not recorded"} />
-                </Table.Tbody>
-              </Table>
-            ) : (
-              <Text size="sm" c="dimmed">
-                No authorization recorded. Add one by editing the project before any future scanning.
-              </Text>
-            )}
-          </Card>
-          <Card withBorder component="section" aria-labelledby="scope-h">
-            <Title order={2} size="h4" id="scope-h" mb="sm">
-              Scope
-            </Title>
-            <ScopeSummary scope={project.scope} />
-          </Card>
-        </SimpleGrid>
+            <Card component="section" aria-labelledby="scope-h">
+              <Title order={2} size="h4" id="scope-h" mb="sm">
+                Scope
+              </Title>
+              <ScopeSummary scope={project.scope} />
+            </Card>
 
-        <SimpleGrid cols={{ base: 1, md: 2 }}>
-          <Card withBorder component="section" aria-labelledby="limits-h">
-            <Title order={2} size="h4" id="limits-h" mb="sm">
-              Allowed modules & limits
-            </Title>
-            <Text size="sm">
-              Modules: {project.scan_policy.allowed_modules.length ? project.scan_policy.allowed_modules.map(humanize).join(", ") : "none selected"}
-            </Text>
-            <Text size="sm">
-              {project.scan_policy.requests_per_second} req/s · concurrency {project.scan_policy.max_concurrency} · max{" "}
-              {project.scan_policy.max_pages} pages · depth {project.scan_policy.max_crawl_depth} · max{" "}
-              {Math.round(project.scan_policy.max_duration_seconds / 60)} min
-            </Text>
-            <Text size="sm">
-              Evidence retention:{" "}
-              {project.scan_policy.evidence_retention_days ? `${project.scan_policy.evidence_retention_days} days` : "until manually deleted"}
-            </Text>
-            <Text size="sm">
-              Active injection confirmation: SQLi{" "}
-              {project.scan_policy.active_probes.sqli_error_differential ? "on" : "off"} · XSS{" "}
-              {project.scan_policy.active_probes.xss_reflection ? "on" : "off"} · SQLi boolean{" "}
-              {project.scan_policy.active_probes.sqli_boolean_differential ? "on" : "off"} · Redirect{" "}
-              {project.scan_policy.active_probes.open_redirect ? "on" : "off"} · POST forms{" "}
-              {project.scan_policy.active_probes.form_post_probes ? "on" : "off"}
-            </Text>
-          </Card>
-          <Card withBorder component="section" aria-labelledby="last-h">
-            <Title order={2} size="h4" id="last-h" mb="sm">
-              Last scan
-            </Title>
-            {last_scan ? (
-              <Anchor component={Link} to={`/projects/${project.project_id}/scans/${last_scan.scan_id}`} underline="never">
-                <Group>
-                  <ScanStateLabel state={last_scan.state} />
-                  <Text size="sm">{formatDateTime(last_scan.at)}</Text>
+            <Card component="section" aria-labelledby="limits-h">
+              <Title order={2} size="h4" id="limits-h" mb="sm">
+                Allowed modules & limits
+              </Title>
+              <Stack gap={6}>
+                <Group gap={4}>
+                  {project.scan_policy.allowed_modules.length ? (
+                    project.scan_policy.allowed_modules.map((m) => <Badge key={m} variant="light">{humanize(m)}</Badge>)
+                  ) : (
+                    <Text size="sm" c="dimmed">Modules: none selected</Text>
+                  )}
                 </Group>
-              </Anchor>
-            ) : (
-              <Text size="sm" c="dimmed">
-                No scans recorded for this project.
+                <Text size="sm">
+                  {project.scan_policy.requests_per_second} req/s · concurrency {project.scan_policy.max_concurrency} · max{" "}
+                  {project.scan_policy.max_pages} pages · depth {project.scan_policy.max_crawl_depth} · max{" "}
+                  {Math.round(project.scan_policy.max_duration_seconds / 60)} min
+                </Text>
+                <Text size="sm">
+                  Evidence retention:{" "}
+                  {project.scan_policy.evidence_retention_days ? `${project.scan_policy.evidence_retention_days} days` : "until manually deleted"}
+                </Text>
+                <Text size="sm">
+                  Active injection confirmation: SQLi{" "}
+                  {project.scan_policy.active_probes.sqli_error_differential ? "on" : "off"} · XSS{" "}
+                  {project.scan_policy.active_probes.xss_reflection ? "on" : "off"} · SQLi boolean{" "}
+                  {project.scan_policy.active_probes.sqli_boolean_differential ? "on" : "off"} · Redirect{" "}
+                  {project.scan_policy.active_probes.open_redirect ? "on" : "off"} · POST forms{" "}
+                  {project.scan_policy.active_probes.form_post_probes ? "on" : "off"}
+                </Text>
+              </Stack>
+            </Card>
+
+            <ScopePolicyCard project={project} />
+          </Stack>
+
+          <Stack gap="md" style={{ flex: "1 1 300px", minWidth: 0 }}>
+            <Card component="section" aria-labelledby="last-h">
+              <Title order={2} size="h4" id="last-h" mb="sm">
+                Last scan
+              </Title>
+              {last_scan ? (
+                <Anchor component={Link} to={`/projects/${pid}/scans/${last_scan.scan_id}`} underline="never">
+                  <Group>
+                    <ScanStateLabel state={last_scan.state} />
+                    <Text size="sm">{formatDateTime(last_scan.at)}</Text>
+                  </Group>
+                </Anchor>
+              ) : (
+                <Text size="sm" c="dimmed">
+                  No scans recorded for this project.
+                </Text>
+              )}
+              <Stack gap={2} mt="sm">
+                <Anchor component={Link} to={`/scans?project_id=${pid}`} size="sm" display="block">
+                  View this project's scan history
+                </Anchor>
+                <Anchor component={Link} to={`/findings?project_id=${pid}`} size="sm" display="block">
+                  View this project's findings
+                </Anchor>
+              </Stack>
+            </Card>
+
+            <Card component="section" aria-labelledby="tools-h">
+              <Title order={2} size="h4" id="tools-h" mb="sm">
+                Project tools
+              </Title>
+              <Stack gap="xs">
+                {tools.map((t) => (
+                  <Anchor component={Link} to={t.to} key={t.title} underline="never" c="inherit">
+                    <div className="kv-tool">
+                      <Text size="sm" fw={600}>{t.title} →</Text>
+                      <Text size="xs" c="dimmed">{t.text}</Text>
+                    </div>
+                  </Anchor>
+                ))}
+              </Stack>
+            </Card>
+
+            <Card component="section" aria-labelledby="auth-h">
+              <Title order={2} size="h4" id="auth-h" mb="sm">
+                Authorization
+              </Title>
+              {auth ? (
+                <Table variant="vertical" layout="fixed">
+                  <Table.Tbody>
+                    <Row label="Organization" value={auth.organization} />
+                    <Row label="Target owner" value={auth.target_owner} />
+                    <Row label="Authorized by" value={auth.authorized_by} />
+                    <Row label="Reference" value={auth.reference || "—"} />
+                    <Row label="Window start" value={formatDateTime(auth.window_start)} />
+                    <Row label="Window end" value={formatDateTime(auth.window_end)} />
+                    <Row label="Attestation" value={auth.attestation_event_id ? `Recorded (${auth.attestation_event_id})` : "Not recorded"} />
+                  </Table.Tbody>
+                </Table>
+              ) : (
+                <Text size="sm" c="dimmed">
+                  No authorization recorded. Add one by editing the project before any future scanning.
+                </Text>
+              )}
+            </Card>
+
+            <ScanTrendCard projectId={pid} />
+            <RecentChanges projectId={pid} />
+
+            <Card component="section" aria-labelledby="danger-h" className="kv-danger">
+              <Title order={2} size="h4" id="danger-h" mb={4}>
+                Manage project
+              </Title>
+              <Text size="xs" c="dimmed" mb="sm">
+                Archiving is reversible and hides the project from the default list. Deleting removes everything stored under it.
               </Text>
-            )}
-            <Stack gap={2} mt="sm">
-              <Anchor component={Link} to={`/scans?project_id=${project.project_id}`} size="sm" display="block">
-                View this project's scan history
-              </Anchor>
-              <Anchor component={Link} to={`/findings?project_id=${project.project_id}`} size="sm" display="block">
-                View this project's findings
-              </Anchor>
-            </Stack>
-          </Card>
-        </SimpleGrid>
-
-        <ScopePolicyCard project={project} />
-
-        <StartJobCard project={project} />
-
-        <RecentChanges projectId={project.project_id} />
+              <Group gap="sm">
+                {/* Archive is reversible; delete is not (see the confirmation modal). */}
+                <Button variant="default" onClick={toggleArchive} loading={update.isPending}>
+                  {archived ? "Restore" : "Archive"}
+                </Button>
+                <Button color="red" variant="light" onClick={() => setDeleting(true)}>
+                  Delete…
+                </Button>
+              </Group>
+            </Card>
+          </Stack>
+        </Group>
       </Stack>
 
-      {deleting && <DeleteProjectModal projectId={project.project_id} onClose={() => setDeleting(false)} />}
+      {deleting && <DeleteProjectModal projectId={pid} onClose={() => setDeleting(false)} />}
     </>
   );
 }
