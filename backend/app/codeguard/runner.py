@@ -312,9 +312,16 @@ class CodeGuardRunner(RepoScanRunner):
             raise stop
         assert result is not None
 
-        ctx.stage("findings", 96)
+        # Persisting findings is one atomic file write each, so with thousands of findings this
+        # stage is slow. Report real progress through it (97 -> 99) instead of sitting still,
+        # and honour cancellation between writes.
+        ctx.stage("findings", 97)
         writer = CodeGuardFindingWriter(ctx.repo, ctx.project_id, ctx.scan_id)
-        for f in result.findings:
+        total_findings = len(result.findings)
+        for i, f in enumerate(result.findings, start=1):
+            if i % 25 == 0:
+                ctx.checkpoint()
+                ctx.set_percent(97 + 2 * i / total_findings)
             writer.write_engine(f)
             ctx.incr(f"findings_{f.severity}")
         by_sev: dict[str, int] = {}
