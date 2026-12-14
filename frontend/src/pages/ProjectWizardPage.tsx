@@ -17,7 +17,7 @@ import {
   Title,
 } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { useCreateProject, useProject, useScopePreview, useUpdateProject } from "../api/hooks";
@@ -622,23 +622,59 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
           {active === 4 && preview?.scope && (
             <Stack>
               <Title order={2} size="h4">Review</Title>
-              <Text size="sm"><strong>{values.name}</strong> for {values.client_name}</Text>
-              <Text size="sm">
-                Authorization:{" "}
-                {existing && !authorizationTouched ? "unchanged" : values.includeAuthorization ? `${values.authorized_by} · ${values.window_start} → ${values.window_end} (local)` : "none (project will be flagged)"}
-              </Text>
-              <ScopeSummary scope={preview.scope} />
-              <Text size="sm">
-                Limits: {values.requests_per_second} req/s · concurrency {values.max_concurrency} · {values.max_pages} pages · {values.max_duration_minutes} min
-              </Text>
-              {values.repository_source === "path" && values.repository_path && (
-                <Text size="sm">Repository path: {values.repository_path}</Text>
+              <Text size="sm" c="dimmed">Check each section. Use Edit to jump back to a step; nothing is saved until you confirm below.</Text>
+              {!values.includeAuthorization && !(existing && !authorizationTouched) && (
+                <Alert color="yellow" variant="light" title="No authorization record" role="status">
+                  The project will be flagged as unauthorized, and active scans may be refused until an authorization record is added.
+                </Alert>
               )}
-              {values.repository_source === "url" && values.repository_url && (
+              {values.allowed_modules.length === 0 && (
+                <Alert color="blue" variant="light" role="status">
+                  No scanners are enabled yet. You can still create the project and enable modules later.
+                </Alert>
+              )}
+              <ReviewSection title="Project" onEdit={() => setActive(0)}>
+                <Text size="sm"><strong>{values.name}</strong> for {values.client_name}</Text>
+                {values.description && <Text size="sm" c="dimmed">{values.description}</Text>}
+                {splitLines(values.labels).length > 0 && (
+                  <Group gap={4}>{splitLines(values.labels).map((l) => <Badge key={l} variant="light">{l}</Badge>)}</Group>
+                )}
+              </ReviewSection>
+              <ReviewSection title="Authorization" onEdit={() => setActive(1)}>
                 <Text size="sm">
-                  Repository URL: {values.repository_url}
-                  {values.repository_credential_alias ? ` (credential: ${values.repository_credential_alias})` : ""}
+                  Authorization:{" "}
+                  {existing && !authorizationTouched ? "unchanged" : values.includeAuthorization ? `${values.authorized_by} · ${values.window_start} → ${values.window_end} (local)` : "none (project will be flagged)"}
                 </Text>
+                {values.includeAuthorization && !(existing && !authorizationTouched) && (
+                  <Text size="xs" c="dimmed">{values.organization} · target owner {values.target_owner}{values.reference ? ` · ref ${values.reference}` : ""}</Text>
+                )}
+              </ReviewSection>
+              <ReviewSection title="Scope" onEdit={() => setActive(2)}>
+                <ScopeSummary scope={preview.scope} />
+              </ReviewSection>
+              <ReviewSection title="Scanners & limits" onEdit={() => setActive(3)}>
+                <Group gap={4}>
+                  {values.allowed_modules.length === 0 ? <Text size="sm" c="dimmed">No modules enabled</Text> : values.allowed_modules.map((m) => <Badge key={m} variant="light">{m.replace(/_/g, " ")}</Badge>)}
+                </Group>
+                <Text size="sm">
+                  Limits: {values.requests_per_second} req/s · concurrency {values.max_concurrency} · {values.max_pages} pages · {values.max_duration_minutes} min
+                </Text>
+                {[values.active_sqli, values.active_xss, values.active_sqli_boolean, values.active_redirect, values.active_form_post].some(Boolean) && (
+                  <Badge color="orange" variant="light">Active injection probes enabled</Badge>
+                )}
+              </ReviewSection>
+              {(values.repository_source === "path" ? values.repository_path : values.repository_url) && (
+                <ReviewSection title="Repository" onEdit={() => setActive(3)}>
+                  {values.repository_source === "path" && values.repository_path && (
+                    <Text size="sm">Repository path: {values.repository_path}</Text>
+                  )}
+                  {values.repository_source === "url" && values.repository_url && (
+                    <Text size="sm">
+                      Repository URL: {values.repository_url}
+                      {values.repository_credential_alias ? ` (credential: ${values.repository_credential_alias})` : ""}
+                    </Text>
+                  )}
+                </ReviewSection>
               )}
             </Stack>
           )}
@@ -671,6 +707,18 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
       </Card>
       </Group>
     </>
+  );
+}
+
+function ReviewSection({ title, onEdit, children }: { title: string; onEdit: () => void; children: ReactNode }) {
+  return (
+    <Card withBorder padding="sm" component="section" aria-label={`${title} summary`}>
+      <Group justify="space-between" mb={6}>
+        <Text size="xs" fw={700} tt="uppercase" c="dimmed" style={{ letterSpacing: "0.06em" }}>{title}</Text>
+        <Button size="compact-xs" variant="subtle" onClick={onEdit} aria-label={`Edit ${title.toLowerCase()}`}>Edit</Button>
+      </Group>
+      <Stack gap={6}>{children}</Stack>
+    </Card>
   );
 }
 
