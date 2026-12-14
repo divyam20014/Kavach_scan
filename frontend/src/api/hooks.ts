@@ -273,21 +273,6 @@ export function useSetKillSwitch() {
   });
 }
 
-/** The standalone "Repository Scan" page's one-step flow (security/reliability/scope
- * roadmap follow-up): creates a scope-less repo_scan-only project, then immediately starts
- * the scan on it, so the operator never sees the generic network-scope wizard at all. */
-export function useCreateAndStartRepoScan() {
-  const invalidate = useInvalidateAll();
-  return useMutation({
-    mutationFn: async (args: { project: RepoScanProjectCreate; scan: StartScanRequest }) => {
-      const project = await api.post<Project>("/api/projects", args.project);
-      const scan = await api.post<ScanJob>(`/api/projects/${enc(project.project_id)}/scans`, args.scan);
-      return { project, scan };
-    },
-    onSuccess: invalidate,
-  });
-}
-
 export function useStartScan(projectId: string) {
   const invalidate = useInvalidateAll();
   return useMutation({

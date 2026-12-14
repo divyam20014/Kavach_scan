@@ -1,10 +1,9 @@
-import { ActionIcon, AppShell, Burger, Button, Divider, Group, NavLink, ScrollArea, Text, Title, Tooltip } from "@mantine/core";
+import { ActionIcon, AppShell, Burger, Divider, Group, NavLink, ScrollArea, Text, Title, Tooltip } from "@mantine/core";
 import { useDisclosure, useLocalStorage } from "@mantine/hooks";
-import { useEffect, useRef, type ReactNode } from "react";
-import { Navigate, NavLink as RouterNavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import type { ReactNode } from "react";
+import { NavLink as RouterNavLink, Outlet, useLocation } from "react-router-dom";
 import { useVersion } from "../api/hooks";
 import { KillSwitchControl } from "../components/JobControls";
-import { type AppMode, useAppMode } from "../lib/mode";
 import { LAYOUT } from "../theme/tokens";
 
 // Minimal inline line-icons (no icon-library dependency added for this) -- one per nav
@@ -31,94 +30,38 @@ const ICONS: Record<string, ReactNode> = {
 
 type NavSection = { label: string; items: { to: string; label: string; icon: string; end?: boolean }[] };
 
-// Three sections, in the order an operator actually works: start a project, review results
-// across projects, then system-level pages. Every entry here is a real, implemented route —
-// project-scoped pages (imports, reports, attack surface, API specs) are reached from the
-// project itself (see ProjectDetailPage) rather than listed again at the top level.
-//
-// Mode-aware (TBD-116): VAPT Scan and Repository Scan are kept entirely separate feature
-// areas, never shown together. "vapt" gets everything except the Repository Scan entry
-// point; "repo" gets only that entry point, nothing else; no mode chosen yet gets no nav
-// at all (the chooser itself has nothing to navigate to).
-function navSectionsFor(mode: AppMode): NavSection[] {
-  if (mode === "repo") {
-    return [
-      { label: "Scan", items: [{ to: "/repo-scan", label: "Repository Scan", icon: "repo" }] },
-      {
-        label: "Results",
-        items: [{ to: "/codeguard", label: "CodeGuard", icon: "findings", end: true }],
-      },
-      { label: "Configure", items: [{ to: "/codeguard/rules", label: "CodeGuard rules", icon: "audit" }] },
-    ];
-  }
-  if (mode === "vapt") {
-    return [
-      { label: "Overview", items: [{ to: "/", label: "Dashboard", icon: "dashboard", end: true }] },
-      {
-        label: "Assess",
-        items: [
-          { to: "/projects", label: "Projects", icon: "projects" },
-          { to: "/scans", label: "Scans", icon: "scans" },
-          { to: "/assets", label: "Assets", icon: "assets" },
-        ],
-      },
-      { label: "Results", items: [{ to: "/findings", label: "Findings", icon: "findings" }] },
-      {
-        label: "System",
-        items: [
-          { to: "/integrations", label: "Integrations & CVE data", icon: "integrations" },
-          { to: "/audit", label: "Audit log", icon: "audit" },
-          { to: "/settings", label: "Settings & storage", icon: "settings" },
-          { to: "/help", label: "Help & limitations", icon: "help" },
-        ],
-      },
-    ];
-  }
-  return [];
-}
-
-/** Whether `path` belongs to Repository Scan mode: the start form itself, or any
- * project-scoped page (`/projects/<id>/...`) -- that's where a started scan's own progress,
- * findings and reports actually live (`RepositoryScanStartPage` navigates straight to
- * `/projects/<id>/scans/<id>` once a scan starts). `/projects` (the list) and
- * `/projects/new` are NOT project-scoped and stay VAPT-only. */
-function isRepoScope(path: string): boolean {
-  if (path === "/repo-scan" || path === "/codeguard" || path.startsWith("/codeguard/")) return true;
-  const parts = path.split("/").filter(Boolean);
-  return parts[0] === "projects" && parts[1] !== undefined && parts[1] !== "new";
-}
-
-/** Keeps every route but the index ("/", handled by `HomeRoute` in `App.tsx`) consistent
- * with the current mode. A direct link/bookmark to a route while no mode is chosen yet
- * infers and remembers the mode from the path itself (`/repo-scan` -> "repo", anything
- * else -> "vapt") rather than bouncing through the chooser -- existing deep links keep
- * working exactly as before this feature. Once a mode *is* set, a route that belongs to
- * the other mode is redirected to that mode's home, so the separation still holds.
- *
- * Inference runs at most once per mount (`inferredRef`), not on every render where
- * `mode === ""`. `setMode("")` (the header's "Switch mode" control) and the router's own
- * navigation back to "/" are two separate state updates, not one atomic batch -- they land
- * in different commits, so there is a real intermediate render where `mode` has already
- * been cleared but `path` is still the *previous* page. Without the once-only guard, that
- * intermediate render's "no mode yet" check would immediately re-infer a mode from the
- * stale path and silently undo the switch (confirmed directly: switching mode from the
- * scan-detail page reached after starting a scan always landed back on "vapt" instead of
- * the chooser). */
-function useModeGuard(mode: AppMode, setMode: (mode: AppMode) => void): ReactNode {
-  const location = useLocation();
-  const path = location.pathname;
-  const inferredRef = useRef(false);
-  useEffect(() => {
-    if (!inferredRef.current && path !== "/" && mode === "") {
-      inferredRef.current = true;
-      setMode(path === "/repo-scan" ? "repo" : "vapt");
-    }
-  }, [path, mode, setMode]);
-  if (path === "/") return null;
-  if (mode === "repo" && !isRepoScope(path)) return <Navigate to="/repo-scan" replace />;
-  if (mode === "vapt" && path === "/repo-scan") return <Navigate to="/" replace />;
-  return null;
-}
+// Sections in the order an operator works: overview, run assessments, review results, then
+// system pages. Every entry is a real route; project-scoped pages (imports, reports, attack
+// surface, API specs) are reached from the project itself. Source-code scanning lives under
+// "Code" (CodeGuard), alongside the web/API assessments rather than in a separate mode.
+const NAV_SECTIONS: NavSection[] = [
+  { label: "Overview", items: [{ to: "/", label: "Dashboard", icon: "dashboard", end: true }] },
+  {
+    label: "Assess",
+    items: [
+      { to: "/projects", label: "Projects", icon: "projects" },
+      { to: "/scans", label: "Scans", icon: "scans" },
+      { to: "/assets", label: "Assets", icon: "assets" },
+    ],
+  },
+  {
+    label: "Code",
+    items: [
+      { to: "/codeguard", label: "CodeGuard", icon: "repo", end: true },
+      { to: "/codeguard/rules", label: "CodeGuard rules", icon: "audit" },
+    ],
+  },
+  { label: "Results", items: [{ to: "/findings", label: "Findings", icon: "findings" }] },
+  {
+    label: "System",
+    items: [
+      { to: "/integrations", label: "Integrations & CVE data", icon: "integrations" },
+      { to: "/audit", label: "Audit log", icon: "audit" },
+      { to: "/settings", label: "Settings & storage", icon: "settings" },
+      { to: "/help", label: "Help & limitations", icon: "help" },
+    ],
+  },
+];
 
 export function AppLayout() {
   const [opened, { toggle, close }] = useDisclosure();
@@ -127,16 +70,11 @@ export function AppLayout() {
   const [collapsed, setCollapsed] = useLocalStorage({ key: "kavach-nav-collapsed", defaultValue: false });
   const version = useVersion();
   const location = useLocation();
-  const navigate = useNavigate();
-  const [mode, setMode] = useAppMode();
-  const navSections = navSectionsFor(mode);
-  const guardRedirect = useModeGuard(mode, setMode);
+  const navSections = NAV_SECTIONS;
   // The icon-rail collapse is a desktop-only display mode -- the mobile drawer (opened via
   // the burger) is a completely different UI (full-width overlay, closed by default) and
   // must always show full labels, regardless of the desktop rail's remembered state.
   const showLabels = !collapsed || opened;
-
-  if (guardRedirect) return guardRedirect;
 
   return (
     <AppShell
@@ -185,25 +123,6 @@ export function AppLayout() {
             </Group>
           </Group>
           <Group gap="md" wrap="nowrap">
-            {mode !== "" && (
-              <span className="kv-mode-pill" aria-hidden="true">
-                <i />
-                {mode === "repo" ? "Repository Scan" : "VAPT Scan"}
-              </span>
-            )}
-            {mode !== "" && (
-              <Button
-                variant="light"
-                color="gray"
-                size="xs"
-                onClick={() => {
-                  setMode("");
-                  navigate("/");
-                }}
-              >
-                Switch mode
-              </Button>
-            )}
             <KillSwitchControl />
             {/* Non-critical context, dropped first on narrow screens so it never crowds
                 or overlaps the safety-critical kill-switch control next to it. */}

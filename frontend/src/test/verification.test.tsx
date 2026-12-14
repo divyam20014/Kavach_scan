@@ -10,7 +10,6 @@ import { emptyPage, emptySummary, mockApi, renderAt, VERSION } from "./utils";
 // "/" is the mode chooser until a mode is chosen (TBD-116); these tests exercise VAPT-mode
 // keyboard navigation specifically, so they preset that mode rather than click through it.
 beforeEach(() => {
-  localStorage.setItem("kavach-app-mode", JSON.stringify("vapt"));
 });
 
 const base = {

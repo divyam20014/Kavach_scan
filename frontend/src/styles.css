@@ -39,12 +39,6 @@ body { background: var(--kv-bg); }
 
 .app-header { box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04); }
 .kv-brand { color: #fff; font-weight: 700; letter-spacing: -0.01em; text-decoration: none; }
-.kv-mode-pill {
-  display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
-  font-size: 12px; font-weight: 600; color: #e2e8f0; background: rgba(148, 163, 184, 0.16);
-  border: 1px solid rgba(148, 163, 184, 0.25);
-}
-.kv-mode-pill i { width: 7px; height: 7px; border-radius: 50%; background: #4ade80; display: inline-block; }
 
 /* Dark sidebar */
 .mantine-AppShell-navbar { background: var(--kv-nav); border-right: 1px solid #1e293b; }
@@ -72,12 +66,6 @@ a:hover .mantine-Card-root, button:hover .mantine-Card-root {
 .kv-block { border-left: 4px solid var(--kv-line) !important; }
 .kv-block-evidence { border-left-color: #475569 !important; }
 .kv-block-solution { border-left-color: #16a34a !important; background: #f0fdf4; }
-
-/* Mode chooser */
-.kv-mode-card { height: 100%; border-top: 4px solid var(--kv-accent); }
-.kv-mode-card.repo { border-top-color: #12b886; }
-.kv-mode-card ul { margin: 8px 0 0; padding-left: 18px; color: #475569; font-size: 14px; }
-.kv-mode-card li { margin: 2px 0; }
 
 @media (prefers-reduced-motion: reduce) {
   a .mantine-Card-root, button .mantine-Card-root { transition: none; transform: none !important; }

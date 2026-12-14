@@ -6,6 +6,9 @@ This file is updated at the end of each implementation phase. See `docs/IMPLEMEN
 
 ## [Unreleased] — 0.0.1 (Phase 13)
 
+### Changed
+- Removed the standalone Repository Scan page (`/repo-scan`) and the VAPT/Repository mode chooser. The app opens on the dashboard; CodeGuard (and its rules) moved into the main navigation under "Code". The `repo_scan` engine is unchanged — CodeGuard and project scans still use it.
+
 ### Added
 - Authenticated web crawl through a login form (`auth_scheme=form`, TBD-117): credentials from environment aliases, an in-memory host-only cookie jar, automatic re-login when the session expires, and no crawling or probing of logout or account-deletion links.
 - Active web checks extended (TBD-116, all opt-in and off by default): context-aware reflected XSS, two-step error-based SQLi, new `WEB-SQLI-002` boolean differential and `WEB-REDIR-001` open redirect, and optional probing of non-login POST forms. Three new policy toggles with wizard checkboxes.

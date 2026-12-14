@@ -7,7 +7,6 @@ import { emptyPage, emptySummary, mockApi, overview, PID, renderAt, VERSION } fr
 // "/" is the mode chooser until a mode is chosen (TBD-116); these tests exercise the
 // VAPT-mode app shell specifically, so they preset that mode rather than click through it.
 beforeEach(() => {
-  localStorage.setItem("kavach-app-mode", JSON.stringify("vapt"));
 });
 
 const base = {
