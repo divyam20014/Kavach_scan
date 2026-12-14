@@ -36,13 +36,36 @@ SUPPORTED = frozenset({"python", *tl.SPECS})
 MAX_FLOWS = 2000
 MAX_JOIN = 30
 MAX_FLOAT_PER_FILE = 3
+MAX_HELPER_RUNS = 1500  # analyses of a helper function with a request value passed in from its caller
+MAX_HELPER_DEPTH = 3  # calls followed from a function that already holds a request value
+MAX_CALLEE_TEXT = 60_000  # characters of callee source searched for controls (lock, check, price lookup...)
+_GENERIC_CALLEE_PARAMS = frozenset({"self", "cls", "this"})
+#: Method names too common to attribute to a repository function when the receiver's class is unknown.
+_COMMON_METHODS = frozenset({
+    "get", "set", "add", "update", "save", "create", "delete", "remove", "put", "post", "patch", "find", "all", "run", "send", "call",
+    "apply", "map", "filter", "load", "read", "write", "open", "close", "format", "join", "start", "stop", "init", "commit", "flush",
+    "execute", "query", "insert", "append", "extend", "pop", "clear", "copy", "items", "keys", "values", "count", "index", "sort", "handle",
+    "process", "submit", "fetch", "list", "push", "emit", "on", "off", "then", "catch", "next", "reset", "refresh", "check", "validate",
+})
+#: Helpers that only convert, validate or log a value: following a request value into them finds nothing but noise.
+_PLUMBING_CALLEE = re.compile(r"(?i)^(?:try_?)?(?:parse|validate|sanitize|sanitise|convert|escape|encode|decode|normali[sz]e|clean|trim|format|"
+                              r"log|print|debug|verify|check|assert|ensure|require|to_?\w+|from_?\w+|is_?\w+|has_?\w+)")
+_RECV_ASSIGN = re.compile(r"(?:^|[\s;(,])(?:self\.|this\.|@)?(\w+)\s*(?::\s*[\w\[\], .]+)?=\s*(?:new\s+|await\s+)?([A-Z]\w*)\s*\(", re.M)
+_RECV_TYPED = re.compile(r"(?:^|[\s;(,])(?:private\s+|protected\s+|public\s+|final\s+|readonly\s+|val\s+|var\s+|lateinit\s+)*([A-Z]\w*)(?:<[^>]*>)?\s+(\w+)\s*[;=,)]", re.M)
 
 LIMITATIONS = [
     "Business-logic analysis is lexical and runs one function at a time: a check performed in a helper, a service layer, a database "
     "constraint, a trigger, a gateway or middleware is not seen. Input-model constraints (gt=0, @Positive, .positive()) are found by "
     "field name in the same file and by class name for typed handler parameters.",
-    "Request values are followed through assignments, conversions and loops inside the function. Passing a value to any other call "
-    "(a lookup, a calculation) ends the tracking, so a client price that is laundered through a helper is missed.",
+    "Request values are followed through assignments, conversions and loops inside the function. Passing a value to another call "
+    "(a lookup, a calculation) ends the tracking, except when the call resolves to exactly one function of the repository: then that "
+    "function is analysed again with the argument treated as request input (up to three calls deep), so a client price handed to a "
+    "service method is still followed. Calls that cannot be resolved to one definition (library code, overloaded or duplicated names, "
+    "values reached through a dependency container) end the tracking.",
+    "Controls are searched in the function and in the repository functions it calls (two calls deep, confirmed calls only) and, for a "
+    "helper reached from a handler, in the calling chain. A check in one function and the update in another is reported when the "
+    "caller holds one of them and the callee the other; a flow whose check and update are in two different callees, or whose parts "
+    "meet only through a queue, an event or the database, is not seen.",
     "Field meaning is inferred from names (price, total, quantity, amount, balance, stock, status). A differently named field is missed "
     "and a harmless field with such a name can be flagged.",
     "Race conditions are reported only when the check and the update of the same field are in one function and no lock, conditional "
@@ -258,6 +281,7 @@ class LogicResult:
     routes_total: int = 0
     routes_joined: int = 0
     repo_rate_limited: bool = False
+    helper_runs: int = 0
 
     def summary(self) -> dict[str, Any]:
         by_rule: dict[str, int] = {}
@@ -270,7 +294,7 @@ class LogicResult:
         return {"functions_analysed": self.functions_analysed, "files_analysed": self.files_analysed, "flows": len(self.flows),
                 "flows_by_category": by_cat, "flows_with_findings": sum(1 for f in self.flows if f["findings"]),
                 "routes": self.routes_total, "routes_joined_to_handler": self.routes_joined,
-                "repository_rate_limiting": self.repo_rate_limited, "findings": len(self.findings), "findings_by_rule": by_rule,
+                "repository_rate_limiting": self.repo_rate_limited, "helper_calls_followed": self.helper_runs, "findings": len(self.findings), "findings_by_rule": by_rule,
                 "rules": len(ALL_IDS)}
 
 
@@ -424,8 +448,18 @@ class _Event:
 
 
 class _Func:
-    def __init__(self, eng: _Engine, sf: SourceFile, fn: symbols.Func, eps: list[Endpoint], excluded: set[int]) -> None:
+    def __init__(self, eng: _Engine, sf: SourceFile, fn: symbols.Func, eps: list[Endpoint], excluded: set[int],
+                 seed: dict[str, Taint] | None = None, chain: list[TraceStep] | None = None, upstream: str = "") -> None:
         self.eng, self.sf, self.fn, self.eps = eng, sf, fn, eps
+        self.seed = seed  # parameters that receive a request value from the caller (None: an ordinary pass)
+        self.chain = chain or []  # the calls that carried the request value here, outermost first
+        self.upstream = upstream  # source of the functions on that chain, searched for controls
+        self.helper_text = ""  # source of the repository functions this one calls
+        self.call_sites: list[tuple[int, str, symbols.Func]] = []
+        self.taint_calls: list[tuple[int, str, symbols.Func, dict[str, Taint]]] = []
+        self.inherited: dict[tuple[int, str], tuple[str, int, str, str]] = {}  # (line, field) -> callee path, line, code, qual
+        self.inherited_checks: dict[str, str] = {}  # field -> qual of the callee that checks it
+        self.ctl = ""  # text searched for controls: this function, its callees and the calling chain
         self.lang = sf.language
         lines = sf.text.splitlines()
         self.lo = lo = max(1, fn.start - (3 if self.lang != "python" else 0))  # annotations above a method belong to it
@@ -453,7 +487,7 @@ class _Func:
     # -- taint
 
     def _seed_params(self) -> None:
-        if not self.eps:
+        if not self.eps or self.seed is not None:
             return
         if self.lang in ("javascript", "typescript"):  # `async ({ params, body }: Request, res) => ...`
             m = re.search(r"\(\s*\{([^}]*)\}\s*(?::\s*\w+)?\s*[,)]", self.header)
@@ -577,17 +611,22 @@ class _Func:
 
     def walk(self) -> None:
         self._seed_params()
+        for p, t in (self.seed or {}).items():
+            self.env[p] = self.seen_vars[p] = t
         for line, text in self.stmts:
             occs = self.occurrences(text, line)
             if occs:
                 self.saw_request = True
             cond = bool(_COND.match(text))
+            self.eng.follow_calls(self, text, line, cond)
             for m in SERVER_PRICE.finditer(text):
                 if not any(o.start <= m.start() < o.end for o in occs):
                     self.server_price = True
             if cond:
                 self._conditional(text, line, occs)
             else:
+                if _CMP.search(text) and (re.match(r"\s*(?:return|yield|assert)\b", text) or _ASSIGN.match(text)):
+                    self._conditional(text, line, occs)  # `return wallet.balance >= amount` is a check as well
                 self._uses(text, line, occs)
             self._resource_writes(text, line, occs, cond)
             if PAID_MARK.search(text):
@@ -696,6 +735,16 @@ class _Engine:
         self._classes: dict[str, list[str]] | None = None
         self._bounded: dict[str, set[str]] = {}
         self.res.repo_rate_limited = any(RATE_LIMIT.search(f.text) for f in files)
+        self._sym: symbols.Symbols | None = None
+        self._out: dict[str, list[reach.Edge]] = {}
+        self._callees: dict[str, dict[str, symbols.Func]] = {}
+        self._lines: dict[str, list[str]] = {}
+        self._recv_types: dict[str, dict[str, set[str]]] = {}
+        self._plains: dict[str, _Func | None] = {}
+        self._anchors: set[str] = set()
+        self._helper_seen: set[tuple[str, tuple[tuple[str, tuple[str, ...]], ...]]] = set()
+        self._helper_queue: list[tuple[symbols.Func, dict[str, Taint], list[TraceStep], list[Endpoint], int, str]] = []
+        self._eps_by_fid: dict[str, list[Endpoint]] = {}
 
     def classes(self) -> dict[str, list[str]]:
         if self._classes is None:
@@ -721,6 +770,9 @@ class _Engine:
         eps_by_fid: dict[str, list[Endpoint]] = {}
         for r in roots:
             eps_by_fid.setdefault(r.fid, []).append(r.entry)
+        self._sym = sym
+        self._eps_by_fid = eps_by_fid
+        self._out = reach.resolve_calls(sym).out
         self.res.routes_joined = len(self.endpoints) - len(unresolved)
         if sym.parse_errors:
             self.res.warnings.append(f"{len(sym.parse_errors)} Python file(s) could not be parsed and were not analysed for business logic")
@@ -730,15 +782,16 @@ class _Engine:
             sf = self.by_path.get(path)
             if sf is None:
                 continue
-            funcs = [sym.funcs[f] for f in fids]
-            for fn in funcs:
-                inner = {ln for g in funcs if g is not fn and fn.start < g.start and g.end <= fn.end for ln in range(g.start, g.end + 1)}
-                fa = _Func(self, sf, fn, eps_by_fid.get(fn.fid, []), inner)
+            for fn in (sym.funcs[f] for f in fids):
+                fa = _Func(self, sf, fn, eps_by_fid.get(fn.fid, []), self._inner_lines(fn))
                 fa.walk()
+                self._prepare(fa)
                 n = self._decide(fa)
                 self._flow(fa, n)
+                self._queue_helpers(fa, [], 0)
                 self.res.functions_analysed += 1
                 analysed_files.add(path)
+        self._run_helpers()
         self.res.files_analysed = len(analysed_files)
         self._rate_limits(eps_by_fid, sym)
         for sf in self.files:
@@ -748,11 +801,217 @@ class _Engine:
             self.res.flows = self.res.flows[:MAX_FLOWS]
         return self.res
 
+    # -- calls into repository functions
+
+    def _inner_lines(self, fn: symbols.Func) -> set[int]:
+        assert self._sym is not None
+        return {ln for fid in self._sym.by_file.get(fn.path, []) for g in [self._sym.funcs[fid]]
+                if g is not fn and fn.start < g.start and g.end <= fn.end for ln in range(g.start, g.end + 1)}
+
+    def raw_text(self, fn: symbols.Func) -> str:
+        lines = self._lines.get(fn.path)
+        if lines is None:
+            sf = self.by_path.get(fn.path)
+            lines = self._lines[fn.path] = sf.text.splitlines() if sf else []
+        return "\n".join(lines[max(0, fn.start - 1):fn.end])
+
+    def callees_of(self, fn: symbols.Func) -> dict[str, symbols.Func]:
+        """Repository functions this one calls, by name; a name with several possible targets is left out."""
+        got = self._callees.get(fn.fid)
+        if got is None:
+            assert self._sym is not None
+            by_name: dict[str, set[str]] = {}
+            for e in self._out.get(fn.fid, []):
+                dst = self._sym.funcs.get(e.dst)
+                if dst is not None and e.kind == "call" and dst.language == fn.language:
+                    by_name.setdefault(dst.name, set()).add(dst.fid)
+            got = self._callees[fn.fid] = {n: self._sym.funcs[next(iter(f))] for n, f in by_name.items() if len(f) == 1}
+        return got
+
+    def _receiver_types(self, path: str) -> dict[str, set[str]]:
+        got = self._recv_types.get(path)
+        if got is None:
+            got = {}
+            sf = self.by_path.get(path)
+            if sf is not None:
+                for m in _RECV_ASSIGN.finditer(sf.text):
+                    got.setdefault(m.group(1), set()).add(m.group(2))
+                for m in _RECV_TYPED.finditer(sf.text):
+                    got.setdefault(m.group(2), set()).add(m.group(1))
+            self._recv_types[path] = got
+        return got
+
+    def _receiver_ok(self, fn: symbols.Func, recv: str | None, target: symbols.Func) -> bool:
+        assert self._sym is not None
+        if not recv:
+            return True
+        if recv in ("self", "this", "cls", "super"):
+            return not target.cls or target.cls == fn.cls or recv == "super"
+        declared = self._sym.types.get(fn.path, {}).get(recv, "")
+        inferred = self._receiver_types(fn.path).get(recv, set())
+        if declared or inferred:
+            return target.cls in ({declared} | inferred)
+        if recv == target.cls or recv in self._sym.imports.get(fn.path, {}):
+            return True
+        # the receiver's class is not known: accept only a distinctive method name defined once in the repository
+        return target.name not in _COMMON_METHODS and len(self._sym.by_name.get(target.name, ())) == 1
+
+    def follow_calls(self, fa: _Func, text: str, line: int, cond: bool) -> None:
+        """Record calls to repository functions in one statement and the request values passed to them."""
+        callees = self.callees_of(fa.fn)
+        if not callees:
+            return
+        for name, target in callees.items():
+            if name not in text:
+                continue
+            for m in re.finditer(rf"(?:(?P<recv>[A-Za-z_$][\w$]*)\s*(?:\.|->|::)\s*)?\b{re.escape(name)}\s*\(", text):
+                if re.search(r"(?:\bdef|\bfunction|\bfunc|\bfn|\bnew)\s*$", text[:m.start()]) or not self._receiver_ok(fa.fn, m.group("recv"), target):
+                    continue
+                fa.call_sites.append((line, text.strip()[:200], target))
+                if cond:
+                    break
+                seed = {} if _PLUMBING_CALLEE.match(name) else self._arg_taints(fa, target, text, m.end(), line)
+                if seed:
+                    fa.taint_calls.append((line, text.strip()[:200], target, seed))
+                break
+
+    @staticmethod
+    def _split_args(text: str, start: int) -> list[str]:
+        args: list[str] = []
+        depth, cur, quote = 0, "", ""
+        for ch in text[start:]:
+            if quote:
+                cur += ch
+                if ch == quote:
+                    quote = ""
+                continue
+            if ch in "\"'":
+                quote = ch
+            elif ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                if depth == 0:
+                    break
+                depth -= 1
+            elif ch == "," and depth == 0:
+                args.append(cur)
+                cur = ""
+                continue
+            cur += ch
+        if cur.strip():
+            args.append(cur)
+        return args
+
+    def _arg_taints(self, fa: _Func, target: symbols.Func, text: str, start: int, line: int) -> dict[str, Taint]:
+        params = [p.lstrip("$@*&") for p in target.params]
+        if target.cls and params and params[0] in _GENERIC_CALLEE_PARAMS:
+            params = params[1:]
+        seed: dict[str, Taint] = {}
+        for i, arg in enumerate(self._split_args(text, start)):
+            kw = re.match(r"\s*([A-Za-z_]\w*)\s*=(?!=)\s*(.*)$", arg, re.S)
+            name, expr = (kw.group(1), kw.group(2)) if kw else (params[i] if i < len(params) else "", arg)
+            if not name or name not in params or norm_key(name) in _FRAMEWORK_PARAMS or name.startswith("_") or arg.lstrip().startswith(("*", "...")):
+                continue
+            occ = [o for o in fa.occurrences(expr, line) if _first_call(expr, o.start) is None]
+            if occ:
+                origins = frozenset().union(*(o.origins for o in occ))
+                real = target.params[params.index(name) + (len(target.params) - len(params))]
+                seed[real] = Taint(origins, occ[0].src_line, occ[0].src_code)
+        return seed
+
+    def _plain(self, fn: symbols.Func) -> _Func | None:
+        if fn.fid not in self._plains:
+            sf = self.by_path.get(fn.path)
+            fa = None
+            if sf is not None:
+                fa = _Func(self, sf, fn, [], self._inner_lines(fn))
+                fa.walk()
+            self._plains[fn.fid] = fa
+        return self._plains[fn.fid]
+
+    def _helper_source(self, fn: symbols.Func) -> str:
+        """Source of the repository functions `fn` calls, two calls deep."""
+        seen = {fn.fid}
+        frontier = [fn]
+        parts: list[str] = []
+        size = 0
+        for _depth in range(2):
+            nxt: list[symbols.Func] = []
+            for f in frontier:
+                for g in self.callees_of(f).values():
+                    if g.fid in seen:
+                        continue
+                    seen.add(g.fid)
+                    nxt.append(g)
+                    t = self.raw_text(g)
+                    size += len(t)
+                    if size > MAX_CALLEE_TEXT:
+                        return "\n".join(parts)
+                    parts.append(t)
+            frontier = nxt
+        return "\n".join(parts)
+
+    def _prepare(self, fa: _Func) -> None:
+        """Controls and the check/update halves that live in the functions this one calls."""
+        fa.helper_text = self._helper_source(fa.fn)
+        fa.ctl = "\n".join(t for t in (fa.ftext, fa.helper_text, fa.upstream) if t)
+        if fa.helper_text and SERVER_PRICE.search(fa.helper_text):
+            fa.server_price = True
+        own_writes = {f for _l, _c, f, _k, _o in fa.writes}
+        for line, code, target in fa.call_sites:
+            plain = self._plain(target)
+            if plain is None:
+                continue
+            for f, (_cl, _ccode) in plain.checks.items():
+                if f in own_writes and f not in fa.checks and any(wl > line for wl, _c, wf, _k, _o in fa.writes if wf == f):
+                    fa.checks[f] = (line, f"{code}  [check inside {target.qual}]")
+                    fa.inherited_checks[f] = target.qual
+            for wl, wcode, f, kind, _occ in plain.writes:
+                chk = fa.checks.get(f)
+                if chk and chk[0] < line and f not in plain.checks and (line, f) not in fa.inherited:
+                    fa.writes.append((line, code, f, kind, None))
+                    fa.inherited[(line, f)] = (target.path, wl, wcode, target.qual)
+
+    def _queue_helpers(self, fa: _Func, chain: list[TraceStep], depth: int) -> None:
+        if depth >= MAX_HELPER_DEPTH:
+            return
+        for line, code, target, seed in fa.taint_calls:
+            key = (target.fid, tuple(sorted((p, tuple(sorted(t.origins))) for p, t in seed.items())))
+            if key in self._helper_seen:
+                continue
+            self._helper_seen.add(key)
+            step = TraceStep(fa.sf.path, line, "propagation", f"request value passed to {target.qual}", code)
+            self._helper_queue.append((target, seed, [*fa.chain, *chain, step], fa.eps, depth + 1, fa.upstream + "\n" + fa.ftext))
+
+    def _run_helpers(self) -> None:
+        i = 0
+        while i < len(self._helper_queue) and self.res.helper_runs < MAX_HELPER_RUNS:
+            self.checkpoint()
+            target, seed, chain, eps, depth, upstream = self._helper_queue[i]
+            i += 1
+            sf = self.by_path.get(target.path)
+            if sf is None:
+                continue
+            fa = _Func(self, sf, target, eps, self._inner_lines(target), seed, chain, upstream[-MAX_CALLEE_TEXT:])
+            fa.walk()
+            self._prepare(fa)
+            self._decide(fa)
+            self.res.helper_runs += 1
+            self._queue_helpers(fa, [], depth)
+
     # -- emit
 
     def _emit(self, rule: str, fa: _Func | None, path: str, line: int, code: str, message: str, *, confidence: str, anchor: str,
               trace: list[TraceStep] | None = None, severity: str | None = None, extra: dict[str, str] | None = None) -> None:
+        if fa is not None and fa.chain and anchor in self._anchors:
+            return  # already reported when the function was analysed on its own, or from another caller
+        self._anchors.add(anchor)
         r = RULES[rule]
+        if fa is not None and fa.chain:
+            via = " -> ".join(st.description.removeprefix("request value passed to ") for st in fa.chain)
+            message += f" The request value reaches {fa.fn.qual} through a call ({via})."
+            extra = {**(extra or {}), "via": via}
+            trace = [*fa.chain, *(trace or [])]
         subject = fa.fn.qual if fa else ""
         ex: dict[str, str] = {}
         if fa is not None:
@@ -777,7 +1036,7 @@ class _Engine:
 
     def _decide(self, fa: _Func) -> int:  # noqa: C901 - one block per rule keeps the conditions readable
         before = len(self.res.findings)
-        q, path, ctx, ftext = fa.fn.qual, fa.sf.path, fa.ctx, fa.ftext
+        q, path, ctx, ftext = fa.fn.qual, fa.sf.path, fa.ctx, fa.ctl or fa.ftext
         # CG-BL-001: client price into an order / payment / stored record
         if (_ORDERISH.search(ctx) or _PAYISH.search(ctx)) and not fa.server_price and not fa.price_compared:
             done: set[str] = set()
@@ -834,14 +1093,19 @@ class _Engine:
             if chk and chk[0] < line and not locked:
                 reported.add(f)
                 wallet = f in _WALLET_FIELDS
+                inh = fa.inherited.get((line, f))
+                split = (f" The check is inside {fa.inherited_checks[f]}." if f in fa.inherited_checks else "") + \
+                    (f" The update is inside {inh[3]} ({inh[0]}:{inh[1]})." if inh else "")
+                steps = [TraceStep(path, chk[0], "propagation", f"'{f}' compared", chk[1]), TraceStep(path, line, "sink", f"'{f}' updated", code)]
+                if inh:
+                    steps.append(TraceStep(inh[0], inh[1], "sink", f"'{f}' updated in {inh[3]}", inh[2]))
                 self._emit("CG-BL-003", fa, path, line, code,
                            f"{q} checks '{f}' at line {chk[0]} and updates it at line {line} with no row lock, conditional update or "
-                           "optimistic version check, so concurrent requests can both pass the check before either writes."
+                           "optimistic version check, so concurrent requests can both pass the check before either writes." + split
                            + (" A transaction is used, but at the default isolation level it does not stop two transactions from reading "
                               "the same value." if txn else ""),
                            confidence="needs_review" if txn else "potential", severity="high" if wallet else "medium",
-                           anchor=f"CG-BL-003|{q}|{f}", extra={"param": f, "check_line": str(chk[0])},
-                           trace=[TraceStep(path, chk[0], "propagation", f"'{f}' compared", chk[1]), TraceStep(path, line, "sink", f"'{f}' updated", code)])
+                           anchor=f"CG-BL-003|{q}|{f}", extra={"param": f, "check_line": str(chk[0])}, trace=steps)
             elif not chk and kind == "debit" and f in _WALLET_FIELDS and occ is not None and not INSUFFICIENT.search(ftext) and \
                     (_WALLETISH.search(ctx) or _PAYISH.search(ctx) or _ORDERISH.search(ctx)):
                 reported.add(f)
@@ -900,11 +1164,12 @@ class _Engine:
                          if fa.success_cmp else []) + [TraceStep(path, line, "sink", "payment marked complete", code)]
                 self._emit("CG-BL-005", fa, path, line, code, msg, confidence=conf, anchor=f"CG-BL-005|{q}", trace=steps)
         # CG-BL-006: coupon without usage tracking
-        if _COUPONISH.search(fa.name_ctx) and fa.saw_request and not USAGE.search(ftext):
-            m = APPLY.search(ftext)
+        if _COUPONISH.search(fa.name_ctx) and fa.saw_request and not fa.chain and not USAGE.search(ftext):
+            own = fa.ftext
+            m = APPLY.search(own)
             if m:
-                ln = fa.lo + ftext.count("\n", 0, m.start())
-                code = ftext[m.start():].splitlines()[0].strip()
+                ln = fa.lo + own.count("\n", 0, m.start())
+                code = own[m.start():].splitlines()[0].strip()
                 self._emit("CG-BL-006", fa, path, ln, code,
                            f"{q} applies a coupon/voucher benefit but nothing in the function records or checks earlier use (used flag, "
                            "redemption record, usage count or limit).", confidence="needs_review", anchor=f"CG-BL-006|{q}")
@@ -917,13 +1182,13 @@ class _Engine:
         controls = []
         for label, rx in (("lock", LOCK), ("transaction", TXN), ("provider verification", VERIFY), ("role check", ROLE),
                           ("transition check", TRANSITION)):
-            if rx.search(fa.ftext):
+            if rx.search(fa.ctl or fa.ftext):
                 controls.append(label)
         if fa.server_price:
             controls.append("server-side price")
         if fa.checks:
             controls.append("balance/stock check")
-        if "coupon" in cats and USAGE.search(fa.ftext):
+        if "coupon" in cats and USAGE.search(fa.ctl or fa.ftext):
             controls.append("usage tracking")
         if any("rate-limited" in e.notes for e in fa.eps) or RATE_LIMIT.search(fa.ftext):
             controls.append("rate limit")

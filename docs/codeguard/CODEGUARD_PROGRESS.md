@@ -135,5 +135,5 @@ This list is kept as the record of what was planned at the time. Several items w
 2. Interprocedural flow through objects, interfaces, overrides and callbacks for the lexical languages (call chains by name are done to four levels).
 3. Performance on real repositories and on a genuinely idle host (the 2026-12-10 measurements ran with Docker Desktop, VS Code and a browser engine open), (the JobManager path was measured on 2026-12-10, see Performance).
 4. Git host connectors (GitHub, GitLab, Bitbucket), scheduled and incremental scans, 7z/rar uploads.
-5. Business logic (M24): validate on more real commerce codebases; model flows split across helpers/services (the check in one function, the write in another) and auto-generated REST endpoints.
+5. Business logic (M24): validate on more real commerce codebases; model flows split across helpers/services (done 2026-12-14 for calls that resolve to one function: request values followed into helpers, controls searched in callees, check/update split between caller and callee) and auto-generated REST endpoints.
 6. Route inventories for Objective-C and the less common C++ HTTP frameworks.

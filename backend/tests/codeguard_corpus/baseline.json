@@ -166,11 +166,12 @@
   "failed_engines": []
  },
  "dvnest": {
-  "total": 87,
+  "total": 89,
   "by_rule": {
    "CG-AUTH-011": 1,
    "CG-AUTHN-001": 26,
    "CG-AUTHZ-001": 9,
+   "CG-BL-002": 2,
    "CG-CFG-003": 1,
    "CG-CFG-005": 3,
    "CG-CFG-006": 2,
@@ -325,10 +326,11 @@
   "failed_engines": []
  },
  "hellosl": {
-  "total": 44,
+  "total": 45,
   "by_rule": {
    "CG-AUTHN-001": 23,
    "CG-AUTHZ-001": 3,
+   "CG-BL-002": 1,
    "CG-BL-007": 1,
    "CG-BL-008": 2,
    "CG-DOS-001": 1,
@@ -928,10 +930,10 @@
   "failed_engines": []
  },
  "terracotta": {
-  "total": 40,
+  "total": 42,
   "by_rule": {
    "CG-AUTHN-001": 7,
-   "CG-BL-002": 1,
+   "CG-BL-002": 3,
    "CG-CFG-003": 1,
    "CG-DATA-004": 2,
    "CG-LX-PATH": 4,

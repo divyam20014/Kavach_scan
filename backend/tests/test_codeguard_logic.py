@@ -571,3 +571,172 @@ def test_job_writes_business_flows_and_the_api_serves_and_filters_them(client: T
     assert client.get(url + "?category=nonsense").status_code == 422
     other = "prj_" + "e" * 32
     assert client.get(f"/api/projects/{other}/scans/{job.scan_id}/codeguard/business-logic").status_code == 404
+
+
+# ------------------------------------------------------------------------------------------ flows split across helpers
+
+def test_client_price_handed_to_a_service_method_is_followed_into_the_helper() -> None:
+    res = scan("shop.py", FLASK + '''
+        class OrderService:
+            def place(self, user_id, total):
+                order = Order(user_id=user_id, total=total)
+                db.session.add(order)
+                return order
+
+        service = OrderService()
+
+        @app.route("/checkout", methods=["POST"])
+        def checkout():
+            data = request.get_json()
+            return service.place(data["user"], data["total"])
+    ''')
+    found = [f for f in res.findings if f.rule_id == "CG-BL-001"]
+    assert [f.extra["function"] for f in found] == ["OrderService.place"]
+    assert found[0].extra["route"] == "POST /checkout"
+    assert found[0].extra["via"] == "OrderService.place"
+    assert [s.description for s in found[0].trace][0].startswith("request value passed to OrderService.place")
+    assert res.helper_runs >= 1
+
+
+def test_server_side_price_lookup_in_the_helper_clears_the_flow() -> None:
+    res = scan("shop.py", FLASK + '''
+        class OrderService:
+            def place(self, user_id, product_id, qty):
+                product = Product.query.get(product_id)
+                order = Order(user_id=user_id, total=product.price * qty)
+                db.session.add(order)
+
+        service = OrderService()
+
+        @app.route("/checkout", methods=["POST"])
+        def checkout():
+            data = request.get_json()
+            if int(data["qty"]) < 1:
+                abort(400)
+            return service.place(data["user"], data["product_id"], data["qty"])
+    ''')
+    assert hits(res, "CG-BL-001") == []
+
+
+def test_check_in_the_handler_and_update_in_a_helper_is_a_race_unless_the_helper_locks() -> None:
+    risky = scan("wallet.py", FLASK + '''
+        def apply_debit(wallet, amount):
+            wallet.balance -= amount
+            db.session.commit()
+
+        @app.route("/wallet/spend", methods=["POST"])
+        def spend():
+            data = request.get_json()
+            wallet = Wallet.query.get(data["wallet_id"])
+            if wallet.balance < 5:
+                abort(402)
+            apply_debit(wallet, 5)
+    ''')
+    assert [h for h in hits(risky, "CG-BL-003")] == [("CG-BL-003", "spend")]
+    finding = next(f for f in risky.findings if f.rule_id == "CG-BL-003")
+    assert "inside apply_debit" in finding.message
+    safe = scan("wallet.py", FLASK + '''
+        def apply_debit(wallet, amount):
+            locked = Wallet.query.with_for_update().get(wallet.id)
+            locked.balance -= amount
+            db.session.commit()
+
+        @app.route("/wallet/spend", methods=["POST"])
+        def spend():
+            data = request.get_json()
+            wallet = Wallet.query.get(data["wallet_id"])
+            if wallet.balance < 5:
+                abort(402)
+            apply_debit(wallet, 5)
+    ''')
+    assert hits(safe, "CG-BL-003") == []
+
+
+def test_check_in_a_helper_and_update_in_the_handler_is_also_a_race() -> None:
+    res = scan("wallet.py", FLASK + '''
+        def has_funds(wallet, amount):
+            return wallet.balance >= amount
+
+        @app.route("/wallet/pay", methods=["POST"])
+        def pay():
+            data = request.get_json()
+            wallet = Wallet.query.get(data["wallet_id"])
+            if not has_funds(wallet, 5):
+                abort(402)
+            wallet.balance -= 5
+            db.session.commit()
+    ''')
+    assert hits(res, "CG-BL-003") == [("CG-BL-003", "pay")]
+
+
+def test_amount_from_the_request_debited_in_a_helper_without_any_balance_check() -> None:
+    bad = scan("wallet.py", FLASK + '''
+        class WalletService:
+            def debit(self, wallet, amount):
+                wallet.balance -= amount
+                db.session.commit()
+
+        svc = WalletService()
+
+        @app.route("/wallet/withdraw", methods=["POST"])
+        def withdraw():
+            data = request.get_json()
+            wallet = Wallet.query.get(data["wallet_id"])
+            svc.debit(wallet, data["amount"])
+    ''')
+    assert ("CG-BL-009", "WalletService.debit") in hits(bad)
+    good = scan("wallet.py", FLASK + '''
+        class WalletService:
+            def debit(self, wallet, amount):
+                if wallet.balance < amount:
+                    raise InsufficientFunds()
+                wallet.balance -= amount
+                db.session.commit()
+
+        svc = WalletService()
+
+        @app.route("/wallet/withdraw", methods=["POST"])
+        def withdraw():
+            data = request.get_json()
+            wallet = Wallet.query.get(data["wallet_id"])
+            svc.debit(wallet, data["amount"])
+    ''')
+    assert hits(good, "CG-BL-009") == []
+
+
+def test_a_minimum_check_in_the_handler_covers_the_quantity_used_in_the_helper() -> None:
+    template = FLASK + '''
+        def reserve(item_id, quantity):
+            item = Item.query.get(item_id)
+            order = Order(item_id=item_id, quantity=quantity)
+            db.session.add(order)
+
+        @app.route("/order", methods=["POST"])
+        def create_order():
+            data = request.get_json()
+            %s
+            reserve(data["item_id"], data["quantity"])
+    '''
+    unchecked = scan("shop.py", template % "pass")
+    assert any(f.rule_id == "CG-BL-002" and f.extra["function"] == "reserve" for f in unchecked.findings)
+    checked = scan("shop.py", template % 'if int(data["quantity"]) < 1:\n                abort(400)')
+    assert hits(checked, "CG-BL-002") == []
+
+
+def test_a_call_that_does_not_resolve_to_one_function_is_not_followed() -> None:
+    res = scan("shop.py", FLASK + '''
+        class A:
+            def place(self, total):
+                db.session.add(Order(total=total))
+
+        class B:
+            def place(self, total):
+                db.session.add(Order(total=total))
+
+        @app.route("/checkout", methods=["POST"])
+        def checkout():
+            data = request.get_json()
+            other.place(data["total"])
+    ''')
+    assert res.helper_runs == 0
+    assert hits(res, "CG-BL-001") == []
