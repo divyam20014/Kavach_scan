@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Route, Routes } from "react-router-dom";
 import { ApiError } from "./api/client";
+import { TYPE } from "./theme/tokens";
 import { AppLayout } from "./layouts/AppLayout";
 import { DashboardPage } from "./pages/DashboardPage";
 import { ProjectDetailPage } from "./pages/ProjectDetailPage";
@@ -26,28 +27,37 @@ import { AuditPage, HelpPage, NotFoundPage, SettingsPage } from "./pages/SystemP
 export const theme = createTheme({
   primaryColor: "blue",
   defaultRadius: "md",
-  fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+  fontFamily: "Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+  fontFamilyMonospace: "ui-monospace, 'Cascadia Code', Consolas, monospace",
   focusRing: "always",
-  // A restrained, consistent heading scale instead of each page picking its own `size`.
+  // Type scale and spacing come from `theme/tokens.ts` so pages never pick their own sizes.
+  fontSizes: { xs: TYPE.caption, sm: TYPE.small, md: TYPE.body, lg: TYPE.lead, xl: TYPE.h3 },
+  spacing: { xs: "0.5rem", sm: "0.75rem", md: "1rem", lg: "1.5rem", xl: "2rem" },
   headings: {
+    fontWeight: "650",
     sizes: {
-      h1: { fontSize: "1.5rem", fontWeight: "700" },
-      h2: { fontSize: "1.25rem", fontWeight: "600" },
-      h3: { fontSize: "1.1rem", fontWeight: "600" },
-      h4: { fontSize: "1rem", fontWeight: "600" },
+      h1: { fontSize: TYPE.h1, lineHeight: "1.25" },
+      h2: { fontSize: TYPE.h2, lineHeight: "1.3" },
+      h3: { fontSize: TYPE.h3, lineHeight: "1.35" },
+      h4: { fontSize: TYPE.h4, lineHeight: "1.4" },
+      h5: { fontSize: TYPE.body, lineHeight: "1.4" },
+      h6: { fontSize: TYPE.small, lineHeight: "1.4" },
     },
   },
-  // Consistent card elevation and borders app-wide instead of each page choosing its own look.
+  // Standardised components: every button, badge, card, table and field in the app starts
+  // from these defaults instead of each page choosing its own look.
   components: {
-    Card: {
-      defaultProps: { shadow: "xs", withBorder: true },
-    },
-    Table: {
-      defaultProps: { verticalSpacing: "xs" },
-    },
-    Tooltip: {
-      defaultProps: { openDelay: 200 },
-    },
+    Button: { defaultProps: { fw: 600 } },
+    ActionIcon: { defaultProps: { variant: "subtle" } },
+    Badge: { defaultProps: { variant: "light", radius: "sm", fw: 600, tt: "none" } },
+    Card: { defaultProps: { shadow: "xs", withBorder: true, padding: "md" } },
+    Alert: { defaultProps: { radius: "md" } },
+    Table: { defaultProps: { verticalSpacing: "xs", highlightOnHover: true } },
+    Tabs: { defaultProps: { keepMounted: false } },
+    TextInput: { defaultProps: { size: "sm" } },
+    Select: { defaultProps: { size: "sm" } },
+    Textarea: { defaultProps: { size: "sm" } },
+    Tooltip: { defaultProps: { openDelay: 200, withArrow: true } },
   },
 });
 

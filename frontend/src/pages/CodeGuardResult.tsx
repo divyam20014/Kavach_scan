@@ -12,9 +12,10 @@ import type {
 } from "../api/types";
 import { EmptyState, QueryState } from "../components/QueryState";
 import { humanize } from "../lib/format";
+import { SeverityBar, SeverityTiles } from "../components/SeverityChart";
+import { severityToken } from "../theme/tokens";
 
 const SEV_ORDER = ["critical", "high", "medium", "low", "info"];
-const SEV_COLOR: Record<string, string> = { critical: "red", high: "orange", medium: "yellow", low: "blue", info: "gray" };
 
 function Stat({ label, value }: { label: string; value: number | string }) {
   return (
@@ -35,34 +36,18 @@ function NotReady({ scan }: { scan: ScanJob }) {
   );
 }
 
-const SEV_HEX: Record<string, string> = { critical: "#e03131", high: "#f76707", medium: "#f59f00", low: "#228be6", info: "#868e96" };
-
-/** Severity distribution: one coloured tile per level plus a proportional bar. */
+/** Severity distribution: shared tiles plus a proportional bar. */
 function SeverityOverview({ counts }: { counts: Record<string, number> }) {
-  const total = SEV_ORDER.reduce((n, k) => n + (counts[k] ?? 0), 0);
   return (
     <Stack gap="xs">
-      <SimpleGrid cols={{ base: 3, sm: 5 }} spacing="xs">
-        {SEV_ORDER.map((k) => (
-          <div key={k} className="kv-stat" style={{ borderTop: `4px solid ${SEV_HEX[k]}` }}>
-            <b>{counts[k] ?? 0}</b>
-            <span>{k}</span>
-          </div>
-        ))}
-      </SimpleGrid>
-      {total > 0 && (
-        <Progress.Root size="md" aria-hidden="true">
-          {SEV_ORDER.filter((k) => (counts[k] ?? 0) > 0).map((k) => (
-            <Progress.Section key={k} value={((counts[k] ?? 0) / total) * 100} color={SEV_HEX[k]} />
-          ))}
-        </Progress.Root>
-      )}
+      <SeverityTiles counts={counts} />
+      <SeverityBar counts={counts} />
     </Stack>
   );
 }
 
 const SevBadge = ({ severity }: { severity: string }) => (
-  <Badge color={SEV_COLOR[severity] ?? "gray"} variant="light">{severity}</Badge>
+  <Badge color={severityToken(severity).mantine} variant="light" leftSection={<span aria-hidden="true">{severityToken(severity).symbol}</span>}>{severity}</Badge>
 );
 
 export function CodeGuardSummaryPanel({ scan, ready }: { scan: ScanJob; ready: boolean }) {
@@ -142,7 +127,7 @@ function CodeBlock({ code, line, label }: { code: string; line?: number; label?:
 
 function EvidenceCard({ f }: { f: CodeGuardEvidence }) {
   return (
-    <Card withBorder component="article" aria-label={`${f.rule_id} ${f.path}:${f.line}`} style={{ borderLeft: `5px solid ${SEV_HEX[f.severity] ?? "#868e96"}` }}>
+    <Card withBorder component="article" aria-label={`${f.rule_id} ${f.path}:${f.line}`} style={{ borderLeft: `5px solid ${severityToken(f.severity).hex}` }}>
       <Stack gap="sm">
         <Group justify="space-between" align="flex-start" wrap="nowrap">
           <Group gap="xs">

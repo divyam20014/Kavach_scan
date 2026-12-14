@@ -1,13 +1,25 @@
-import { Alert, Anchor, Button, Card, Group, Progress, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Anchor, Button, Card, Group, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { useDashboard, useRecords } from "../api/hooks";
 import { CONFIDENCES, SEVERITIES, type DashboardSummary, type ScanJob } from "../api/types";
 import { KpiCard } from "../components/KpiCard";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, QueryState } from "../components/QueryState";
-import { ScanStateLabel, SEVERITY, SeverityLabel } from "../components/StatusLabel";
+import { SeverityBar, SeverityDonut, StackedBar } from "../components/SeverityChart";
+import { ScanStateLabel, SeverityLabel } from "../components/StatusLabel";
 import { formatDateTime, humanize } from "../lib/format";
 import { projectLink } from "./RecordPages";
+
+// Triage workflow order, left (needs work) to right (done), with a fixed colour per state.
+const TRIAGE: { key: keyof DashboardSummary["findings"]["by_status"]; label: string; color: string }[] = [
+  { key: "new", label: "New", color: "#868e96" },
+  { key: "needs_review", label: "Needs review", color: "#7950f2" },
+  { key: "confirmed", label: "Confirmed", color: "#e8590c" },
+  { key: "retest_needed", label: "Retest", color: "#1c7ed6" },
+  { key: "fixed", label: "Fixed", color: "#2f9e44" },
+  { key: "accepted_risk", label: "Accepted risk", color: "#f08c00" },
+  { key: "false_positive", label: "False positive", color: "#ced4da" },
+];
 
 export function DashboardPage() {
   const query = useDashboard();
@@ -96,17 +108,14 @@ function DashboardBody({ data }: { data: DashboardSummary }) {
             </Text>
           ) : (
             <>
-              {/* Purely visual proportion at a glance; the table below carries the real,
-                  accessible counts, so this bar is hidden from assistive tech. */}
-              <Progress.Root size={14} mb="md" aria-hidden="true">
-                {SEVERITIES.filter((s) => findings.by_severity[s] > 0).map((s) => (
-                  <Progress.Section
-                    key={s}
-                    value={(findings.by_severity[s] / findings.total) * 100}
-                    color={SEVERITY[s].color}
-                  />
-                ))}
-              </Progress.Root>
+              {/* Purely visual: the table below carries the real, accessible counts, so
+                  these graphics are hidden from assistive tech. */}
+              <Group align="center" gap="xl" mb="md" wrap="wrap">
+                <SeverityDonut counts={findings.by_severity} />
+                <Stack gap="xs" style={{ flex: 1, minWidth: 220 }}>
+                  <SeverityBar counts={findings.by_severity} />
+                </Stack>
+              </Group>
               <Table>
               <Table.Thead>
                 <Table.Tr>
@@ -128,6 +137,14 @@ function DashboardBody({ data }: { data: DashboardSummary }) {
               </Table.Tbody>
               </Table>
             </>
+          )}
+          {findings.total > 0 && (
+            <Stack gap={6} mt="md">
+              <Text size="xs" fw={600} c="dimmed" tt="uppercase" style={{ letterSpacing: "0.05em" }}>Triage progress</Text>
+              <StackedBar
+                segments={TRIAGE.map((t) => ({ key: t.key, label: t.label, value: findings.by_status[t.key] ?? 0, color: t.color }))}
+              />
+            </Stack>
           )}
           {findings.total > 0 && (
             <Group gap="xs" mt="sm">

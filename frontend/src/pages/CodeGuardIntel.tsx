@@ -17,8 +17,8 @@ import type { AttackPath, AttackPathStep, BriefFinding, ReachState, RuntimeStatu
 import type { ScanJob } from "../api/types";
 import { EmptyState, QueryState } from "../components/QueryState";
 import { formatDateTime, humanize } from "../lib/format";
+import { severityToken } from "../theme/tokens";
 
-export const SEV_COLOR: Record<string, string> = { critical: "red", high: "orange", medium: "yellow", low: "blue", informational: "gray", info: "gray" };
 export const REACH_LABEL: Record<ReachState, string> = {
   confirmed_reachable: "Confirmed reachable",
   potentially_reachable: "Potentially reachable",
@@ -35,7 +35,7 @@ export const RUNTIME_LABEL: Record<RuntimeStatus, string> = {
 };
 const RUNTIME_COLOR: Record<RuntimeStatus, string> = { runtime_confirmed: "red", runtime_correlated: "orange", not_reproduced: "teal", inconclusive: "violet", static_only: "gray" };
 
-export const Sev = ({ s }: { s: string }) => <Badge color={SEV_COLOR[s] ?? "gray"} variant="light">{s}</Badge>;
+export const Sev = ({ s }: { s: string }) => <Badge color={severityToken(s).mantine} variant="light">{s}</Badge>;
 const ReachBadge = ({ s }: { s: ReachState }) => <Badge color={REACH_COLOR[s]} variant="light">{REACH_LABEL[s]}</Badge>;
 const RuntimeBadge = ({ s }: { s: RuntimeStatus }) => <Badge color={RUNTIME_COLOR[s]} variant="light">{RUNTIME_LABEL[s]}</Badge>;
 

@@ -27,7 +27,7 @@ _SEVERITY_ORDER = [
 
 _STYLE = """
 :root { color-scheme: light; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --bg:#f8fafc;
-  --crit:#b91c1c; --high:#ea580c; --med:#ca8a04; --low:#2563eb; --info:#64748b; --ok:#15803d; }
+  --crit:#c92a2a; --high:#e8590c; --med:#f08c00; --low:#1c7ed6; --info:#868e96; --ok:#2f9e44; }
 * { box-sizing: border-box; }
 body { font-family: -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; color: var(--ink);
   margin: 0; line-height: 1.55; background: #fff; }

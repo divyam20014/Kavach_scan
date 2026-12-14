@@ -4,12 +4,14 @@ import { humanize } from "../lib/format";
 
 // Status is always conveyed by text (plus a shape symbol), never by colour alone.
 
+import { SEVERITY_TOKENS } from "../theme/tokens";
+
 export const SEVERITY: Record<Severity, { color: string; symbol: string }> = {
-  critical: { color: "red", symbol: "◆" },
-  high: { color: "orange", symbol: "▲" },
-  medium: { color: "yellow", symbol: "■" },
-  low: { color: "blue", symbol: "●" },
-  informational: { color: "gray", symbol: "○" },
+  critical: { color: SEVERITY_TOKENS.critical.mantine, symbol: SEVERITY_TOKENS.critical.symbol },
+  high: { color: SEVERITY_TOKENS.high.mantine, symbol: SEVERITY_TOKENS.high.symbol },
+  medium: { color: SEVERITY_TOKENS.medium.mantine, symbol: SEVERITY_TOKENS.medium.symbol },
+  low: { color: SEVERITY_TOKENS.low.mantine, symbol: SEVERITY_TOKENS.low.symbol },
+  informational: { color: SEVERITY_TOKENS.informational.mantine, symbol: SEVERITY_TOKENS.informational.symbol },
 };
 
 export function SeverityLabel({ severity }: { severity: Severity }) {

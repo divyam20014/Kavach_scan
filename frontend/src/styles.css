@@ -33,7 +33,17 @@
   --kv-nav-hover: #1e293b;
   --kv-nav-text: #cbd5e1;
   --kv-accent: #4c6ef5;
+  /* Severity palette: keep in sync with theme/tokens.ts and the exported reports. */
+  --kv-sev-critical: #c92a2a; --kv-sev-high: #e8590c; --kv-sev-medium: #f08c00;
+  --kv-sev-low: #1c7ed6; --kv-sev-informational: #868e96;
+  --kv-radius: 8px;
 }
+html { -webkit-text-size-adjust: 100%; }
+body { font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; }
+/* Numbers line up in tables, counters and tiles. */
+table, .kv-stat b, .mantine-Badge-label { font-variant-numeric: tabular-nums; }
+code, kbd, pre { font-variant-ligatures: none; }
+::selection { background: rgba(76, 110, 245, 0.25); }
 body { background: var(--kv-bg); }
 .mantine-AppShell-main { background: var(--kv-bg); }
 
@@ -93,3 +103,45 @@ a:hover .kv-tile { border-color: #c7d2fe; box-shadow: 0 4px 12px rgba(15, 23, 42
 .kv-tool { padding: 8px 10px; border: 1px solid var(--kv-line); border-radius: 8px; transition: background 0.12s; }
 .kv-tool:hover { background: #f1f5f9; }
 .kv-danger { border-color: #ffc9c9 !important; }
+
+/* ───────── Shared patterns ───────── */
+
+/* Keyboard: one consistent, high-contrast focus ring everywhere (never removed, only styled). */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid #fab005; outline-offset: 2px; border-radius: 6px;
+}
+.mantine-AppShell-navbar :focus-visible { outline-color: #ffd43b; }
+/* Comfortable pointer targets on touch devices. */
+@media (pointer: coarse) {
+  .mantine-NavLink-root, .mantine-Button-root, .mantine-Tabs-tab { min-height: 44px; }
+}
+
+/* Tables: quiet header, sticky inside scroll containers, zebra off (hover is enough). */
+.mantine-Table-thead { background: #f8fafc; }
+.mantine-Table-td, .mantine-Table-th { border-color: var(--kv-line); }
+.mantine-ScrollArea-root .mantine-Table-thead, .mantine-Table-scrollContainer .mantine-Table-thead { position: sticky; top: 0; z-index: 1; }
+
+/* Empty / loading / error states share one look. */
+.kv-state { min-height: 120px; }
+.kv-state-icon {
+  display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 50%;
+  background: #eef2ff; color: var(--kv-accent);
+}
+.kv-error { border: 1px solid #ffc9c9; }
+
+/* Charts */
+.kv-bar { display: flex; width: 100%; border-radius: 999px; overflow: hidden; background: #e9ecef; }
+.kv-bar > span { display: block; height: 100%; }
+.kv-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: #495057; }
+.kv-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
+.kv-stat-btn { cursor: pointer; text-align: left; font: inherit; }
+.kv-stat-btn:hover { border-color: #c7d2fe; box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08); }
+
+/* Responsive: content never forces horizontal page scroll; wide tables scroll in place. */
+.mantine-AppShell-main { min-width: 0; }
+main#main { min-width: 0; }
+@media (max-width: 48em) {
+  .kv-wizard { flex-direction: column; }
+  .kv-project-cols > * { flex-basis: 100% !important; }
+  .mantine-Table-table { font-size: 13px; }
+}
