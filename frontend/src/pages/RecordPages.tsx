@@ -1,3 +1,4 @@
+import { projectLink } from "../components/ProjectLink";
 import { Anchor, Badge, Card, Group, Pagination, Stack, Table, Text } from "@mantine/core";
 import type { ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -108,11 +109,7 @@ function RecordList<T>({
   );
 }
 
-export const projectLink = (id: string) => (
-  <Anchor component={Link} to={`/projects/${id}`} size="sm">
-    {id.slice(0, 12)}…
-  </Anchor>
-);
+export { projectLink };
 
 export function AssetsPage() {
   return (

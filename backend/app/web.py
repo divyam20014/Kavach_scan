@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -24,6 +24,16 @@ CSP = (
     "img-src 'self' data:; font-src 'self' data:; connect-src 'self'; "
     "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
 )
+
+
+class _ImmutableStaticFiles(StaticFiles):
+    """Vite emits content-hashed file names under /assets, so they can be cached forever."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 304):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
 
 
 def default_ui_dir() -> Path:
@@ -39,7 +49,7 @@ def mount_ui(app: FastAPI, ui_dir: Path | None = None) -> bool:
         p.name: p for p in dist.iterdir() if p.is_file() and _TOP_LEVEL_FILE.fullmatch(p.name)
     }
     if (dist / "assets").is_dir():
-        app.mount("/assets", StaticFiles(directory=dist / "assets"), name="ui-assets")
+        app.mount("/assets", _ImmutableStaticFiles(directory=dist / "assets"), name="ui-assets")
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def spa(full_path: str) -> FileResponse:
@@ -47,7 +57,9 @@ def mount_ui(app: FastAPI, ui_dir: Path | None = None) -> bool:
             raise HTTPException(status_code=404)
         if full_path in top_level:
             return FileResponse(top_level[full_path])
-        return FileResponse(index, headers={"Cache-Control": "no-store"})
+        # `no-cache` (not `no-store`): the shell is revalidated on every load (ETag -> 304) so a
+        # new build is picked up immediately, but an unchanged one costs no body transfer.
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
     return True
 

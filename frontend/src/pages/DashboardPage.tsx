@@ -1,14 +1,15 @@
-import { Alert, Anchor, Button, Card, Group, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Grid, Group, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { useDashboard, useRecords } from "../api/hooks";
 import { CONFIDENCES, SEVERITIES, type DashboardSummary, type ScanJob } from "../api/types";
 import { KpiCard } from "../components/KpiCard";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, QueryState } from "../components/QueryState";
-import { SeverityBar, SeverityDonut, StackedBar } from "../components/SeverityChart";
+import { SeverityDonut, StackedBar } from "../components/SeverityChart";
 import { ScanStateLabel, SeverityLabel } from "../components/StatusLabel";
 import { formatDateTime, humanize } from "../lib/format";
-import { projectLink } from "./RecordPages";
+import { projectLink } from "../components/ProjectLink";
+import { severityToken } from "../theme/tokens";
 
 // Triage workflow order, left (needs work) to right (done), with a fixed colour per state.
 const TRIAGE: { key: keyof DashboardSummary["findings"]["by_status"]; label: string; color: string }[] = [
@@ -23,15 +24,26 @@ const TRIAGE: { key: keyof DashboardSummary["findings"]["by_status"]; label: str
 
 export function DashboardPage() {
   const query = useDashboard();
+  const updated = query.dataUpdatedAt ? new Date(query.dataUpdatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
   return (
     <>
       <PageHeader
         title="Dashboard"
-        description="Every number is counted from stored records when this page loads. Nothing is estimated or sample data."
+        description="Security posture across all projects. Every number is counted from stored records, never estimated."
         actions={
-          <Button component={Link} to="/projects/new">
-            New project
-          </Button>
+          <>
+            {updated && (
+              <Text size="xs" c="dimmed" aria-live="polite">
+                Updated {updated}
+              </Text>
+            )}
+            <Button variant="default" size="sm" loading={query.isFetching && !query.isPending} onClick={() => void query.refetch()}>
+              Refresh
+            </Button>
+            <Button component={Link} to="/projects/new" size="sm">
+              New project
+            </Button>
+          </>
         }
       />
       <QueryState query={query} loadingLabel="Loading dashboard…">
@@ -43,6 +55,7 @@ export function DashboardPage() {
 
 function DashboardBody({ data }: { data: DashboardSummary }) {
   const { projects, scans, findings, assets } = data;
+  const criticalHigh = findings.by_severity.critical + findings.by_severity.high;
   return (
     <Stack gap="lg">
       {data.unreadable_records > 0 && (
@@ -55,31 +68,30 @@ function DashboardBody({ data }: { data: DashboardSummary }) {
         </Alert>
       )}
 
-      <section aria-labelledby="kpi-heading">
-        <Title order={2} size="h4" id="kpi-heading" mb="sm">
-          Overview
-        </Title>
+      <section aria-label="Key metrics">
         <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="md">
+          <KpiCard testId="kpi-critical-high" label="Critical & High findings" value={criticalHigh}
+            to="/findings?severity=critical&severity=high" tone="danger" hint="Needs attention first" />
+          <KpiCard testId="kpi-findings" label="Findings (unique records)" value={findings.total} to="/findings"
+            tone="info" hint={`${findings.open} open`} />
+          <KpiCard testId="kpi-active-scans" label="Active scans" value={scans.active} tone="info"
+            to="/scans?state=queued&state=validating&state=running"
+            hint={scans.last_scan_at ? `Last: ${humanize(scans.last_scan_state ?? "")} ${formatDateTime(scans.last_scan_at)}` : "No scans recorded"} />
           <KpiCard testId="kpi-projects" label="Projects" value={projects.total} to="/projects"
             hint={`${projects.active} active · ${projects.archived} archived`} />
-          <KpiCard testId="kpi-scans" label="Scans" value={scans.total} to="/scans"
-            hint={scans.last_scan_at ? `Last: ${humanize(scans.last_scan_state ?? "")} ${formatDateTime(scans.last_scan_at)}` : "No scans recorded"} />
-          <KpiCard testId="kpi-active-scans" label="Active scans" value={scans.active}
-            to="/scans?state=queued&state=validating&state=running" />
-          <KpiCard testId="kpi-failed-scans" label="Failed scans" value={scans.failed} to="/scans?state=failed" />
-          <KpiCard testId="kpi-critical-high" label="Critical & High findings" value={findings.by_severity.critical + findings.by_severity.high}
-            to="/findings?severity=critical&severity=high" hint="Needs attention first" />
-          <KpiCard testId="kpi-findings" label="Findings (unique records)" value={findings.total} to="/findings"
-            hint={`${findings.open} open`} />
-          <KpiCard testId="kpi-confirmed" label="Confirmed findings" value={findings.by_confidence.confirmed}
-            to="/findings?confidence=confirmed" hint="Scanner confidence: confirmed" />
-          <KpiCard testId="kpi-retest" label="Retest needed" value={findings.by_status.retest_needed}
-            to="/findings?analyst_status=retest_needed" />
-          <KpiCard testId="kpi-assets" label="Assets discovered" value={assets.total} to="/assets" />
+        </SimpleGrid>
+        <SimpleGrid cols={{ base: 2, sm: 3, md: 5 }} spacing="sm" mt="sm">
+          <KpiCard variant="compact" testId="kpi-scans" label="Total scans" value={scans.total} to="/scans" />
+          <KpiCard variant="compact" testId="kpi-failed-scans" label="Failed scans" value={scans.failed} to="/scans?state=failed" tone="warning" />
+          <KpiCard variant="compact" testId="kpi-confirmed" label="Confirmed findings" value={findings.by_confidence.confirmed}
+            to="/findings?confidence=confirmed" />
+          <KpiCard variant="compact" testId="kpi-retest" label="Retest needed" value={findings.by_status.retest_needed}
+            to="/findings?analyst_status=retest_needed" tone="warning" />
+          <KpiCard variant="compact" testId="kpi-assets" label="Assets discovered" value={assets.total} to="/assets" />
         </SimpleGrid>
       </section>
 
-      {projects.total === 0 ? (
+      {projects.total === 0 && (
         <Card withBorder>
           <EmptyState
             title="No projects yet"
@@ -93,101 +105,97 @@ function DashboardBody({ data }: { data: DashboardSummary }) {
             attack-surface or API security scan — or import results from an existing tool.
           </EmptyState>
         </Card>
-      ) : (
-        <AuthorizationAlerts data={data} />
       )}
 
-      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
-        <Card withBorder component="section" aria-labelledby="sev-heading">
-          <Title order={2} size="h4" id="sev-heading" mb="sm">
-            Findings by severity
-          </Title>
-          {findings.total === 0 ? (
-            <Text size="sm" c="dimmed">
-              No findings recorded yet. Findings appear once a scan or an import produces them.
-            </Text>
-          ) : (
-            <>
-              {/* Purely visual: the table below carries the real, accessible counts, so
-                  these graphics are hidden from assistive tech. */}
-              <Group align="center" gap="xl" mb="md" wrap="wrap">
-                <SeverityDonut counts={findings.by_severity} />
-                <Stack gap="xs" style={{ flex: 1, minWidth: 220 }}>
-                  <SeverityBar counts={findings.by_severity} />
+      <Grid gutter="md">
+        <Grid.Col span={{ base: 12, lg: 8 }}>
+          <Card component="section" aria-labelledby="sev-heading" h="100%">
+            <Title order={2} className="kv-panel-title" id="sev-heading" mb="md">
+              Findings by severity
+            </Title>
+            {findings.total === 0 ? (
+              <Text size="sm" c="dimmed">
+                No findings recorded yet. Findings appear once a scan or an import produces them.
+              </Text>
+            ) : (
+              <Stack gap="md">
+                <Group align="center" gap="xl" wrap="wrap">
+                  {/* Purely visual; the rows beside it carry the real, accessible counts. */}
+                  <SeverityDonut counts={findings.by_severity} />
+                  <Stack gap={0} style={{ flex: 1, minWidth: 240 }}>
+                    {SEVERITIES.map((s) => {
+                      const t = severityToken(s);
+                      const n = findings.by_severity[s];
+                      return (
+                        <Link key={s} to={`/findings?severity=${s}`} aria-label={`${s} findings`} className="kv-sev-row">
+                          <SeverityLabel severity={s} />
+                          <span className="kv-sev-track" aria-hidden="true">
+                            <span style={{ width: `${(n / findings.total) * 100}%`, background: t.hex }} />
+                          </span>
+                          <Text ta="right" fw={600} size="sm">{n}</Text>
+                        </Link>
+                      );
+                    })}
+                  </Stack>
+                </Group>
+                <Stack gap={6}>
+                  <Text className="kv-panel-title">Triage progress</Text>
+                  <StackedBar
+                    segments={TRIAGE.map((t) => ({ key: t.key, label: t.label, value: findings.by_status[t.key] ?? 0, color: t.color }))}
+                  />
                 </Stack>
-              </Group>
-              <Table>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th scope="col">Severity</Table.Th>
-                  <Table.Th scope="col" ta="right">Count</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {SEVERITIES.map((s) => (
-                  <Table.Tr key={s}>
-                    <Table.Td>
-                      <Anchor component={Link} to={`/findings?severity=${s}`} aria-label={`${s} findings`}>
-                        <SeverityLabel severity={s} />
-                      </Anchor>
-                    </Table.Td>
-                    <Table.Td ta="right">{findings.by_severity[s]}</Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-              </Table>
-            </>
-          )}
-          {findings.total > 0 && (
-            <Stack gap={6} mt="md">
-              <Text size="xs" fw={600} c="dimmed" tt="uppercase" style={{ letterSpacing: "0.05em" }}>Triage progress</Text>
-              <StackedBar
-                segments={TRIAGE.map((t) => ({ key: t.key, label: t.label, value: findings.by_status[t.key] ?? 0, color: t.color }))}
-              />
-            </Stack>
-          )}
-          {findings.total > 0 && (
-            <Group gap="xs" mt="sm">
-              {CONFIDENCES.map((c) => (
-                <Anchor key={c} component={Link} to={`/findings?confidence=${c}`} size="sm">
-                  {humanize(c)}: {findings.by_confidence[c]}
-                </Anchor>
-              ))}
+                <Group gap="md">
+                  {CONFIDENCES.map((c) => (
+                    <Anchor key={c} component={Link} to={`/findings?confidence=${c}`} size="sm">
+                      {humanize(c)}: {findings.by_confidence[c]}
+                    </Anchor>
+                  ))}
+                </Group>
+              </Stack>
+            )}
+          </Card>
+        </Grid.Col>
+        <Grid.Col span={{ base: 12, lg: 4 }}>
+          <AttentionCard data={data} />
+        </Grid.Col>
+      </Grid>
+
+      <Grid gutter="md">
+        <Grid.Col span={{ base: 12, lg: 8 }}>
+          <RecentScansCard />
+        </Grid.Col>
+        <Grid.Col span={{ base: 12, lg: 4 }}>
+          <Card component="section" aria-labelledby="activity-heading" h="100%">
+            <Group justify="space-between" mb="sm">
+              <Title order={2} className="kv-panel-title" id="activity-heading">
+                Recent activity
+              </Title>
+              <Anchor component={Link} to="/audit" size="sm">
+                Full audit log
+              </Anchor>
             </Group>
-          )}
-        </Card>
-
-        <RecentScansCard />
-      </SimpleGrid>
-
-      <Card withBorder component="section" aria-labelledby="activity-heading">
-        <Group justify="space-between" mb="sm">
-          <Title order={2} size="h4" id="activity-heading">
-            Recent activity
-          </Title>
-          <Anchor component={Link} to="/audit" size="sm">
-            Full audit log
-          </Anchor>
-        </Group>
-        {data.recent_activity.length === 0 ? (
-          <Text size="sm" c="dimmed">
-            No activity recorded yet.
-          </Text>
-        ) : (
-          <Stack gap={6} component="ul" style={{ listStyle: "none", padding: 0, margin: 0 }}>
-            {data.recent_activity.map((e) => (
-              <li key={e.event_id}>
-                <Text size="sm">
-                  <strong>{humanize(e.action)}</strong>{" "}
-                  <Text span c="dimmed" size="xs">
-                    {formatDateTime(e.ts)}
-                  </Text>
-                </Text>
-              </li>
-            ))}
-          </Stack>
-        )}
-      </Card>
+            {data.recent_activity.length === 0 ? (
+              <Text size="sm" c="dimmed">
+                No activity recorded yet.
+              </Text>
+            ) : (
+              <ul className="kv-timeline">
+                {data.recent_activity.map((e) => (
+                  <li key={e.event_id}>
+                    <Text size="sm">
+                      <strong>{humanize(e.action)}</strong>
+                      <br />
+                      <Text span c="dimmed" size="xs">
+                        {formatDateTime(e.ts)}
+                      </Text>
+                    </Text>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </Grid.Col>
+      </Grid>
     </Stack>
   );
 }
@@ -200,9 +208,9 @@ const RECENT_SCANS_LIMIT = 5;
 function RecentScansCard() {
   const query = useRecords<ScanJob>("scans", { limit: RECENT_SCANS_LIMIT, sort: "updated_at", order: "desc" });
   return (
-    <Card withBorder component="section" aria-labelledby="recent-scans-heading">
+    <Card component="section" aria-labelledby="recent-scans-heading" h="100%">
       <Group justify="space-between" mb="sm">
-        <Title order={2} size="h4" id="recent-scans-heading">
+        <Title order={2} className="kv-panel-title" id="recent-scans-heading">
           Recent scans
         </Title>
         <Anchor component={Link} to="/scans" size="sm">
@@ -253,26 +261,38 @@ function RecentScansCard() {
   );
 }
 
-function AuthorizationAlerts({ data }: { data: DashboardSummary }) {
+/** Work queue: only things that need an operator, each linking to the view that fixes it. */
+function AttentionCard({ data }: { data: DashboardSummary }) {
   const a = data.projects.authorization;
-  const items = [
-    a.expired > 0 && `${a.expired} project(s) have an expired authorization window`,
-    a.expiring_soon > 0 && `${a.expiring_soon} project(s) have authorization ending within 7 days`,
-    a.missing > 0 && `${a.missing} project(s) have no authorization record`,
-  ].filter(Boolean) as string[];
-  if (items.length === 0) return null;
+  const f = data.findings;
+  type Row = { label: string; value: number; to: string; tone: "red" | "orange" | "blue" };
+  const rows: Row[] = ([
+    { label: "Expired authorization windows", value: a.expired, to: "/projects", tone: "red" },
+    { label: "Authorization ending within 7 days", value: a.expiring_soon, to: "/projects", tone: "orange" },
+    { label: "Projects without authorization", value: a.missing, to: "/projects", tone: "orange" },
+    { label: "Failed scans", value: data.scans.failed, to: "/scans?state=failed", tone: "red" },
+    { label: "Findings awaiting triage", value: f.by_status.new, to: "/findings?analyst_status=new", tone: "blue" },
+    { label: "Findings needing retest", value: f.by_status.retest_needed, to: "/findings?analyst_status=retest_needed", tone: "blue" },
+  ] as Row[]).filter((r) => r.value > 0);
   return (
-    <Alert color="yellow" title="Authorization attention needed" role="status">
-      <Stack gap={2}>
-        {items.map((i) => (
-          <Text size="sm" key={i}>
-            {i}
-          </Text>
-        ))}
-        <Anchor component={Link} to="/projects" size="sm">
-          Review projects
-        </Anchor>
-      </Stack>
-    </Alert>
+    <Card component="section" aria-labelledby="attn-heading" h="100%">
+      <Title order={2} className="kv-panel-title" id="attn-heading" mb="sm">
+        Needs attention
+      </Title>
+      {rows.length === 0 ? (
+        <Text size="sm" c="dimmed" role="status">
+          Nothing needs attention right now.
+        </Text>
+      ) : (
+        <div role="status">
+          {rows.map((r) => (
+            <Link key={r.label} to={r.to} className="kv-attn">
+              <Text size="sm">{r.label}</Text>
+              <Badge color={r.tone}>{r.value}</Badge>
+            </Link>
+          ))}
+        </div>
+      )}
+    </Card>
   );
 }

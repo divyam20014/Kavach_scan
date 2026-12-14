@@ -1,37 +1,54 @@
-import { Card, Group, Stack, Text, UnstyledButton } from "@mantine/core";
+import { Group, Stack, Text, UnstyledButton } from "@mantine/core";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-/** A clickable KPI that opens a pre-filtered view. The value always comes from the API. */
-export function KpiCard({ label, value, to, hint, testId }: { label: string; value: number; to: string; hint?: ReactNode; testId?: string }) {
+export type KpiTone = "neutral" | "danger" | "warning" | "info" | "success";
+
+/** A clickable KPI that opens a pre-filtered view. The value always comes from the API.
+ * `primary` tiles are the large headline numbers; `compact` tiles are the secondary strip. */
+export function KpiCard({
+  label,
+  value,
+  to,
+  hint,
+  testId,
+  variant = "primary",
+  tone = "neutral",
+}: {
+  label: string;
+  value: number;
+  to: string;
+  hint?: ReactNode;
+  testId?: string;
+  variant?: "primary" | "compact";
+  tone?: KpiTone;
+}) {
   return (
     <UnstyledButton
       component={Link}
       to={to}
       aria-label={`${label}: ${value}. Open filtered view`}
       data-testid={testId}
-      style={{ display: "block", borderRadius: 8 }}
+      className="kv-kpi"
+      data-variant={variant}
+      data-tone={value > 0 || tone === "neutral" ? tone : "neutral"}
     >
-      <Card withBorder padding="md" radius="md" h="100%">
-        <Stack gap={4}>
-          <Text size="sm" c="dimmed">
-            {label}
-          </Text>
-          <Group justify="space-between" align="baseline">
-            <Text fz={28} fw={700} lh={1}>
-              {value}
-            </Text>
-            <Text size="xs" c="blue" aria-hidden="true">
+      <Stack gap={variant === "primary" ? 6 : 2}>
+        <Text className="kv-kpi-label">{label}</Text>
+        <Group justify="space-between" align="baseline" wrap="nowrap">
+          <span className="kv-kpi-value">{value.toLocaleString()}</span>
+          {variant === "primary" && (
+            <Text size="xs" c="dimmed" aria-hidden="true">
               View →
             </Text>
-          </Group>
-          {hint && (
-            <Text size="xs" c="dimmed">
-              {hint}
-            </Text>
           )}
-        </Stack>
-      </Card>
+        </Group>
+        {hint && variant === "primary" && (
+          <Text size="xs" c="dimmed">
+            {hint}
+          </Text>
+        )}
+      </Stack>
     </UnstyledButton>
   );
 }

@@ -7,22 +7,31 @@ import { ApiError } from "./api/client";
 import { TYPE } from "./theme/tokens";
 import { AppLayout } from "./layouts/AppLayout";
 import { DashboardPage } from "./pages/DashboardPage";
-import { ProjectDetailPage } from "./pages/ProjectDetailPage";
-import { ProjectsPage } from "./pages/ProjectsPage";
-import { ScanDetailPage } from "./pages/ScanDetailPage";
-import { SurfacePage } from "./pages/SurfacePage";
-import { ApiSpecPage } from "./pages/ApiSpecPage";
-import { FindingDetailPage } from "./pages/FindingDetailPage";
-import { FindingsWorkbenchPage } from "./pages/FindingsWorkbenchPage";
-import { ImportsPage } from "./pages/ImportsPage";
-import { IntegrationsPage } from "./pages/IntegrationsPage";
-import { ProjectWizardPage } from "./pages/ProjectWizardPage";
-import { ReportBuilderPage } from "./pages/ReportBuilderPage";
-import { CodeGuardPage } from "./pages/CodeGuardPage";
-import { CodeGuardIntelligencePage } from "./pages/CodeGuardIntelligencePage";
-import { CodeGuardRulesPage } from "./pages/CodeGuardRulesPage";
-import { AssetsPage, ScansPage } from "./pages/RecordPages";
-import { AuditPage, HelpPage, NotFoundPage, SettingsPage } from "./pages/SystemPages";
+import { lazyPage } from "./lib/lazyPage";
+
+// Every page except the landing dashboard is split into its own chunk and fetched on first
+// visit (or earlier, when the user hovers its navigation link -- see `preloadRoute`). The
+// initial download is the shell + dashboard instead of the whole application.
+const ProjectDetailPage = lazyPage(() => import("./pages/ProjectDetailPage"), "ProjectDetailPage");
+const ProjectsPage = lazyPage(() => import("./pages/ProjectsPage"), "ProjectsPage");
+const ScanDetailPage = lazyPage(() => import("./pages/ScanDetailPage"), "ScanDetailPage");
+const SurfacePage = lazyPage(() => import("./pages/SurfacePage"), "SurfacePage");
+const ApiSpecPage = lazyPage(() => import("./pages/ApiSpecPage"), "ApiSpecPage");
+const FindingDetailPage = lazyPage(() => import("./pages/FindingDetailPage"), "FindingDetailPage");
+const FindingsWorkbenchPage = lazyPage(() => import("./pages/FindingsWorkbenchPage"), "FindingsWorkbenchPage");
+const ImportsPage = lazyPage(() => import("./pages/ImportsPage"), "ImportsPage");
+const IntegrationsPage = lazyPage(() => import("./pages/IntegrationsPage"), "IntegrationsPage");
+const ProjectWizardPage = lazyPage(() => import("./pages/ProjectWizardPage"), "ProjectWizardPage");
+const ReportBuilderPage = lazyPage(() => import("./pages/ReportBuilderPage"), "ReportBuilderPage");
+const CodeGuardPage = lazyPage(() => import("./pages/CodeGuardPage"), "CodeGuardPage");
+const CodeGuardIntelligencePage = lazyPage(() => import("./pages/CodeGuardIntelligencePage"), "CodeGuardIntelligencePage");
+const CodeGuardRulesPage = lazyPage(() => import("./pages/CodeGuardRulesPage"), "CodeGuardRulesPage");
+const AssetsPage = lazyPage(() => import("./pages/RecordPages"), "AssetsPage");
+const ScansPage = lazyPage(() => import("./pages/RecordPages"), "ScansPage");
+const AuditPage = lazyPage(() => import("./pages/SystemPages"), "AuditPage");
+const HelpPage = lazyPage(() => import("./pages/SystemPages"), "HelpPage");
+const NotFoundPage = lazyPage(() => import("./pages/SystemPages"), "NotFoundPage");
+const SettingsPage = lazyPage(() => import("./pages/SystemPages"), "SettingsPage");
 
 export const theme = createTheme({
   primaryColor: "blue",
@@ -68,6 +77,11 @@ export function makeQueryClient() {
         // Never retry client errors (4xx); retry transient failures once.
         retry: (count, error) => !(error instanceof ApiError && error.status >= 400 && error.status < 500) && count < 1,
         refetchOnWindowFocus: false,
+        // Data seen in the last 20 s is shown instantly on navigation instead of being
+        // refetched (and spinner-flashed) every time a page remounts; mutations invalidate
+        // their own keys, and live views (scans, jobs) poll with their own refetchInterval.
+        staleTime: 20_000,
+        gcTime: 10 * 60_000,
       },
     },
   });

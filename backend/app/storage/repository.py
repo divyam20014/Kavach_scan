@@ -241,6 +241,8 @@ class StorageRepository:
         self.temp_files_removed = 0
         self.first_run = False
         self._audit: AuditLog | None = None
+        # path -> ((mtime_ns, size, inode), kind, parsed index); see _read_index(cached=True)
+        self._index_cache: dict[str, tuple[tuple[int, int, int], str, dict[str, Any]]] = {}
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -1372,14 +1374,15 @@ class StorageRepository:
         raise InvalidRecordError(f"Unknown record kind {kind!r}")
 
     def summaries(
-        self, kind: str, project_id: str
+        self, kind: str, project_id: str, *, verify_project: bool = True
     ) -> tuple[dict[str, dict[str, Any]], list[RecordError]]:
         """Index summaries (id -> summary fields + revision) for one project's collection.
 
         Cheap aggregation input for dashboards; values come from canonical records via the
         derived index (rebuilt automatically when it disagrees with the files on disk)."""
         spec = self._spec(kind)
-        self.get_project(project_id)
+        if verify_project:  # callers that just loaded the project skip the second read
+            self.get_project(project_id)
         index, errors = self._ensure_child_index(spec, project_id)
         return dict(index["entries"]), errors
 
@@ -1499,7 +1502,25 @@ class StorageRepository:
         keys = {"revision", "created_at", "updated_at", *fields}
         return {k: data.get(k) for k in keys}
 
-    def _read_index(self, path: Path, kind: str) -> dict[str, Any] | None:
+    def _read_index(
+        self, path: Path, kind: str, *, cached: bool = False
+    ) -> dict[str, Any] | None:
+        """Parsed index file, or None when missing/invalid.
+
+        `cached=True` is for read-only callers: the parsed document is reused until the file
+        is replaced (writes are atomic replaces, so size/mtime/inode change). The returned
+        dict is then shared and must not be mutated; `_index_mutate` never uses the cache."""
+        stamp: tuple[int, int, int] | None = None
+        if cached:
+            try:
+                st = path.stat()
+                stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
+            except OSError:
+                stamp = None
+            if stamp is not None:
+                hit = self._index_cache.get(str(path))
+                if hit is not None and hit[0] == stamp and hit[1] == kind:
+                    return hit[2]
         try:
             idx = self._read_raw(path)
         except (RecordNotFoundError, CorruptRecordError, RecordTooLargeError):
@@ -1511,6 +1532,10 @@ class StorageRepository:
             or not isinstance(idx.get("invalid"), dict)
         ):
             return None
+        if stamp is not None:
+            if len(self._index_cache) > 4096:
+                self._index_cache.clear()
+            self._index_cache[str(path)] = (stamp, kind, idx)
         return idx
 
     def _write_index(
@@ -1567,7 +1592,7 @@ class StorageRepository:
         return index, errors
 
     def _ensure_projects_index(self) -> tuple[dict[str, Any], list[RecordError]]:
-        index = self._read_index(self._projects_index_path(), "project")
+        index = self._read_index(self._projects_index_path(), "project", cached=True)
         if index is None or set(index["entries"]) | set(index["invalid"]) != self._project_ids():
             return self._rebuild_projects_index()
         errors = [
@@ -1621,7 +1646,9 @@ class StorageRepository:
     def _ensure_child_index(
         self, spec: CollectionSpec[Any], project_id: str
     ) -> tuple[dict[str, Any], list[RecordError]]:
-        index = self._read_index(self._child_index_path(spec, project_id), spec.kind)
+        index = self._read_index(
+            self._child_index_path(spec, project_id), spec.kind, cached=True
+        )
         if index is None or set(index["entries"]) | set(index["invalid"]) != self._child_ids(
             spec, project_id
         ):

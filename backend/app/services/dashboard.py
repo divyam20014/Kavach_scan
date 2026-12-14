@@ -129,7 +129,7 @@ def build_summary(
         auth[authorization_status(project)] += 1
         for kind in ("scan", "finding", "asset"):
             try:
-                entries, errs = repo.summaries(kind, pid)
+                entries, errs = repo.summaries(kind, pid, verify_project=False)
             except StorageError:
                 unreadable += 1
                 continue

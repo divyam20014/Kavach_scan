@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI
+from starlette.middleware.gzip import GZipMiddleware
 
 from app import __version__
 from app.api import (
@@ -139,6 +140,8 @@ def create_app(
     if serve_ui and not mount_ui(app):
         log.info("frontend build not found; serving the API only")
     # add_middleware prepends: the last added runs first (outermost).
+    # Compress JSON / JS / CSS (the large dashboard, list and bundle payloads) on the way out.
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(RequestLogMiddleware)
     app.add_middleware(CorrelationIdMiddleware)

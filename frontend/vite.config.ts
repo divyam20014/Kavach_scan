@@ -13,7 +13,22 @@ export default defineConfig({
     },
   },
   preview: { host: "127.0.0.1", port: 4173, strictPort: true },
-  build: { outDir: "dist", sourcemap: false },
+  build: {
+    outDir: "dist",
+    sourcemap: false,
+    rollupOptions: {
+      output: {
+        // Long-lived vendor chunks cache across releases; app code changes don't invalidate them.
+        manualChunks(id: string) {
+          if (!id.includes("node_modules")) return undefined;
+          if (/[\\/](react|react-dom|scheduler|react-router|react-router-dom)[\\/]/.test(id)) return "react";
+          if (id.includes("@mantine")) return "mantine";
+          if (id.includes("@tanstack")) return "query";
+          return "vendor";
+        },
+      },
+    },
+  },
   test: {
     environment: "jsdom",
     globals: true,

@@ -2,7 +2,10 @@ import { ActionIcon, AppShell, Burger, Divider, Group, NavLink, ScrollArea, Text
 import { useDisclosure, useLocalStorage } from "@mantine/hooks";
 import type { ReactNode } from "react";
 import { NavLink as RouterNavLink, Outlet, useLocation } from "react-router-dom";
-import { useVersion } from "../api/hooks";
+import { Suspense } from "react";
+import { useDashboard, useVersion } from "../api/hooks";
+import { Loading } from "../components/QueryState";
+import { preloadPage } from "../lib/lazyPage";
 import { KillSwitchControl } from "../components/JobControls";
 import { LAYOUT } from "../theme/tokens";
 
@@ -25,43 +28,78 @@ const ICONS: Record<string, ReactNode> = {
   audit: <Icon path={<><circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.6" /><path d="M12 7v5l3 2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></>} />,
   settings: <Icon path={<><circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.6" /><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.1 1.3M17.7 15.2l2.1 1.3M4.2 16.5l2.1-1.3M17.7 8.8l2.1-1.3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></>} />,
   help: <Icon path={<><circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.6" /><path d="M9.5 9.3a2.5 2.5 0 1 1 3.9 2.1c-.9.6-1.4 1-1.4 2.1M12 17v.1" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></>} />,
+  rules: <Icon path={<path d="M5 4h14M5 12h14M5 20h14M9 2v4M15 10v4M8 18v4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />} />,
   repo: <Icon path={<path d="M8 6 3 12l5 6M16 6l5 6-5 6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" fill="none" />} />,
 };
 
-type NavSection = { label: string; items: { to: string; label: string; icon: string; end?: boolean }[] };
+type NavItem = {
+  to: string;
+  label: string;
+  icon: string;
+  end?: boolean;
+  /** Lazy page to start downloading when the entry is hovered/focused. */
+  preload?: string;
+  /** Extra path prefixes (or exclusions) that keep this entry highlighted. */
+  match?: (path: string) => boolean;
+  badge?: "openFindings" | "activeScans";
+};
+type NavSection = { label?: string; items: NavItem[] };
 
-// Sections in the order an operator works: overview, run assessments, review results, then
-// system pages. Every entry is a real route; project-scoped pages (imports, reports, attack
-// surface, API specs) are reached from the project itself. Source-code scanning lives under
-// "Code" (CodeGuard), alongside the web/API assessments rather than in a separate mode.
+// Grouped by what an operator is doing: set up and run assessments, analyse what they found,
+// tune the detection engine and data sources, then administer the workbench. Every entry is a
+// real route; project-scoped pages (imports, reports, attack surface, API specs) are reached
+// from the project itself, and source-code scanning (CodeGuard) sits beside the web/API
+// assessments rather than in a separate mode.
 const NAV_SECTIONS: NavSection[] = [
-  { label: "Overview", items: [{ to: "/", label: "Dashboard", icon: "dashboard", end: true }] },
+  { items: [{ to: "/", label: "Dashboard", icon: "dashboard", end: true }] },
   {
     label: "Assess",
     items: [
-      { to: "/projects", label: "Projects", icon: "projects" },
-      { to: "/scans", label: "Scans", icon: "scans" },
-      { to: "/assets", label: "Assets", icon: "assets" },
+      { to: "/projects", label: "Projects", icon: "projects", preload: "ProjectsPage" },
+      { to: "/scans", label: "Scans", icon: "scans", preload: "ScansPage", badge: "activeScans" },
+      {
+        to: "/codeguard",
+        label: "CodeGuard",
+        icon: "repo",
+        preload: "CodeGuardPage",
+        match: (p) => p.startsWith("/codeguard") && !p.startsWith("/codeguard/rules"),
+      },
     ],
   },
   {
-    label: "Code",
+    label: "Analyse",
     items: [
-      { to: "/codeguard", label: "CodeGuard", icon: "repo", end: true },
-      { to: "/codeguard/rules", label: "CodeGuard rules", icon: "audit" },
+      { to: "/findings", label: "Findings", icon: "findings", preload: "FindingsWorkbenchPage", badge: "openFindings" },
+      { to: "/assets", label: "Assets", icon: "assets", preload: "AssetsPage" },
     ],
   },
-  { label: "Results", items: [{ to: "/findings", label: "Findings", icon: "findings" }] },
   {
-    label: "System",
+    label: "Configure",
     items: [
-      { to: "/integrations", label: "Integrations & CVE data", icon: "integrations" },
-      { to: "/audit", label: "Audit log", icon: "audit" },
-      { to: "/settings", label: "Settings & storage", icon: "settings" },
-      { to: "/help", label: "Help & limitations", icon: "help" },
+      { to: "/codeguard/rules", label: "CodeGuard rules", icon: "rules", preload: "CodeGuardRulesPage" },
+      { to: "/integrations", label: "Integrations & CVE data", icon: "integrations", preload: "IntegrationsPage" },
+    ],
+  },
+  {
+    label: "Administer",
+    items: [
+      { to: "/audit", label: "Audit log", icon: "audit", preload: "AuditPage" },
+      { to: "/settings", label: "Settings & storage", icon: "settings", preload: "SettingsPage" },
+      { to: "/help", label: "Help & limitations", icon: "help", preload: "HelpPage" },
     ],
   },
 ];
+
+function NavBadge({ value, tone }: { value: number; tone: "red" | "blue" }) {
+  if (!value) return null;
+  // Decorative duplicate of numbers shown on the page itself; hidden so the link's accessible
+  // name stays just its label.
+  return (
+    <span aria-hidden="true" className="kv-nav-badge" data-tone={tone}>
+      {value > 999 ? "999+" : value}
+    </span>
+  );
+}
 
 export function AppLayout() {
   const [opened, { toggle, close }] = useDisclosure();
@@ -69,6 +107,9 @@ export function AppLayout() {
   // (never read back by the app, so a cleared/unavailable storage degrades to "expanded").
   const [collapsed, setCollapsed] = useLocalStorage({ key: "kavach-nav-collapsed", defaultValue: false });
   const version = useVersion();
+  // Same query (and cache entry) as the dashboard page: the menu badges cost no extra request.
+  const summary = useDashboard().data;
+  const badgeValues = { openFindings: summary?.findings.open ?? 0, activeScans: summary?.scans.active ?? 0 };
   const location = useLocation();
   const navSections = NAV_SECTIONS;
   // The icon-rail collapse is a desktop-only display mode -- the mobile drawer (opened via
@@ -139,15 +180,19 @@ export function AppLayout() {
             // A plain group, not a nested <nav>: the navbar itself is already the one
             // "Main navigation" landmark; a second nested landmark per section would be
             // a redundant/confusing stop for screen-reader users navigating by landmark.
-            <div key={section.label} role="group" aria-label={section.label}>
+            <div key={section.label ?? "top"} role="group" aria-label={section.label ?? "Overview"}>
               {i > 0 && <Divider my="sm" />}
-              {showLabels && (
+              {showLabels && section.label && (
                 <Text size="xs" fw={700} className="kv-nav-label" tt="uppercase" px="sm" mb={4}>
                   {section.label}
                 </Text>
               )}
               {section.items.map((item) => {
-                const active = item.end ? location.pathname === item.to : location.pathname.startsWith(item.to);
+                const active = item.match
+                  ? item.match(location.pathname)
+                  : item.end
+                    ? location.pathname === item.to
+                    : location.pathname.startsWith(item.to);
                 const link = (
                   <NavLink
                     key={item.to}
@@ -157,6 +202,13 @@ export function AppLayout() {
                     label={showLabels ? item.label : undefined}
                     aria-label={showLabels ? undefined : item.label}
                     leftSection={ICONS[item.icon]}
+                    rightSection={
+                      showLabels && item.badge ? (
+                        <NavBadge value={badgeValues[item.badge]} tone={item.badge === "openFindings" ? "red" : "blue"} />
+                      ) : undefined
+                    }
+                    onMouseEnter={item.preload ? () => preloadPage(item.preload!) : undefined}
+                    onFocus={item.preload ? () => preloadPage(item.preload!) : undefined}
                     active={active}
                     onClick={close}
                     style={showLabels ? undefined : { justifyContent: "center" }}
@@ -185,7 +237,9 @@ export function AppLayout() {
 
       <AppShell.Main>
         <main id="main" tabIndex={-1} style={{ outline: "none", maxWidth: LAYOUT.contentMaxWidth }}>
-          <Outlet />
+          <Suspense fallback={<Loading label="Loading…" />}>
+            <Outlet />
+          </Suspense>
         </main>
       </AppShell.Main>
     </AppShell>
