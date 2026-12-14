@@ -2,7 +2,7 @@ import { createTheme, MantineProvider } from "@mantine/core";
 import { Notifications } from "@mantine/notifications";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { ApiError } from "./api/client";
 import { TYPE } from "./theme/tokens";
 import { AppLayout } from "./layouts/AppLayout";
@@ -24,7 +24,6 @@ const IntegrationsPage = lazyPage(() => import("./pages/IntegrationsPage"), "Int
 const ProjectWizardPage = lazyPage(() => import("./pages/ProjectWizardPage"), "ProjectWizardPage");
 const ReportBuilderPage = lazyPage(() => import("./pages/ReportBuilderPage"), "ReportBuilderPage");
 const CodeGuardPage = lazyPage(() => import("./pages/CodeGuardPage"), "CodeGuardPage");
-const CodeGuardIntelligencePage = lazyPage(() => import("./pages/CodeGuardIntelligencePage"), "CodeGuardIntelligencePage");
 const CodeGuardRulesPage = lazyPage(() => import("./pages/CodeGuardRulesPage"), "CodeGuardRulesPage");
 const AssetsPage = lazyPage(() => import("./pages/RecordPages"), "AssetsPage");
 const ScansPage = lazyPage(() => import("./pages/RecordPages"), "ScansPage");
@@ -32,6 +31,12 @@ const AuditPage = lazyPage(() => import("./pages/SystemPages"), "AuditPage");
 const HelpPage = lazyPage(() => import("./pages/SystemPages"), "HelpPage");
 const NotFoundPage = lazyPage(() => import("./pages/SystemPages"), "NotFoundPage");
 const SettingsPage = lazyPage(() => import("./pages/SystemPages"), "SettingsPage");
+
+/** The per-project CodeGuard dashboard now lives on the project page ("Code analysis" tab). */
+function CodeGuardIntelligenceRedirect() {
+  const { projectId = "" } = useParams();
+  return <Navigate to={`/projects/${projectId}?tab=code`} replace />;
+}
 
 export const theme = createTheme({
   primaryColor: "blue",
@@ -107,7 +112,7 @@ export function AppRoutes() {
         <Route path="projects/new" element={<ProjectWizardPage />} />
         <Route path="codeguard" element={<CodeGuardPage />} />
         <Route path="codeguard/rules" element={<CodeGuardRulesPage />} />
-        <Route path="codeguard/intelligence/:projectId" element={<CodeGuardIntelligencePage />} />
+        <Route path="codeguard/intelligence/:projectId" element={<CodeGuardIntelligenceRedirect />} />
         <Route path="projects/:projectId" element={<ProjectDetailPage />} />
         <Route path="projects/:projectId/edit" element={<ProjectWizardPage />} />
         <Route path="projects/:projectId/scans/:scanId" element={<ScanDetailPage />} />

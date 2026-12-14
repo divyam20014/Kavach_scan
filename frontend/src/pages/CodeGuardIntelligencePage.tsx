@@ -1,9 +1,8 @@
 import { Alert, Anchor, Badge, Card, Group, Select, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useCodeGuardDashboard } from "../api/codeguardIntel";
 import type { CodeGuardDashboard, RuntimeStatus } from "../api/codeguardIntel";
-import { PageHeader } from "../components/PageHeader";
 import { EmptyState, QueryState } from "../components/QueryState";
 import { formatDateTime, humanize } from "../lib/format";
 import { REACH_LABEL, RUNTIME_LABEL, Sev, Stat } from "./CodeGuardIntel";
@@ -66,13 +65,13 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-export function CodeGuardIntelligencePage() {
-  const { projectId = "" } = useParams();
+/** The repository's "Code analysis" tab on the project page. */
+export function CodeGuardIntelligencePanel({ projectId }: { projectId: string }) {
   const [scanId, setScanId] = useState("");
   const q = useCodeGuardDashboard(projectId, scanId);
   return (
     <Stack gap="lg">
-      <PageHeader title="CodeGuard security intelligence" description="Every figure on this page is a count over stored scan results and finding records of this project; nothing is estimated." />
+      <Text size="sm" c="dimmed">Every figure here is a count over stored scan results and finding records of this project; nothing is estimated.</Text>
       <QueryState query={q} loadingLabel="Loading security intelligence…">
         {(d) => d.empty ? (
           <EmptyState title="No CodeGuard results yet">{d.reason ?? "Run a CodeGuard scan to populate this page."}</EmptyState>

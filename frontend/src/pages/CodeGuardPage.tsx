@@ -1,124 +1,50 @@
-import { Alert, Anchor, Badge, Button, Card, Checkbox, FileInput, Group, SegmentedControl, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Checkbox, FileInput, Group, SegmentedControl, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useCodeGuardCatalog, useCreateAndStartCodeGuardScan, useFindings, useRecords } from "../api/hooks";
+import { useCodeGuardCatalog, useCreateAndStartCodeGuardScan, useRecords } from "../api/hooks";
 import type { RepoScanProjectCreate, ScanJob, StartScanRequest } from "../api/types";
-import { KpiCard } from "../components/KpiCard";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, ErrorAlert, QueryState } from "../components/QueryState";
 import { ScanStateLabel } from "../components/StatusLabel";
 import { isoToLocalInput, localInputToIso } from "../lib/format";
 
-export const CODEGUARD_SOURCE = "Kavach CodeGuard";
-const OPEN_STATUSES = new Set(["new", "confirmed", "needs_review", "retest_needed"]);
-const PAGE = 200;
-
 const plusDays = (d: Date, days: number) => new Date(d.getTime() + days * 86_400_000);
 
-/** Overview KPIs. Every number is derived from backend records; when more findings exist than one
- * page holds, the panel says so rather than presenting a partial count as the total. */
-function Overview() {
-  const scans = useRecords<ScanJob>("scans", { limit: PAGE });
-  const findings = useFindings({ source: CODEGUARD_SOURCE, limit: PAGE });
+/** CodeGuard scan history. Portfolio KPIs live on the main Dashboard; per-repository analysis lives
+ * on the project's "Code analysis" tab, linked from each row. */
+function RecentScans() {
+  const scans = useRecords<ScanJob>("scans", { limit: 200 });
   return (
-    <QueryState query={scans} loadingLabel="Loading CodeGuard overview…">
-      {(sp) => (
-        <QueryState query={findings}>
-          {(fp) => {
-            const cg = sp.items.filter((s) => s.module === "codeguard");
-            const sev = (k: string) => fp.items.filter((i) => i.finding.severity === k).length;
-            const open = fp.items.filter((i) => OPEN_STATUSES.has(i.finding.analyst_status)).length;
-            const fixed = fp.items.filter((i) => i.finding.analyst_status === "fixed").length;
-            const repos = new Set(cg.map((s) => s.project_id)).size;
-            const partial = fp.total > fp.items.length;
-            const byCategory = new Map<string, number>();
-            const byCwe = new Map<number, number>();
-            for (const i of fp.items) {
-              const cat = i.finding.category ?? "uncategorized";
-              byCategory.set(cat, (byCategory.get(cat) ?? 0) + 1);
-              for (const c of i.finding.cwe_ids) byCwe.set(c, (byCwe.get(c) ?? 0) + 1);
-            }
-            const link = () => "/codeguard#cg-cat-h";
-            return (
-              <Stack gap="md">
-                <SimpleGrid cols={{ base: 2, sm: 4 }}>
-                  <KpiCard label="Repositories scanned" value={repos} to="/codeguard#cg-recent-h" />
-                  <KpiCard label="CodeGuard scans" value={cg.length} to="/codeguard#cg-recent-h" />
-                  <KpiCard label="Running scans" value={cg.filter((s) => ["queued", "validating", "running"].includes(s.state)).length} to="/codeguard#cg-recent-h" />
-                  <KpiCard label="Failed scans" value={cg.filter((s) => ["failed", "interrupted"].includes(s.state)).length} to="/codeguard#cg-recent-h" />
-                </SimpleGrid>
-                <SimpleGrid cols={{ base: 2, sm: 4, lg: 6 }}>
-                  <KpiCard label="Critical" value={sev("critical")} to={link()} />
-                  <KpiCard label="High" value={sev("high")} to={link()} />
-                  <KpiCard label="Medium" value={sev("medium")} to={link()} />
-                  <KpiCard label="Low" value={sev("low")} to={link()} />
-                  <KpiCard label="Open" value={open} to="/codeguard#cg-cat-h" />
-                  <KpiCard label="Fixed" value={fixed} to={link()} />
-                </SimpleGrid>
-                {partial && (
-                  <Text size="xs" c="dimmed" role="status">
-                    Finding counts cover the first {fp.items.length} of {fp.total} CodeGuard findings (newest first); open the findings workbench for the full set.
-                  </Text>
-                )}
-                <SimpleGrid cols={{ base: 1, md: 2 }}>
-                  <Card component="section" aria-labelledby="cg-cat-h">
-                    <Title order={2} size="h4" id="cg-cat-h" mb="sm">Findings by category</Title>
-                    {byCategory.size === 0 ? (
-                      <Text size="sm" c="dimmed">No CodeGuard findings yet.</Text>
-                    ) : (
-                      <Table aria-label="Findings by category">
-                        <Table.Tbody>
-                          {[...byCategory.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => (
-                            <Table.Tr key={k}><Table.Td>{k.replace("codeguard_", "")}</Table.Td><Table.Td ta="right">{n}</Table.Td></Table.Tr>
-                          ))}
-                        </Table.Tbody>
-                      </Table>
-                    )}
-                  </Card>
-                  <Card component="section" aria-labelledby="cg-cwe-h">
-                    <Title order={2} size="h4" id="cg-cwe-h" mb="sm">Findings by CWE</Title>
-                    {byCwe.size === 0 ? (
-                      <Text size="sm" c="dimmed">No CWE-mapped findings yet.</Text>
-                    ) : (
-                      <Table aria-label="Findings by CWE">
-                        <Table.Tbody>
-                          {[...byCwe.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, n]) => (
-                            <Table.Tr key={k}><Table.Td>CWE-{k}</Table.Td><Table.Td ta="right">{n}</Table.Td></Table.Tr>
-                          ))}
-                        </Table.Tbody>
-                      </Table>
-                    )}
-                  </Card>
-                </SimpleGrid>
-                <Card component="section" aria-labelledby="cg-recent-h">
-                  <Title order={2} size="h4" id="cg-recent-h" mb="sm">Recent CodeGuard scans</Title>
-                  {cg.length === 0 ? (
-                    <EmptyState title="No CodeGuard scans yet">Start one below.</EmptyState>
-                  ) : (
-                    <Table aria-label="Recent CodeGuard scans">
-                      <Table.Thead>
-                        <Table.Tr><Table.Th>Started</Table.Th><Table.Th>State</Table.Th><Table.Th>Stage</Table.Th><Table.Th>Warnings</Table.Th><Table.Th>Security intelligence</Table.Th></Table.Tr>
-                      </Table.Thead>
-                      <Table.Tbody>
-                        {cg.slice(0, 8).map((s) => (
-                          <Table.Tr key={s.scan_id}>
-                            <Table.Td><Anchor component={Link} to={`/projects/${s.project_id}/scans/${s.scan_id}`}>{s.queued_at ?? s.created_at}</Anchor></Table.Td>
-                            <Table.Td><ScanStateLabel state={s.state} /></Table.Td>
-                            <Table.Td>{s.progress.stage || "—"}</Table.Td>
-                            <Table.Td>{s.warnings.length + s.errors.length}</Table.Td>
-                            <Table.Td><Anchor component={Link} to={`/codeguard/intelligence/${s.project_id}`}>Dashboard</Anchor></Table.Td>
-                          </Table.Tr>
-                        ))}
-                      </Table.Tbody>
-                    </Table>
-                  )}
-                </Card>
-              </Stack>
-            );
-          }}
-        </QueryState>
-      )}
+    <QueryState query={scans} loadingLabel="Loading CodeGuard scans…">
+      {(sp) => {
+        const cg = sp.items.filter((s) => s.module === "codeguard");
+        return (
+          <Card component="section" aria-labelledby="cg-recent-h">
+            <Title order={2} size="h4" id="cg-recent-h" mb="sm">Recent CodeGuard scans</Title>
+            {cg.length === 0 ? (
+              <EmptyState title="No CodeGuard scans yet">Start one below.</EmptyState>
+            ) : (
+              <Table aria-label="Recent CodeGuard scans">
+                <Table.Thead>
+                  <Table.Tr><Table.Th>Started</Table.Th><Table.Th>State</Table.Th><Table.Th>Stage</Table.Th><Table.Th>Warnings</Table.Th><Table.Th>Security intelligence</Table.Th></Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {cg.slice(0, 8).map((s) => (
+                    <Table.Tr key={s.scan_id}>
+                      <Table.Td><Anchor component={Link} to={`/projects/${s.project_id}/scans/${s.scan_id}`}>{s.queued_at ?? s.created_at}</Anchor></Table.Td>
+                      <Table.Td><ScanStateLabel state={s.state} /></Table.Td>
+                      <Table.Td>{s.progress.stage || "—"}</Table.Td>
+                      <Table.Td>{s.warnings.length + s.errors.length}</Table.Td>
+                      <Table.Td><Anchor component={Link} to={`/projects/${s.project_id}?tab=code`}>Code analysis</Anchor></Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            )}
+          </Card>
+        );
+      }}
     </QueryState>
   );
 }
@@ -292,7 +218,7 @@ export function CodeGuardPage() {
         actions={<Button component={Link} to="/codeguard/rules" variant="light">Security rules &amp; test lab</Button>}
       />
       <Stack gap="lg">
-        <Overview />
+        <RecentScans />
         <QueryState query={catalog} loadingLabel="Loading engines…">
           {(c) => (
             <>

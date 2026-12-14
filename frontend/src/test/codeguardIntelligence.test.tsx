@@ -3,7 +3,7 @@
 import { screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { CodeGuardDashboard } from "../api/codeguardIntel";
-import { mockApi, PID, renderAt, VERSION } from "./utils";
+import { mockApi, overview, PID, renderAt, VERSION } from "./utils";
 
 const SID = "scn_" + "e".repeat(32);
 const base = {
@@ -11,6 +11,9 @@ const base = {
   "GET /api/kill-switch": { body: { engaged: false, changed_at: null, reason: "", actor: "local-operator" } },
   "GET /api/audit": { body: { items: [], offset: 0, limit: 10, has_more: false, corrupt_lines: 0 } },
 };
+const cgProject = overview();
+cgProject.project.scan_policy.allowed_modules = ["codeguard"];
+const projectMock = { [`GET /api/projects/${PID}`]: { body: cgProject } };
 const brief = {
   scan_id: SID, finished_at: "2026-12-01T00:00:00Z", branch: "main", commit: "abcdef123456", source_kind: "git",
   completeness: "partial", findings: 4, by_severity: { high: 3, low: 1 }, baseline: true,
@@ -28,10 +31,10 @@ const dash = {
   runtime_correlation: null,
 } as unknown as CodeGuardDashboard;
 
-describe("CodeGuard intelligence dashboard", () => {
+describe("CodeGuard code-analysis tab", () => {
   it("renders backend figures and flags a partial scan", async () => {
-    mockApi({ ...base, [`GET /api/projects/${PID}/codeguard/intelligence`]: { body: dash } });
-    renderAt(`/codeguard/intelligence/${PID}`);
+    mockApi({ ...base, ...projectMock, [`GET /api/projects/${PID}/codeguard/intelligence`]: { body: dash } });
+    renderAt(`/projects/${PID}?tab=code`);
     expect(await screen.findByText("SQL injection via /users")).toBeInTheDocument();
     expect(screen.getByText("Partial scan")).toBeInTheDocument();
     expect(screen.getByText("Runtime correlation is unavailable for this scan.")).toBeInTheDocument();
@@ -39,8 +42,8 @@ describe("CodeGuard intelligence dashboard", () => {
   });
 
   it("shows an empty state when there are no results", async () => {
-    mockApi({ ...base, [`GET /api/projects/${PID}/codeguard/intelligence`]: { body: { empty: true, reason: "No completed CodeGuard scan." } } });
-    renderAt(`/codeguard/intelligence/${PID}`);
+    mockApi({ ...base, ...projectMock, [`GET /api/projects/${PID}/codeguard/intelligence`]: { body: { empty: true, reason: "No completed CodeGuard scan." } } });
+    renderAt(`/projects/${PID}?tab=code`);
     expect(await screen.findByText("No CodeGuard results yet")).toBeInTheDocument();
   });
 });

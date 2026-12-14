@@ -5,7 +5,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { CodeGuardCatalog, CodeGuardEvidence, CodeGuardSummary, FindingListItem, ScanJob } from "../api/types";
-import { emptyPage, mockApi, PID, renderAt, VERSION } from "./utils";
+import { emptyPage, emptySummary, mockApi, PID, renderAt, VERSION } from "./utils";
 
 const SID = "scn_" + "c".repeat(32);
 
@@ -40,21 +40,31 @@ const finding = (severity: string, status = "new", cwe = [89]): FindingListItem 
   }) as unknown as FindingListItem;
 
 describe("CodeGuard overview", () => {
-  it("derives KPIs from the API and filters scans to the codeguard module", async () => {
+  it("dashboard panel derives KPIs from the API and filters scans to the codeguard module", async () => {
     mockApi({
       ...base,
-      "GET /api/codeguard/engines": { body: catalog },
+      "GET /api/dashboard/summary": { body: emptySummary() },
       "GET /api/scans": { body: { ...emptyPage(), total: 2, items: [scan(), scan({ module: "repo_scan", scan_id: "scn_" + "d".repeat(32) })] } },
       "GET /api/findings": (c) => {
         expect(c.query.get("source")).toBe("Kavach CodeGuard");
         return { body: { ...emptyPage(), total: 2, items: [finding("critical"), finding("high", "fixed")] } };
       },
     });
-    renderAt("/codeguard");
-    expect(await screen.findByRole("heading", { name: "Kavach CodeGuard" })).toBeInTheDocument();
+    renderAt("/");
     const kpi = await screen.findByText("CodeGuard scans");
     expect(kpi.closest("a")).toHaveTextContent("1"); // the repo_scan record is excluded
     expect(screen.getByText("CWE-89")).toBeInTheDocument();
+  });
+
+  it("scan page lists only codeguard scans and the engine limitations", async () => {
+    mockApi({
+      ...base,
+      "GET /api/codeguard/engines": { body: catalog },
+      "GET /api/scans": { body: { ...emptyPage(), total: 2, items: [scan(), scan({ module: "repo_scan", scan_id: "scn_" + "d".repeat(32) })] } },
+    });
+    renderAt("/codeguard");
+    expect(await screen.findByRole("heading", { name: "Kavach CodeGuard" })).toBeInTheDocument();
+    expect(await screen.findAllByRole("link", { name: "Code analysis" })).toHaveLength(1);
     expect(await screen.findByText(/engine 1.0.0 · rules 2026.12.0/)).toBeInTheDocument();
   });
 

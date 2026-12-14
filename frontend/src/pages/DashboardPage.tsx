@@ -2,6 +2,7 @@ import { Alert, Anchor, Badge, Button, Card, Grid, Group, SimpleGrid, Stack, Tab
 import { Link } from "react-router-dom";
 import { useDashboard, useRecords } from "../api/hooks";
 import { CONFIDENCES, SEVERITIES, type DashboardSummary, type ScanJob } from "../api/types";
+import { CodeGuardPanel } from "../components/CodeGuardPanel";
 import { KpiCard } from "../components/KpiCard";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, QueryState } from "../components/QueryState";
@@ -28,7 +29,7 @@ export function DashboardPage() {
   return (
     <>
       <PageHeader
-        title="Dashboard"
+        title="Overview"
         description="Security posture across all projects. Every number is counted from stored records, never estimated."
         actions={
           <>
@@ -195,6 +196,8 @@ function DashboardBody({ data }: { data: DashboardSummary }) {
           </Card>
         </Grid.Col>
       </Grid>
+
+      <CodeGuardPanel />
     </Stack>
   );
 }

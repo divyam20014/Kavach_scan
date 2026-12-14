@@ -1,7 +1,7 @@
-import { Anchor, Badge, Button, Card, Code, Group, List, Modal, SimpleGrid, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { Anchor, Badge, Button, Card, Code, Group, List, Modal, SimpleGrid, Stack, Table, Tabs, Text, TextInput, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
-import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { lazy, Suspense, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { useAudit, useDashboard, useDeleteProject, useDeletionImpact, useProject, useUpdateProject } from "../api/hooks";
 import type { ProjectOverview, ScopeDefinition } from "../api/types";
@@ -11,6 +11,10 @@ import { StartJobCard } from "../components/JobControls";
 import { ErrorAlert, Loading, QueryState } from "../components/QueryState";
 import { AuthorizationLabel, ProjectStatusLabel, ScanStateLabel } from "../components/StatusLabel";
 import { formatDateTime, humanize } from "../lib/format";
+
+const CodeGuardIntelligencePanel = lazy(() =>
+  import("./CodeGuardIntelligencePage").then((m) => ({ default: m.CodeGuardIntelligencePanel })),
+);
 
 export function ProjectDetailPage() {
   const { projectId = "" } = useParams();
@@ -27,6 +31,9 @@ function ProjectDetail({ overview }: { overview: ProjectOverview }) {
   const update = useUpdateProject(project.project_id);
   const [deleting, setDeleting] = useState(false);
   const archived = project.status === "archived";
+  const [params, setParams] = useSearchParams();
+  const hasCode = project.scan_policy.allowed_modules.includes("codeguard");
+  const tab = hasCode && params.get("tab") === "code" ? "code" : "overview";
 
   const toggleArchive = () =>
     update.mutate(
@@ -99,6 +106,14 @@ function ProjectDetail({ overview }: { overview: ProjectOverview }) {
           ))}
         </SimpleGrid>
 
+        <Tabs value={tab} onChange={(v) => setParams(v === "code" ? { tab: "code" } : {}, { replace: true })}>
+          {hasCode && (
+            <Tabs.List mb="md">
+              <Tabs.Tab value="overview">Overview</Tabs.Tab>
+              <Tabs.Tab value="code">Code analysis</Tabs.Tab>
+            </Tabs.List>
+          )}
+          <Tabs.Panel value="overview">
         <Group align="flex-start" gap="md" wrap="wrap" className="kv-project-cols">
           <Stack gap="md" style={{ flex: "2 1 520px", minWidth: 0 }}>
             <StartJobCard project={project} />
@@ -233,6 +248,15 @@ function ProjectDetail({ overview }: { overview: ProjectOverview }) {
             </Card>
           </Stack>
         </Group>
+          </Tabs.Panel>
+          {hasCode && (
+            <Tabs.Panel value="code">
+              <Suspense fallback={<Loading label="Loading code analysis…" />}>
+                <CodeGuardIntelligencePanel projectId={pid} />
+              </Suspense>
+            </Tabs.Panel>
+          )}
+        </Tabs>
       </Stack>
 
       {deleting && <DeleteProjectModal projectId={pid} onClose={() => setDeleting(false)} />}
