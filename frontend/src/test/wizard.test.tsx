@@ -23,7 +23,8 @@ function apiFor(overrides: Record<string, unknown> = {}) {
     "GET /api/version": { body: VERSION },
     "POST /api/scope/preview": { body: VALID_PREVIEW },
     "POST /api/projects": { status: 201, body: overview().project },
-    [`GET /api/projects/${PID}`]: { body: overview() },
+    // Without the repository scanner: that module needs a repository path before a project can be saved.
+    [`GET /api/projects/${PID}`]: { body: overview({ scan_policy: { ...overview().project.scan_policy, allowed_modules: ["web_app"] } }) },
     "GET /api/audit": { body: { items: [], offset: 0, limit: 10, has_more: false, corrupt_lines: 0 } },
     ...(overrides as Record<string, { body: unknown }>),
   });
