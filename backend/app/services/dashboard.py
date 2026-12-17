@@ -7,6 +7,7 @@ cached, sample or synthetic values; empty storage yields honest zeros.
 from __future__ import annotations
 
 from collections import Counter
+from typing import Any
 
 from pydantic import Field
 
@@ -141,7 +142,7 @@ def build_summary(
                     at = str(entry.get("updated_at") or "")
                     if last_scan is None or at > last_scan[0]:
                         last_scan = (at, str(entry.get("state")))
-                    if project_id is not None:
+                    if project_id is not None and not _is_retest(repo, pid, record_id, entry):
                         module = str(entry.get("module"))
                         scans_by_module.setdefault(module, []).append(
                             (at, record_id, str(entry.get("state")))
@@ -198,6 +199,18 @@ def build_summary(
         unreadable_records=unreadable,
         trend=trend,
     )
+
+
+def _is_retest(
+    repo: StorageRepository, project_id: str, scan_id: str, entry: dict[str, Any]
+) -> bool:
+    """A single-check retest is not a comparable generation of its module's scans."""
+    if str(entry.get("module")) != "web_app":
+        return False
+    try:
+        return bool(repo.get_scan(project_id, scan_id).parameters.get("only_rule"))
+    except StorageError:
+        return False
 
 
 def _compute_trend(

@@ -954,8 +954,30 @@ export interface ReportFilterRequest {
   include_evidence?: boolean;
 }
 
+export interface ChangedFinding {
+  finding_id: string;
+  title: string;
+  severity: string;
+  analyst_status: string;
+}
+
+export interface WebScanChanges {
+  previous_scan_id: string | null;
+  previous_at: string;
+  new: ChangedFinding[];
+  still_open: ChangedFinding[];
+  not_seen: ChangedFinding[];
+}
+
+export interface ReadinessGap {
+  finding_id: string;
+  title: string;
+}
+
 export interface ReportPreviewResponse {
   finding_ids: string[];
+  missing_evidence: ReadinessGap[];
+  missing_remediation: ReadinessGap[];
   asset_ids: string[];
   scan_ids: string[];
   severity_counts: Record<string, number>;

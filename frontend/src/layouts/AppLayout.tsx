@@ -7,6 +7,8 @@ import { useDashboard, useVersion } from "../api/hooks";
 import { Loading } from "../components/QueryState";
 import { preloadPage } from "../lib/lazyPage";
 import { KillSwitchControl } from "../components/JobControls";
+import { GlobalSearch } from "../components/GlobalSearch";
+import { ScanFinishWatcher } from "../components/ScanFinishWatcher";
 import { LAYOUT } from "../theme/tokens";
 
 // Minimal inline line-icons (no icon-library dependency added for this) -- one per nav
@@ -163,6 +165,7 @@ export function AppLayout() {
             </Group>
           </Group>
           <Group gap="md" wrap="nowrap">
+            <GlobalSearch />
             <KillSwitchControl />
             {/* Non-critical context, dropped first on narrow screens so it never crowds
                 or overlaps the safety-critical kill-switch control next to it. */}
@@ -234,6 +237,7 @@ export function AppLayout() {
         </AppShell.Section>
       </AppShell.Navbar>
 
+      <ScanFinishWatcher />
       <AppShell.Main>
         <main id="main" tabIndex={-1} style={{ outline: "none", maxWidth: LAYOUT.contentMaxWidth }}>
           <Suspense fallback={<Loading label="Loading…" />}>

@@ -282,6 +282,68 @@ def export_checklist(
     )
 
 
+class ChangedFinding(StrictModel):
+    finding_id: str
+    title: str
+    severity: str
+    analyst_status: str
+
+
+class WebScanChanges(StrictModel):
+    previous_scan_id: str | None = None
+    previous_at: str = ""
+    new: list[ChangedFinding] = []
+    still_open: list[ChangedFinding] = []
+    not_seen: list[ChangedFinding] = []
+
+
+@router.get("/projects/{project_id}/scans/{scan_id}/web-changes", response_model=WebScanChanges)
+def web_scan_changes(project_id: str, scan_id: str, repo: Repository) -> WebScanChanges:
+    """Findings of this web scan against the previous completed one of the same targets.
+
+    "Not seen" is deliberately not called fixed: a page that was not crawled, or a check that
+    could not run, also makes a finding disappear from a scan.
+    """
+    scan = repo.get_scan(project_id, scan_id)
+    previous: ScanJob | None = None
+    entries, _ = repo.summaries("scan", project_id)
+    for other_id, entry in entries.items():
+        if other_id == scan_id or str(entry.get("module")) != scan.module.value:
+            continue
+        if str(entry.get("state")) not in ("completed", "completed_with_warnings"):
+            continue
+        other = repo.get_scan(project_id, other_id)
+        if other.parameters.get("only_rule") or sorted(other.targets) != sorted(scan.targets):
+            continue
+        if other.created_at >= scan.created_at:
+            continue
+        if previous is None or other.created_at > previous.created_at:
+            previous = other
+    if previous is None:
+        return WebScanChanges()
+
+    out = WebScanChanges(
+        previous_scan_id=previous.scan_id, previous_at=previous.created_at.isoformat()
+    )
+    finding_entries, _ = repo.summaries("finding", project_id)
+    for finding_id, entry in finding_entries.items():
+        if entry.get("merged_into"):
+            continue
+        finding = repo.get_finding(project_id, finding_id)
+        seen = {s.scan_id for s in finding.sources} | {finding.scan_id}
+        now, before = scan_id in seen, previous.scan_id in seen
+        if not (now or before):
+            continue
+        row = ChangedFinding(
+            finding_id=finding_id,
+            title=finding.title,
+            severity=finding.severity.value,
+            analyst_status=finding.analyst_status.value,
+        )
+        (out.still_open if now and before else out.new if now else out.not_seen).append(row)
+    return out
+
+
 @router.get("/projects/{project_id}/scans/{scan_id}/results/{kind}")
 def scan_results(project_id: str, scan_id: str, kind: str, repo: Repository) -> Any:
     """Scanner outputs: summary/coverage/profile; web: pages; surface: inventory/changes/hosts."""

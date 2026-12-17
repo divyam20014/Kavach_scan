@@ -73,8 +73,15 @@ class ReportFilterRequest(StrictModel):
         )
 
 
+class ReadinessGap(StrictModel):
+    finding_id: str
+    title: str
+
+
 class ReportPreviewResponse(StrictModel):
     finding_ids: list[str]
+    missing_evidence: list[ReadinessGap]
+    missing_remediation: list[ReadinessGap]
     asset_ids: list[str]
     scan_ids: list[str]
     severity_counts: dict[str, int]
@@ -87,6 +94,16 @@ class ReportPreviewResponse(StrictModel):
 def _preview_from_data(data: ReportData) -> ReportPreviewResponse:
     return ReportPreviewResponse(
         finding_ids=[f.finding_id for f in data.findings],
+        missing_evidence=[
+            ReadinessGap(finding_id=f.finding_id, title=f.title)
+            for f in data.findings
+            if not f.evidence_ids
+        ],
+        missing_remediation=[
+            ReadinessGap(finding_id=f.finding_id, title=f.title)
+            for f in data.findings
+            if not f.remediation.strip()
+        ],
         asset_ids=[a.asset_id for a in data.assets],
         scan_ids=[s.scan.scan_id for s in data.scans],
         severity_counts=data.severity_counts,

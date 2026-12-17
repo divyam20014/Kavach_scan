@@ -145,6 +145,11 @@ def test_cancel_and_retry(settings: RuntimeSettings, repo: StorageRepository) ->
             and retry.json()["scan_id"] != sid
         )
         assert _wait(c, pid, retry.json()["scan_id"])["scan"]["state"] == "completed"
+        # A job that completed cleanly can be run again with the same settings.
+        done = retry.json()["scan_id"]
+        rerun = c.post(f"/api/projects/{pid}/scans/{done}/retry", json={"confirmed": True})
+        assert rerun.status_code == 202 and rerun.json()["retry_of"] == done
+        assert _wait(c, pid, rerun.json()["scan_id"])["scan"]["state"] == "completed"
         no_confirm = c.post(f"/api/projects/{pid}/scans/{sid}/retry", json={"confirmed": False})
         assert no_confirm.status_code == 422
 

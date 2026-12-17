@@ -279,19 +279,41 @@ export function HelpPage() {
       <PageHeader title="Help & limitations" crumbs={[{ label: "Dashboard", to: "/" }, { label: "Help & limitations" }]} />
       <Card withBorder>
         <Stack gap="sm">
+          <Title order={2} size="h4">How an assessment goes</Title>
+          <List size="sm" type="ordered">
+            <List.Item>Create a project and record who authorized the test, what is in scope and which scan types are allowed.</List.Item>
+            <List.Item>Open the project and choose <b>New scan</b>. Targets are filled in from the scope; you confirm before anything is sent.</List.Item>
+            <List.Item>Triage what comes back under <b>Findings</b>. Click a row or press <kbd>j</kbd> / <kbd>k</kbd> to read findings beside the list, and tick several to change their status together.</List.Item>
+            <List.Item>After a fix, open the finding and choose <b>Retest</b>, or re-run the whole scan and read its <b>What changed</b> tab.</List.Item>
+            <List.Item>Generate the report from the project's <b>Reports</b> tab. You are told first which findings still lack evidence or remediation.</List.Item>
+          </List>
+          <Text size="sm">Press <kbd>Ctrl</kbd> + <kbd>K</kbd> anywhere to search projects, findings, hosts and CVE ids.</Text>
+
           <Title order={2} size="h4">What this build can do</Title>
           <List size="sm">
-            <List.Item>Create, edit, archive and delete projects with an authorization record, scope and request limits.</List.Item>
-            <List.Item>Preview and normalize scope entries, check any URL against a project's scope, and manage audited internal-target overrides.</List.Item>
-            <List.Item>Run the web application scanner (safe mode), the attack-surface mapper, the API security scanner, and the repository scanner (secrets / SAST / dependency CVEs), all gated by scope and authorization.</List.Item>
-            <List.Item>Import external scanner/VAPT reports (Nmap, Nessus, Nuclei, SARIF, generic CSV/JSON, best-effort PDF), with a dry-run preview before anything is merged.</List.Item>
-            <List.Item>Triage findings in a central workbench: search/filter/sort, comments, business priority, manual merge/unmerge, and an internal (non-CVSS) risk score.</List.Item>
-            <List.Item>Build and download an HTML/PDF report, export findings/assets as JSON/CSV, and export/restore a full project backup archive.</List.Item>
-            <List.Item>Show dashboard counts and lists computed from stored records, plus the audit log.</List.Item>
+            <List.Item><b>Web application scanner</b>: crawls in-scope pages and checks headers, cookies, TLS, exposure and injection indicators. Input tests are off unless the project opts in.</List.Item>
+            <List.Item><b>Attack surface mapper</b>: hosts, open ports and web origins for an authorized domain.</List.Item>
+            <List.Item><b>API security testing</b>: an inventory and bounded checks driven by an OpenAPI or Swagger file.</List.Item>
+            <List.Item><b>CodeGuard</b>: static analysis of a repository folder, a git URL or an uploaded archive. It covers secrets, code and data-flow flaws, dependency CVEs, infrastructure as code, containers, API contracts and business logic, with an SBOM, baselines, scan comparison, suggested fixes and your own custom rules.</List.Item>
+            <List.Item>Import external reports (Nmap, Nessus, Nuclei, SARIF, generic CSV/JSON, best-effort PDF), with a dry-run preview before anything is merged.</List.Item>
+            <List.Item>Build HTML/PDF reports, export findings and assets as JSON/CSV, and export or restore a full project backup.</List.Item>
           </List>
+
+          <Title order={2} size="h4">The 82-point security checklist</Title>
+          <Text size="sm">
+            Turn on <b>Security inspection checklist</b> in a web scan's options to fill in an 82-point checklist for the target. The finished scan gets a
+            Checklist tab, which can be downloaded as CSV or HTML.
+          </Text>
+          <List size="sm">
+            <List.Item>Every point ends up with a result and the reason for it. Points that need a login, a second user or a person's judgement say what is needed.</List.Item>
+            <List.Item>Access-control points need the URLs and the two test accounts you give in the scan options.</List.Item>
+            <List.Item>Pending is not Pass: a point that was not tested is never counted as safe.</List.Item>
+          </List>
+
           <Title order={2} size="h4">What it cannot do yet</Title>
           <List size="sm">
-            <List.Item>Active DAST (OWASP ZAP or equivalent) or container-image vulnerability scanning — neither is built in; injection coverage is passive indicators plus bounded, opt-in active confirmation checks.</List.Item>
+            <List.Item>Full active DAST (OWASP ZAP or equivalent): injection coverage is passive indicators plus bounded, opt-in confirmation checks.</List.Item>
+            <List.Item>Vulnerability scanning of built container images. CodeGuard reads Dockerfiles and manifests; it does not pull or run images.</List.Item>
             <List.Item>Import ZAP or Burp exports directly (use the generic CSV/JSON import with a column/field map instead).</List.Item>
           </List>
           <Title order={2} size="h4">Safe use</Title>

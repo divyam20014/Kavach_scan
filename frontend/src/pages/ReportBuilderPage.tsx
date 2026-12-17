@@ -1,7 +1,7 @@
-import { Anchor, Badge, Button, Card, Checkbox, Group, List, MultiSelect, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
+import { Anchor, Badge, Button, Card, Checkbox, Group, List, Modal, MultiSelect, Select, Stack, Table, Text, TextInput, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import {
   backupExportUrl,
@@ -12,7 +12,7 @@ import {
   useProject,
   useReports,
 } from "../api/hooks";
-import type { AnalystStatus, ReportFormat, ReportPreviewResponse, Severity } from "../api/types";
+import type { AnalystStatus, ReadinessGap, ReportFormat, ReportPreviewResponse, Severity } from "../api/types";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, QueryState } from "../components/QueryState";
 import { formatDateTime, humanize } from "../lib/format";
@@ -21,6 +21,25 @@ const SEVERITIES: Severity[] = ["critical", "high", "medium", "low", "informatio
 const STATUSES: AnalystStatus[] = ["new", "confirmed", "false_positive", "accepted_risk", "fixed", "retest_needed", "needs_review"];
 const MODULES = ["web_app", "attack_surface", "api_security", "codeguard", "repo_scan", "import", "unknown"];
 const FORMATS: ReportFormat[] = ["html", "pdf", "json", "csv"];
+
+const GAPS_SHOWN = 15;
+
+function GapList({ projectId, gaps, what }: { projectId: string; gaps: ReadinessGap[]; what: string }) {
+  if (gaps.length === 0) return null;
+  return (
+    <div>
+      <Text size="sm" fw={600}>{gaps.length === 1 ? "1 finding has" : `${gaps.length} findings have`} no {what}</Text>
+      <List size="sm" mt={4}>
+        {gaps.slice(0, GAPS_SHOWN).map((g) => (
+          <List.Item key={g.finding_id}>
+            <Anchor component={Link} to={`/projects/${projectId}/findings/${g.finding_id}`} size="sm">{g.title}</Anchor>
+          </List.Item>
+        ))}
+      </List>
+      {gaps.length > GAPS_SHOWN && <Text size="xs" c="dimmed" mt={4}>and {gaps.length - GAPS_SHOWN} more</Text>}
+    </div>
+  );
+}
 
 export function ReportBuilderPage() {
   const { projectId = "" } = useParams();
@@ -38,6 +57,7 @@ export function ReportBuilderPage() {
   const [includeEvidence, setIncludeEvidence] = useState(true);
   const [formats, setFormats] = useState<string[]>(["html", "pdf"]);
   const [preview, setPreview] = useState<ReportPreviewResponse | null>(null);
+  const [gaps, setGaps] = useState<ReportPreviewResponse | null>(null);
 
   const filterBody = () => ({
     title, classification_label: classification,
@@ -55,6 +75,17 @@ export function ReportBuilderPage() {
   };
 
   const doGenerate = () => {
+    previewMutation.mutate(filterBody(), {
+      onSuccess: (data) => {
+        if (data.missing_evidence.length || data.missing_remediation.length) setGaps(data);
+        else generate();
+      },
+      onError: (e) => notifications.show({ color: "red", title: "Readiness check failed", message: e instanceof ApiError ? e.describe() : "Readiness check failed" }),
+    });
+  };
+
+  const generate = () => {
+    setGaps(null);
     generateMutation.mutate(
       { ...filterBody(), formats: formats as ReportFormat[] },
       {
@@ -108,12 +139,26 @@ export function ReportBuilderPage() {
                         value={formats} onChange={setFormats} />
             <Group>
               <Button variant="default" onClick={doPreview} loading={previewMutation.isPending}>Preview</Button>
-              <Button onClick={doGenerate} loading={generateMutation.isPending} disabled={formats.length === 0}>
+              <Button onClick={doGenerate} loading={generateMutation.isPending || previewMutation.isPending} disabled={formats.length === 0}>
                 Generate report
               </Button>
             </Group>
           </Stack>
         </Card>
+
+        <Modal opened={gaps !== null} onClose={() => setGaps(null)} title="Before you generate" size="lg" centered>
+          {gaps && (
+            <Stack gap="md">
+              <GapList projectId={projectId} gaps={gaps.missing_evidence} what="evidence" />
+              <GapList projectId={projectId} gaps={gaps.missing_remediation} what="remediation" />
+              <Text size="sm" c="dimmed">The report will say so for each of these. Open a finding to fill the gap, or generate as it is.</Text>
+              <Group justify="flex-end">
+                <Button variant="default" onClick={() => setGaps(null)}>Cancel</Button>
+                <Button onClick={generate}>Generate anyway</Button>
+              </Group>
+            </Stack>
+          )}
+        </Modal>
 
         {preview && (
           <Card withBorder component="section" aria-labelledby="preview-h">

@@ -10,6 +10,7 @@ import { ErrorAlert, QueryState } from "../components/QueryState";
 import { scanLabel } from "../components/RecordLabels";
 import { ScanStateLabel } from "../components/StatusLabel";
 import { TechnicalDetails } from "../components/TechnicalDetails";
+import { RetestResult, WebChangesTab } from "../components/WebScanFollowUp";
 import { formatDateTime, humanize } from "../lib/format";
 import { ChecklistTab } from "./ChecklistTab";
 import { CodeGuardReportTab } from "./CodeGuardReport";
@@ -35,7 +36,8 @@ function tone(state: string, live: boolean): "running" | "ok" | "warn" | "bad" |
   return "idle";
 }
 
-const RETRYABLE = new Set(["failed", "interrupted", "cancelled", "expired_authorization", "blocked_scope", "completed_with_warnings"]);
+const RETRYABLE = new Set(["failed", "interrupted", "cancelled", "expired_authorization", "blocked_scope"]);
+const RERUNNABLE = new Set(["completed", "completed_with_warnings"]);
 
 const CODE_INSIGHT_TABS: [string, string][] = [
   ["paths", "Attack paths"],
@@ -92,6 +94,7 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
   const [confirmCancel, setConfirmCancel] = useState(false);
   const counters = Object.entries(scan.progress.counters);
   const [tab, setTab] = useState("summary");
+  const [confirmRerun, setConfirmRerun] = useState(false);
   const isWeb = scan.module === "web_app";
   const isSurface = scan.module === "attack_surface";
   const isApi = scan.module === "api_security";
@@ -111,7 +114,7 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
         notifications.show({ color: "green", message: "New job queued" });
         navigate(`/projects/${s.project_id}/scans/${s.scan_id}`);
       },
-      onError: (e) => notifications.show({ color: "red", title: "Retry failed", message: e instanceof ApiError ? e.describe() : "Unexpected error" }),
+      onError: (e) => notifications.show({ color: "red", title: "The scan was not started", message: e instanceof ApiError ? e.describe() : "Unexpected error" }),
     });
 
   return (
@@ -134,6 +137,11 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
                 {scan.cancel_requested ? "Cancelling…" : "Cancel job"}
               </Button>
             )}
+            {!live && RERUNNABLE.has(scan.state) && (
+              <Button variant="light" onClick={() => setConfirmRerun(true)}>
+                Re-run with same settings
+              </Button>
+            )}
             {!live && RETRYABLE.has(scan.state) && (
               <Button variant="light" onClick={doRetry} loading={retry.isPending}>
                 Retry as new job
@@ -142,7 +150,19 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
           </>
         }
       />
+      <Modal opened={confirmRerun} onClose={() => setConfirmRerun(false)} title="Run this scan again?" centered>
+        <Stack gap="sm">
+          <Text size="sm">
+            A new scan is started with the same type, targets and options. Scope and authorization are checked again first, and this scan's results are kept.
+          </Text>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setConfirmRerun(false)}>Cancel</Button>
+            <Button loading={retry.isPending} onClick={() => { setConfirmRerun(false); doRetry(); }}>Start scan</Button>
+          </Group>
+        </Stack>
+      </Modal>
       <Stack gap="md">
+        {isWeb && resultsReady && Boolean(scan.parameters.only_rule) && <RetestResult scan={scan} />}
         <Card withBorder className="kv-scan-hero" data-tone={tone(scan.state, live)}>
           <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
             <Group gap="md" wrap="wrap">
@@ -225,6 +245,7 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
               {isSurface && <Tabs.Tab value="origins">Web origins</Tabs.Tab>}
               {hasResults && <Tabs.Tab value="findings">Findings</Tabs.Tab>}
               {isSurface && <Tabs.Tab value="changes">Changes</Tabs.Tab>}
+              {isWeb && resultsReady && !scan.parameters.only_rule && <Tabs.Tab value="web-changes">What changed</Tabs.Tab>}
               <Tabs.Tab value="logs">Logs</Tabs.Tab>
               <Tabs.Tab value="warnings">Warnings ({scan.warnings.length + scan.errors.length})</Tabs.Tab>
               {hasResults && !isRepoScan && <Tabs.Tab value="coverage">Coverage</Tabs.Tab>}
@@ -305,6 +326,11 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
           {isSurface && (
             <Tabs.Panel value="changes" pt="md">
               <SurfaceChangesTab scan={scan} ready={resultsReady} />
+            </Tabs.Panel>
+          )}
+          {isWeb && (
+            <Tabs.Panel value="web-changes" pt="md">
+              <WebChangesTab scan={scan} />
             </Tabs.Panel>
           )}
           <Tabs.Panel value="logs" pt="md">

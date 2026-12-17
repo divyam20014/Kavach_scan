@@ -190,7 +190,15 @@ def _matches(item: FindingListItem, f: FindingListFilters) -> bool:
     if f.q:
         needle = f.q.lower()
         haystack = " ".join(
-            [finding.title, finding.summary, finding.component, finding.url or "", finding.category]
+            [
+                finding.title,
+                finding.summary,
+                finding.component,
+                finding.url or "",
+                finding.category,
+                finding.rule_id,
+                *finding.references,
+            ]
         ).lower()
         if needle not in haystack:
             return False

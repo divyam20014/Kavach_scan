@@ -627,6 +627,9 @@ class WebAppRunner:
                         else "no applicable response or subject was observed",
                     )
                 )
+        if profile.only_rule:
+            # A retest answers one question; other checks' results must not touch findings.
+            results = [r for r in results if r.rule_id == profile.only_rule]
         writer = FindingWriter(ctx.repo, ctx.project_id, ctx.scan_id)
         finding_ids: dict[int, str] = {}
         for index, result in enumerate(results):

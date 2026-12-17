@@ -30,6 +30,7 @@ AUTH_ALIAS_PATTERN = re.compile(r"^env:[A-Z][A-Z0-9_]{1,127}$")
 # parameter name -> (type, default, description). Unknown names are rejected at submit.
 PARAMETERS: dict[str, tuple[type, Any, str]] = {
     "seed_paths": (str, "", "Extra in-scope start paths, comma separated"),
+    "only_rule": (str, "", "Retest: record the result of this one check and nothing else"),
     "max_pages": (int, None, "Lower the page limit for this scan"),
     "max_depth": (int, None, "Lower the crawl depth for this scan"),
     "respect_robots": (bool, True, "Honour robots.txt disallow rules while crawling"),
@@ -211,6 +212,7 @@ class WebScanProfile(StrictModel):
     respect_robots: bool
     tls_verify: bool
     seed_paths: list[str] = Field(default_factory=list)
+    only_rule: str = ""
     budgets: Budgets
     checks: list[ProfileCheck]
     limitations: list[str] = Field(default_factory=lambda: list(LIMITATIONS))
@@ -350,6 +352,9 @@ def validate_parameters(params: dict[str, Any], policy: ScanPolicy) -> list[str]
         errors.append(
             f"max_depth must be between 0 and the project limit ({policy.max_crawl_depth})"
         )
+    only_rule = params.get("only_rule")
+    if isinstance(only_rule, str) and only_rule and only_rule not in RULES:
+        errors.append(f"only_rule {only_rule!r} is not a check of the web scanner")
     seeds = params.get("seed_paths")
     if isinstance(seeds, str) and seeds:
         paths = _split(seeds)
@@ -469,6 +474,7 @@ def build_profile(params: dict[str, Any], policy: ScanPolicy) -> WebScanProfile:
         respect_robots=_bool(params, "respect_robots"),
         tls_verify=_bool(params, "tls_verify"),
         seed_paths=_split(seeds) if isinstance(seeds, str) else [],
+        only_rule=str(params.get("only_rule") or ""),
         budgets=Budgets(
             max_pages=min(int(pages), policy.max_pages) if pages else policy.max_pages,
             max_depth=policy.max_crawl_depth if depth is None else int(depth),

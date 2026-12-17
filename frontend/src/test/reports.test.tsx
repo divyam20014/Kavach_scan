@@ -1,6 +1,6 @@
 // Phase 10 UI: report builder (preview/generate consistency, HTML-injection safety) and
 // the backup/restore card (upload preview -> conflict -> overwrite -> restore).
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { BackupPreviewResponse, ReportPreviewResponse, ReportSummary, RestoreResponse } from "../api/types";
@@ -19,6 +19,8 @@ function preview(overrides: Partial<ReportPreviewResponse> = {}): ReportPreviewR
     finding_ids: ["fnd_" + "a".repeat(32)],
     asset_ids: ["ast_" + "b".repeat(32)],
     scan_ids: [],
+    missing_evidence: [],
+    missing_remediation: [],
     severity_counts: { critical: 0, high: 1, medium: 0, low: 0, informational: 0 },
     status_counts: { new: 1 },
     module_counts: { web_app: 1 },
@@ -57,6 +59,26 @@ describe("Report builder page", () => {
     const genCall = calls.find((c) => c.method === "POST" && c.path.endsWith("/reports"))!;
     expect(genCall.body).toMatchObject({ formats: ["html", "pdf"] });
     expect(await screen.findByText("Report generated")).toBeInTheDocument();
+  });
+
+  it("lists findings without evidence or remediation before generating, each linked", async () => {
+    const gap = { finding_id: "fnd_" + "a".repeat(32), title: "Reflected XSS" };
+    const { calls } = mockApi({
+      ...base,
+      [`GET /api/projects/${PID}/reports`]: { body: [] },
+      [`POST /api/projects/${PID}/reports/preview`]: { body: preview({ missing_evidence: [gap], missing_remediation: [gap, { finding_id: "fnd_" + "c".repeat(32), title: "Open redirect" }] }) },
+      [`POST /api/projects/${PID}/reports`]: { body: summary() },
+    });
+    renderAt(`/projects/${PID}/reports`);
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole("button", { name: "Generate report" }));
+    const dialog = await screen.findByRole("dialog", { name: "Before you generate" });
+    expect(within(dialog).getByText("1 finding has no evidence")).toBeInTheDocument();
+    expect(within(dialog).getByText("2 findings have no remediation")).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Open redirect" })).toHaveAttribute("href", `/projects/${PID}/findings/fnd_${"c".repeat(32)}`);
+    expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/reports"))).toBe(false);
+    await u.click(within(dialog).getByRole("button", { name: "Generate anyway" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/reports"))).toBe(true));
   });
 
   it("renders a generated report title containing markup as literal text, never as HTML", async () => {

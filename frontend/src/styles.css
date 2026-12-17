@@ -171,6 +171,10 @@ main#main { min-width: 0; }
 .kv-row { cursor: pointer; }
 .kv-row-open { background: var(--mantine-primary-color-light); }
 
+/* Global search results */
+.kv-search-hit { display: block; padding: 6px 8px; border-radius: 6px; }
+.kv-search-hit:hover, .kv-search-hit:focus-visible { background: var(--mantine-primary-color-light); }
+
 /* Menu count badges */
 .kv-nav-badge {
   min-width: 20px; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 700;

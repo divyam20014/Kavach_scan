@@ -491,6 +491,7 @@ class JobManager:
         """Start a NEW job with the same module/targets/parameters (never resumes the old one)."""
         old = self.repo.get_scan(project_id, scan_id)
         if old.state not in (
+            S.COMPLETED,
             S.FAILED,
             S.INTERRUPTED,
             S.CANCELLED,
@@ -498,10 +499,7 @@ class JobManager:
             S.BLOCKED_SCOPE,
             S.COMPLETED_WITH_WARNINGS,
         ):
-            raise ConflictError(
-                "Only finished jobs that did not complete cleanly can be retried "
-                f"(state {old.state.value})"
-            )
+            raise ConflictError(f"Only a finished job can be run again (state {old.state.value})")
         req = StartScanRequest(
             module=old.module,
             targets=old.targets,

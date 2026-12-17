@@ -1,7 +1,7 @@
 import { Alert, Anchor, Badge, Button, Card, Code, Group, List, Modal, Select, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import {
   useAddFindingComment,
@@ -9,6 +9,7 @@ import {
   useFindingDetail,
   useFindingEvidence,
   useMergeFinding,
+  useStartScan,
   useUnmergeFinding,
   useUpdateFinding,
 } from "../api/hooks";
@@ -33,6 +34,40 @@ export function FindingDetailPage() {
       <QueryState query={detail} loadingLabel="Loading finding…">
         {(d) => <FindingDetailBody projectId={projectId} findingId={findingId} detail={d} />}
       </QueryState>
+    </>
+  );
+}
+
+function RetestButton({ projectId, ruleId, url }: { projectId: string; ruleId: string; url: string }) {
+  const [open, setOpen] = useState(false);
+  const start = useStartScan(projectId);
+  const navigate = useNavigate();
+  const run = () =>
+    start.mutate(
+      { module: "web_app", targets: [url], parameters: { max_pages: 1, max_depth: 0, only_rule: ruleId }, confirmed: true },
+      {
+        onSuccess: (scan) => {
+          notifications.show({ color: "green", message: "Retest queued" });
+          navigate(`/projects/${scan.project_id}/scans/${scan.scan_id}`);
+        },
+      },
+    );
+  return (
+    <>
+      <Button variant="light" w="fit-content" onClick={() => { start.reset(); setOpen(true); }}>Retest</Button>
+      <Modal opened={open} onClose={() => setOpen(false)} title="Retest this finding" centered>
+        <Stack gap="sm">
+          <Text size="sm">
+            Runs a one-page web scan of <Code style={{ wordBreak: "break-all" }}>{url}</Code> and records the result of check <Code>{ruleId}</Code> only.
+            Scope and authorization are checked first. The finding's status is not changed for you.
+          </Text>
+          {start.isError && <Alert color="red" role="alert" title="The retest was not started">{start.error instanceof ApiError ? start.error.describe() : "Unexpected error"}</Alert>}
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button loading={start.isPending} onClick={run}>Run retest</Button>
+          </Group>
+        </Stack>
+      </Modal>
     </>
   );
 }
@@ -337,7 +372,12 @@ function FindingDetailBody({
                  value={priority || null} onChange={(v) => setPriority((v as BusinessPriority) ?? "")} clearable />
           <Textarea label="Business impact" value={impact} onChange={(e) => setImpact(e.currentTarget.value)} autosize minRows={2} maxRows={8} />
           <Textarea label="Remediation" value={remediation} onChange={(e) => setRemediation(e.currentTarget.value)} autosize minRows={2} maxRows={8} />
-          <Button onClick={saveTriage} loading={update.isPending} w="fit-content">Save triage</Button>
+          <Group gap="sm">
+            <Button onClick={saveTriage} loading={update.isPending} w="fit-content">Save triage</Button>
+            {detail.module === "web_app" && f.url && f.rule_id?.startsWith("WEB") && (
+              <RetestButton projectId={projectId} ruleId={f.rule_id} url={f.url} />
+            )}
+          </Group>
           <Text size="xs" c="dimmed">
             Scanner-reported severity, confidence, CWE, and evidence are never changed here — only analyst-owned fields.
           </Text>
