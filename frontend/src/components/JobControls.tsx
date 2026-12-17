@@ -33,15 +33,6 @@ function scopeTargets(project: Project, module: string): string {
   return hosts.map((h) => `${scheme}://${h}${port}/`).join("\n");
 }
 
-function Options({ children }: { children: React.ReactNode }) {
-  return (
-    <details>
-      <summary style={{ cursor: "pointer" }}><Text span size="sm" fw={500}>Options</Text></summary>
-      <div style={{ marginTop: 10 }}>{children}</div>
-    </details>
-  );
-}
-
 /** Start-a-job panel with an explicit confirmation step (MASTER_SPEC §4.1). */
 export function StartJobCard({ project }: { project: Project }) {
   const modules = useModules();
@@ -153,9 +144,7 @@ export function StartJobCard({ project }: { project: Project }) {
               <Card withBorder padding="sm" component="section" aria-labelledby="web-profile-h">
                 <Title order={3} size="h5" id="web-profile-h" mb="xs">Web scan profile</Title>
                 <Stack gap="sm">
-                  <Options>
-                    <WebScanOptions value={webOptions} onChange={setWebOptions} limits={{ pages: p.max_pages, depth: p.max_crawl_depth }} />
-                  </Options>
+                  <WebScanOptions value={webOptions} onChange={setWebOptions} limits={{ pages: p.max_pages, depth: p.max_crawl_depth }} />
                   <QueryState query={profile} loadingLabel="Loading scan profile…">
                     {(preview) => <WebProfileSummary preview={preview} />}
                   </QueryState>
@@ -189,9 +178,7 @@ export function StartJobCard({ project }: { project: Project }) {
               <Card withBorder padding="sm" component="section" aria-labelledby="surface-profile-h">
                 <Title order={3} size="h5" id="surface-profile-h" mb="xs">Attack surface profile</Title>
                 <Stack gap="sm">
-                  <Options>
-                    <SurfaceScanOptions value={surfaceOptions} onChange={setSurfaceOptions} />
-                  </Options>
+                  <SurfaceScanOptions value={surfaceOptions} onChange={setSurfaceOptions} />
                   {targetList.length === 0 ? (
                     <Text size="sm" c="dimmed">Enter at least one in-scope host or authorized root domain above to preview the plan.</Text>
                   ) : (

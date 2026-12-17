@@ -87,14 +87,14 @@ try {
   assert(emptyJson.projects.total === 0 && emptyJson.findings.total === 0, "fresh data dir has zero records");
   await page.getByRole("heading", { name: "No projects yet" }).waitFor();
   await page.getByText(/No findings recorded/).waitFor();
-  for (const id of ["kpi-projects", "kpi-scans", "kpi-findings", "kpi-assets"]) {
-    assert((await page.getByTestId(id).locator("p").nth(1).textContent()) === "0", `${id} shows 0`);
+  for (const id of ["kpi-projects", "kpi-critical-high", "kpi-findings", "kpi-active-scans"]) {
+    assert((await page.getByTestId(id).locator(".kv-kpi-value").textContent()) === "0", `${id} shows 0`);
   }
   ok("empty state: honest zeros and guidance, matching an empty API response");
   await page.goto(BASE + "/projects");
   await page.getByRole("heading", { name: "No projects yet" }).waitFor();
   await page.goto(BASE + "/findings");
-  await page.getByRole("heading", { name: "No findings yet" }).waitFor();
+  await page.getByRole("heading", { name: /No findings match/ }).waitFor();
   ok("empty states on projects and findings lists");
 
   // 2. KPIs come from the backend, not constants -------------------------------------
@@ -107,35 +107,29 @@ try {
   const summary = await (await respPromise).json();
   const kpis = {
     "kpi-projects": summary.projects.total,
-    "kpi-scans": summary.scans.total,
     "kpi-active-scans": summary.scans.active,
-    "kpi-failed-scans": summary.scans.failed,
-    "kpi-findings": summary.findings.total,
-    "kpi-confirmed": summary.findings.by_confidence.confirmed,
-    "kpi-retest": summary.findings.by_status.retest_needed,
-    "kpi-assets": summary.assets.total,
+    "kpi-findings": summary.findings.open,
+    "kpi-critical-high": summary.findings.by_severity.critical + summary.findings.by_severity.high,
   };
   for (const [id, expected] of Object.entries(kpis)) {
-    const shown = await page.getByTestId(id).locator("p").nth(1).textContent();
+    const shown = await page.getByTestId(id).locator(".kv-kpi-value").textContent();
     assert(shown === String(expected), `${id}: screen ${shown} vs network ${expected}`);
   }
   assert(summary.projects.total === 3 && summary.projects.archived === 1, "network summary reflects seeded projects");
-  await page.getByText(/1 project\(s\) have an expired authorization window/).waitFor();
-  await page.getByText(/1 project\(s\) have no authorization record/).waitFor();
-  ok(`all 8 KPI values on screen equal the captured /api/dashboard/summary response (projects=${summary.projects.total})`);
+  await page.getByRole("link", { name: /Expired authorization windows\s*1/ }).waitFor();
+  await page.getByRole("link", { name: /Projects without authorization\s*1/ }).waitFor();
+  ok(`all 4 KPI values on screen equal the captured /api/dashboard/summary response (projects=${summary.projects.total})`);
 
   await page.route("**/api/dashboard/summary", async (route) => {
     const real = await route.fetch();
     const body = await real.json();
     body.projects.total = 4242;
-    body.findings.total = 777;
-    body.assets.total = 31337;
+    body.findings.open = 777;
     await route.fulfill({ response: real, json: body });
   });
   await page.reload();
-  await page.getByTestId("kpi-projects").getByText("4242", { exact: true }).waitFor();
-  assert((await page.getByTestId("kpi-findings").locator("p").nth(1).textContent()) === "777", "findings follows response");
-  assert((await page.getByTestId("kpi-assets").locator("p").nth(1).textContent()) === "31337", "assets follows response");
+  await page.getByTestId("kpi-projects").getByText("4,242", { exact: true }).waitFor();
+  assert((await page.getByTestId("kpi-findings").locator(".kv-kpi-value").textContent()) === "777", "findings follows response");
   await page.unroute("**/api/dashboard/summary");
   ok("tampering with the network response changes the rendered KPIs (no constants in rendering)");
 
@@ -157,7 +151,8 @@ try {
   await page.reload();
   await page.getByRole("heading", { level: 1, name: "UI created" }).waitFor();
   await page.getByText("No authorization", { exact: true }).waitFor();
-  await page.getByRole("link", { name: "Edit" }).click();
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByRole("link", { name: "Edit project" }).click();
   await page.getByRole("textbox", { name: /project name/i }).fill("UI edited");
   for (let i = 0; i < 2; i++) await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("button", { name: "Preview scope" }).click();
@@ -167,6 +162,8 @@ try {
   await page.getByRole("heading", { level: 1, name: "UI edited" }).waitFor();
   await page.goto(uiUrl);
   await page.getByRole("heading", { level: 1, name: "UI edited" }).waitFor();
+  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.getByText("Technical details").last().click();
   await page.getByText("Revision 2").waitFor();
   ok("project created and edited in the UI survive a full reload");
 
@@ -220,7 +217,7 @@ try {
   ok("concurrent edit: stale save is refused with a clear conflict message; no lost update");
 
   // 6. Deletion confirmation -----------------------------------------------------------
-  await page.goto(`${BASE}/projects/${proj.project_id}`);
+  await page.goto(`${BASE}/projects/${proj.project_id}?tab=settings`);
   await page.getByRole("button", { name: "Delete…" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByText(/Finding record\(s\)/).waitFor();
@@ -282,7 +279,7 @@ try {
 
   // 8. Phase 03: scope policy card and dry-run checker on a real project --------------------
   const scoped = (await api("POST", "/api/projects", { name: "Scoped", client_name: "C", authorization: auth(-day, 10 * day), ...(await previewed(["app.example.com"])) })).json;
-  await page.goto(`${BASE}/projects/${scoped.project_id}`);
+  await page.goto(`${BASE}/projects/${scoped.project_id}?tab=settings`);
   const card = page.getByRole("region", { name: /scope policy/i });
   await card.getByText("Active work permitted").waitFor();
   const urlBox = card.getByRole("textbox", { name: "URL" });
@@ -303,12 +300,12 @@ try {
 
 
   // 9. Phase 04: start a self-test job through the UI and watch live progress ---------------
-  await page.goto(`${BASE}/projects/${scoped.project_id}`);
+  await page.goto(`${BASE}/projects/${scoped.project_id}?new=scan`);
   const startCard = page.getByRole("region", { name: "Start a job" });
-  await startCard.getByRole("radio", { name: /self-test/ }).check();
+  await startCard.getByRole("radio", { name: /self-test/ }).click();
   await startCard.getByRole("textbox", { name: /targets/i }).fill("https://app.example.com/");
   await startCard.getByRole("button", { name: /Review & confirm/ }).click();
-  const confirmDlg = page.getByRole("dialog");
+  const confirmDlg = page.getByRole("dialog", { name: "Confirm job start" });
   assert(await confirmDlg.getByRole("button", { name: "Start job" }).isDisabled(), "start disabled until confirmed");
   await confirmDlg.getByRole("checkbox", { name: /I confirm/ }).check();
   await confirmDlg.getByRole("button", { name: "Start job" }).click();
@@ -404,15 +401,16 @@ try {
   const ov = await api("PUT", `/api/projects/${webProj.project_id}/internal-override`, { expected_revision: webProj.revision,
     ip_ranges: ["127.0.0.1/32"], reason: "local fixture app for browser verification", expires_at: new Date(Date.now() + day).toISOString(), attestation: true });
   assert(ov.status === 200, `internal override set (${ov.status} ${JSON.stringify(ov.json).slice(0, 200)})`);
-  await page.goto(`${BASE}/projects/${webProj.project_id}`);
+  await page.goto(`${BASE}/projects/${webProj.project_id}?new=scan`);
   const webCard = page.getByRole("region", { name: "Start a job" });
-  await webCard.getByRole("radio", { name: /Web application scanner/ }).check();
+  await webCard.getByRole("radio", { name: /Web application scanner/ }).click();
+  assert((await webCard.getByRole("radio", { name: /Attack surface mapper/ }).count()) === 0, "scan types the project does not allow are hidden");
   const profileBox = webCard.getByLabel("Web scan profile details");
   await profileBox.getByText("Safe mode: on").waitFor();
-  await profileBox.getByRole("table", { name: "Disabled checks" }).getByText(/Not built in/).first().waitFor();
+  await profileBox.getByRole("table", { name: "Disabled checks" }).getByText(/Runs only in a security checklist scan/).first().waitFor();
   await webCard.getByRole("textbox", { name: /targets/i }).fill(target);
   await webCard.getByRole("button", { name: /Review & confirm/ }).click();
-  const webDlg = page.getByRole("dialog");
+  const webDlg = page.getByRole("dialog", { name: "Confirm job start" });
   await webDlg.getByText(/no injection test input is sent/).waitFor();
   await webDlg.getByRole("checkbox", { name: /I confirm/ }).check();
   await webDlg.getByRole("button", { name: "Start job" }).click();
@@ -432,17 +430,69 @@ try {
   await jobFindings.getByText("Server or framework version disclosed").waitFor();
   await page.getByRole("tab", { name: "Coverage" }).click();
   const coverageTable = page.getByRole("table", { name: "Check coverage" });
-  await coverageTable.getByText("WEB-INJ-000").first().waitFor();
+  await coverageTable.getByText("WEB-SQLI-001").first().waitFor();
   const tlsToolRow = coverageTable.getByRole("row").filter({ hasText: "WEB-TLS-006" }).first();
   assert((await tlsToolRow.textContent()).includes("skipped"), "absent TLS tool shown as skipped, not pass");
   await page.getByRole("tab", { name: "Findings" }).click();
   await page.getByRole("link", { name: /global findings view/ }).click();
-  await page.getByText(/Scan id: scn_/).waitFor();
+  await page.getByText("From one scan").waitFor();
   await page.getByText("Directory listing enabled").first().waitFor();
   assert(!fixtureHits.some((u) => u.startsWith("/admin")), "robots.txt-disallowed path never requested");
   const stored = JSON.stringify((await api("GET", `/api/findings?scan_id=${webJobId}&limit=100`)).json);
   assert(!stored.includes("fixture-secret-value"), "cookie value never stored in findings");
+
+  // split-view triage and bulk status on the findings it produced
+  await page.getByRole("table", { name: "Findings" }).waitFor();
+  await page.keyboard.press("j");
+  const pane = page.getByRole("complementary", { name: "Selected finding" });
+  await pane.getByRole("link", { name: "Open the full finding" }).waitFor();
+  const firstTitle = await pane.getByRole("heading", { level: 2 }).textContent();
+  await page.keyboard.press("j");
+  await pane.getByRole("heading", { level: 2 }).filter({ hasNotText: firstTitle }).waitFor();
+  await page.keyboard.press("Escape");
+  await pane.waitFor({ state: "detached" });
+  await page.getByRole("checkbox", { name: "Select all findings on this page" }).check();
+  const bulk = page.getByRole("region", { name: "Bulk actions" });
+  await bulk.getByPlaceholder("Set status to…").click();
+  await page.getByRole("option", { name: "Confirmed", exact: true }).last().click();
+  await bulk.getByRole("button", { name: "Apply" }).click();
+  await bulk.waitFor({ state: "detached" });
+  const triaged = (await api("GET", `/api/findings?scan_id=${webJobId}&limit=25`)).json.items;
+  assert(triaged.length > 1 && triaged.every((i) => i.finding.analyst_status === "confirmed"), "bulk status change persisted");
+
+  // re-run, finish toast, what changed
+  await page.goto(`${BASE}/projects/${webProj.project_id}/scans/${webJobId}`);
+  await page.getByRole("button", { name: "Re-run with same settings" }).click();
+  await page.getByRole("dialog", { name: "Run this scan again?" }).getByRole("button", { name: "Start scan" }).click();
+  await page.waitForURL((u) => /\/scans\/scn_/.test(u.pathname) && !u.pathname.endsWith(webJobId));
+  await page.getByText(/^Completed( with warnings)?$/).waitFor({ timeout: 60000 });
+  await page.getByRole("link", { name: "View the scan" }).first().waitFor({ timeout: 20000 });
+  await page.getByRole("tab", { name: "What changed" }).click();
+  await page.getByRole("heading", { name: /^Still open \([1-9]/ }).waitFor();
+  await page.getByRole("heading", { name: "New (0)" }).waitFor();
+
+  // retest one finding
+  const listing = triaged.find((i) => i.finding.title === "Directory listing enabled");
+  await page.goto(`${BASE}/projects/${webProj.project_id}/findings/${listing.finding.finding_id}`);
+  await page.getByRole("button", { name: "Retest" }).click();
+  await page.getByRole("dialog", { name: "Retest this finding" }).getByRole("button", { name: "Run retest" }).click();
+  await page.getByText("Retest: still present").waitFor({ timeout: 60000 });
+
+  // Ctrl+K
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("dialog", { name: "Search" });
+  await search.getByRole("textbox").fill("Directory listing");
+  await search.getByRole("link", { name: /Directory listing enabled/ }).first().click();
+  await page.waitForURL(/\/findings\/fnd_/);
+
+  // report readiness check + project tabs
+  await page.goto(`${BASE}/projects/${webProj.project_id}`);
+  for (const name of [/^Scans \(/, /^Findings \(/, /^Assets \(/, /^Reports \(/, "Settings", "Overview"]) {
+    await page.getByRole("tab", { name }).click();
+  }
+  await page.getByText("Triage progress", { exact: true }).waitFor();
   fixture.close();
+  ok("split view with j/k, bulk status, re-run + finish toast, what changed, retest, Ctrl+K, project tabs");
   ok(`web scan via UI: ${fixtureHits.length} requests to a local fixture; pages, findings, coverage tabs; global findings filtered by scan; robots and scope respected`);
 
   // 14. Phase 06: attack-surface scan through the UI against a local HTTP fixture --------------
@@ -460,15 +510,16 @@ try {
   // The surface target is the in-range IP literal, so no DNS resolution is needed.
   await api("PUT", `/api/projects/${surfProj.project_id}/internal-override`, { expected_revision: surfProj.revision,
     ip_ranges: ["127.0.0.1/32"], reason: "local fixture app for browser verification", expires_at: new Date(Date.now() + day).toISOString(), attestation: true });
-  await page.goto(`${BASE}/projects/${surfProj.project_id}`);
+  await page.goto(`${BASE}/projects/${surfProj.project_id}?new=scan`);
   const surfCard = page.getByRole("region", { name: "Start a job" });
-  await surfCard.getByRole("radio", { name: /Attack surface mapper/ }).check();
+  await surfCard.getByRole("radio", { name: /Attack surface mapper/ }).click();
+  await surfCard.getByRole("button", { name: "Advanced options" }).click();
   await surfCard.getByRole("textbox", { name: /targets/i }).fill("127.0.0.1");
   await surfCard.getByRole("textbox", { name: /Ports/ }).fill(String(sport));
   const surfPlan = page.getByLabel("Surface scan profile");
   await surfPlan.getByText(new RegExp(`Ports to test: ${sport}`)).waitFor();
   await surfCard.getByRole("button", { name: /Review & confirm/ }).click();
-  const surfDlg = page.getByRole("dialog");
+  const surfDlg = page.getByRole("dialog", { name: "Confirm job start" });
   await surfDlg.getByRole("checkbox", { name: /I confirm/ }).check();
   await surfDlg.getByRole("button", { name: "Start job" }).click();
   await page.waitForURL(/\/scans\/scn_/);

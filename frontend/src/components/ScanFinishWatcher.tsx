@@ -2,7 +2,7 @@ import { Anchor, Text } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import type { Page, ScanJob, ScanState } from "../api/types";
 import { humanize } from "../lib/format";
@@ -24,6 +24,11 @@ export function ScanFinishWatcher() {
   const states = useRef<Map<string, ScanState> | null>(null);
   const since = useRef(Date.now());
   const restore = useRef<(() => void) | null>(null);
+  const navigate = useNavigate();
+  const go = useRef(navigate);
+  useEffect(() => {
+    go.current = navigate;
+  }, [navigate]);
 
   useEffect(() => {
     const items = scans.data?.items;
@@ -37,7 +42,14 @@ export function ScanFinishWatcher() {
         title: `${scanLabel(s)}: ${humanize(s.state).toLowerCase()}`,
         message: (
           <Text size="sm">
-            <Anchor component={Link} to={`/projects/${s.project_id}/scans/${s.scan_id}`} size="sm">View the scan</Anchor>
+            {/* Toasts render outside the router, so this cannot be a <Link>. */}
+            <Anchor size="sm" href={`/projects/${s.project_id}/scans/${s.scan_id}`}
+              onClick={(e) => {
+                e.preventDefault();
+                go.current(`/projects/${s.project_id}/scans/${s.scan_id}`);
+              }}>
+              View the scan
+            </Anchor>
           </Text>
         ),
         autoClose: 10000,

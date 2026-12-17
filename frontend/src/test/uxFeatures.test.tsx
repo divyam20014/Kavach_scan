@@ -1,6 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { render } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { describe, expect, it } from "vitest";
+import { makeQueryClient, Providers } from "../App";
+import { ScanFinishWatcher } from "../components/ScanFinishWatcher";
 import type { ScanJob, ScanState } from "../api/types";
 import { scanLabel } from "../components/RecordLabels";
 import { newlyFinished } from "../lib/scanFinish";
@@ -48,6 +52,30 @@ describe("scan finish detection", () => {
   it("reports a scan that started and finished between two polls, but not old history", () => {
     expect(newlyFinished(new Map(), [scan()], since)).toHaveLength(1);
     expect(newlyFinished(new Map(), [scan({ finished_at: "2026-10-01T10:00:00Z" })], since)).toHaveLength(0);
+  });
+});
+
+describe("scan finish toast", () => {
+  it("appears above the router without crashing, and its link opens the scan", async () => {
+    let current = scan({ state: "running", finished_at: null });
+    mockApi({ "GET /api/scans": () => ({ body: { ...emptyPage(), total: 1, items: [current] } }) });
+    const client = makeQueryClient();
+    const Where = () => <div data-testid="where">{useLocation().pathname}</div>;
+    // Same nesting as main.tsx: Providers (which mounts the toasts) outside the router.
+    render(
+      <Providers client={client}>
+        <MemoryRouter>
+          <ScanFinishWatcher />
+          <Where />
+        </MemoryRouter>
+      </Providers>,
+    );
+    await waitFor(() => expect(client.getQueryData(["scan-finish-watch"])).toBeDefined());
+    current = scan();
+    await client.invalidateQueries({ queryKey: ["scan-finish-watch"] });
+    const link = await screen.findByRole("link", { name: "View the scan" });
+    await userEvent.setup().click(link);
+    expect(screen.getByTestId("where")).toHaveTextContent(`/projects/${PID}/scans/${SID}`);
   });
 });
 
