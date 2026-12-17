@@ -116,7 +116,7 @@ describe("web scan start dialog", () => {
       [`POST /api/projects/${PID}/scans`]: { status: 202, body: job({ state: "queued" }) },
       [`GET /api/projects/${PID}/scans/${SID}`]: { body: { scan: job({ state: "queued" }), active: false, terminal: false, elapsed_seconds: null } },
     });
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?new=scan`);
     const u = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Start a job" });
     await u.click(await within(card).findByRole("radio", { name: /Web application scanner/ }));
@@ -129,9 +129,10 @@ describe("web scan start dialog", () => {
     await u.click(within(card).getByRole("button", { name: "Advanced options" }));
     await u.click(within(card).getByRole("switch", { name: /CORS check/ }));
     await waitFor(() => expect(calls.some((c) => c.path.endsWith("/web-scan-profile") && c.query.get("check_cors") === "false")).toBe(true));
+    await u.clear(within(card).getByRole("textbox", { name: /targets/i }));
     await u.type(within(card).getByRole("textbox", { name: /targets/i }), "https://app.example.com/");
     await u.click(within(card).getByRole("button", { name: /Review & confirm/ }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog", { name: "Confirm job start" });
     expect(within(dialog).getByText(/no injection test input is sent/)).toBeInTheDocument();
     await u.click(within(dialog).getByRole("checkbox", { name: /I confirm/ }));
     await u.click(within(dialog).getByRole("button", { name: "Start job" }));
@@ -150,7 +151,7 @@ describe("web scan start dialog", () => {
       "GET /api/jobs/modules": { body: [{ module: "web_app", label: "Web application scanner (Option A)", available: true, reason: "" }] },
       [`GET /api/projects/${PID}/web-scan-profile`]: { body: preview() },
     });
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?new=scan`);
     const u = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Start a job" });
     await u.click(await within(card).findByRole("radio", { name: /Web application scanner/ }));
@@ -192,11 +193,12 @@ describe("web scan start dialog", () => {
       "GET /api/jobs/modules": { body: [{ module: "web_app", label: "Web application scanner (Option A)", available: true, reason: "" }] },
       [`GET /api/projects/${PID}/web-scan-profile`]: { body: preview(["seed paths must be relative paths starting with '/'"]) },
     });
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?new=scan`);
     const u = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Start a job" });
     await u.click(await within(card).findByRole("radio", { name: /Web application scanner/ }));
     expect(await within(card).findByRole("alert")).toHaveTextContent(/seed paths must be relative/);
+    await u.clear(within(card).getByRole("textbox", { name: /targets/i }));
     await u.type(within(card).getByRole("textbox", { name: /targets/i }), "https://app.example.com/");
     expect(within(card).getByRole("button", { name: /Review & confirm/ })).toBeDisabled();
   });

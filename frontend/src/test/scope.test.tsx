@@ -56,7 +56,7 @@ describe("scope policy card", () => {
       authorization: decision({ allowed: false, reason: "authorization_expired", check: "authorization", message: "Authorization window ended 2026-10-01" }),
       warnings: ["In-scope range 10.0.0.0/24 overlaps 10.0.0.0/8 (RFC 1918 private); it is blocked unless an internal-target override covers it."],
     }));
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?tab=settings`);
     const card = await screen.findByRole("region", { name: /scope policy/i });
     expect(await within(card).findByText("Active work blocked")).toBeInTheDocument();
     expect(within(card).getByText(/Authorization window ended/)).toBeInTheDocument();
@@ -65,7 +65,7 @@ describe("scope policy card", () => {
 
   it("lists blocked ranges and marks metadata as never overridable", async () => {
     apiWith(policyView());
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?tab=settings`);
     const table = await screen.findByRole("table", { name: /default-blocked address ranges/i });
     expect(within(table).getByText("169.254.169.254/32").closest("tr")).toHaveTextContent("✕ Never");
     expect(within(table).getByText("10.0.0.0/8").closest("tr")).toHaveTextContent("Yes (audited, time-limited)");
@@ -81,7 +81,7 @@ describe("scope policy card", () => {
       dns_note: null,
     };
     const { calls } = apiWith(policyView(), { [`POST /api/projects/${PID}/scope/check`]: { body: result } });
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?tab=settings`);
     const u = userEvent.setup();
     await u.type(await screen.findByRole("textbox", { name: "URL" }), "https://app.example.com/");
     await u.type(screen.getByRole("textbox", { name: /simulated resolved ips/i }), "127.0.0.1");
@@ -99,7 +99,7 @@ describe("scope policy card", () => {
         body: { error: { code: "validation_failed", message: "Request validation failed.", details: [{ loc: ["body"], message: "Value error, 10.0.0.0/8 is too broad; use /16 or narrower", type: "value_error" }] } },
       },
     });
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?tab=settings`);
     const u = userEvent.setup();
     await u.click(await screen.findByRole("button", { name: "Add override…" }));
     await u.type(screen.getByRole("textbox", { name: /blocked ranges to allow/i }), "10.0.0.0/8");
@@ -123,7 +123,7 @@ describe("scope policy card", () => {
       }),
       { [`DELETE /api/projects/${PID}/internal-override`]: { body: overview().project } },
     );
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?tab=settings`);
     expect(await screen.findByText("Internal-target override active")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Remove override" }));
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE")).toBe(true));

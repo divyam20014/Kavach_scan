@@ -78,7 +78,11 @@ function EnginePicker({ engines, selected, onChange, error }: { engines: Engine[
 /** Scan a project that already exists, so the new run joins its history and can be compared
  * with, or baselined against, the earlier ones. */
 function ExistingProjectForm({ engines, projects }: { engines: Engine[]; projects: ProjectOverview[] }) {
-  const [projectId, setProjectId] = useState(projects[0]?.project.project_id ?? "");
+  const [params] = useSearchParams();
+  const [projectId, setProjectId] = useState(() => {
+    const wanted = projects.find((o) => o.project.project_id === params.get("project"));
+    return (wanted ?? projects[0])?.project.project_id ?? "";
+  });
   const [selected, setSelected] = useState(() => engines.map((e) => e.name));
   const [attest, setAttest] = useState(false);
   const scans = useRecords<ScanJob>("scans", { project_id: projectId, limit: 200 });
@@ -297,7 +301,10 @@ export function CodeGuardPage() {
   const setOpen = (open: boolean) => {
     const next = new URLSearchParams(params);
     if (open) next.set("new", "scan");
-    else next.delete("new");
+    else {
+      next.delete("new");
+      next.delete("project");
+    }
     setParams(next, { replace: true });
   };
   return (

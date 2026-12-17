@@ -43,7 +43,7 @@ describe("Repository scan start dialog", () => {
       [`POST /api/projects/${PID}/scans`]: { status: 202, body: scanRecord },
       [`GET /api/projects/${PID}/scans/${SID}`]: { body: { scan: scanRecord, active: false, terminal: false, elapsed_seconds: null } },
     });
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?new=scan`);
     const u = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Start a job" });
     await u.click(await within(card).findByRole("radio", { name: /Repository scanner/ }));
@@ -55,7 +55,7 @@ describe("Repository scan start dialog", () => {
     expect(within(card).getByRole("checkbox", { name: /^Dependencies/ })).toBeChecked();
 
     await u.click(within(card).getByRole("button", { name: /Review & confirm/ }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog", { name: "Confirm job start" });
     expect(within(dialog).getByText("/srv/some-repo")).toBeInTheDocument();
     await u.click(within(dialog).getByRole("checkbox", { name: /I confirm/ }));
     await u.click(within(dialog).getByRole("button", { name: "Start job" }));
@@ -78,7 +78,7 @@ describe("Repository scan start dialog", () => {
       [`GET /api/projects/${PID}/scope/policy`]: { body: policy() },
       "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (secrets / SAST / dependencies)", available: true, reason: "" }] },
     });
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?new=scan`);
     const u = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Start a job" });
     await u.click(await within(card).findByRole("radio", { name: /Repository scanner/ }));
@@ -100,7 +100,7 @@ describe("Repository scan start dialog", () => {
       [`POST /api/projects/${PID}/scans`]: { status: 202, body: scanRecord },
       [`GET /api/projects/${PID}/scans/${SID}`]: { body: { scan: scanRecord, active: false, terminal: false, elapsed_seconds: null } },
     });
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?new=scan`);
     const u = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Start a job" });
     await u.click(await within(card).findByRole("radio", { name: /Repository scanner/ }));
@@ -108,7 +108,7 @@ describe("Repository scan start dialog", () => {
     await u.click(within(card).getByRole("checkbox", { name: /infrastructure-as-code checks/i }));
 
     await u.click(within(card).getByRole("button", { name: /Review & confirm/ }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog", { name: "Confirm job start" });
     await u.click(within(dialog).getByRole("checkbox", { name: /I confirm/ }));
     await u.click(within(dialog).getByRole("button", { name: "Start job" }));
 
@@ -128,7 +128,7 @@ describe("Repository scan start dialog", () => {
       [`POST /api/projects/${PID}/scans`]: { status: 202, body: scanRecord },
       [`GET /api/projects/${PID}/scans/${SID}`]: { body: { scan: scanRecord, active: false, terminal: false, elapsed_seconds: null } },
     });
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?new=scan`);
     const u = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Start a job" });
     await u.click(await within(card).findByRole("radio", { name: /Repository scanner/ }));
@@ -136,7 +136,7 @@ describe("Repository scan start dialog", () => {
     await u.click(within(card).getByRole("checkbox", { name: /software bill of materials/i }));
 
     await u.click(within(card).getByRole("button", { name: /Review & confirm/ }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog", { name: "Confirm job start" });
     await u.click(within(dialog).getByRole("checkbox", { name: /I confirm/ }));
     await u.click(within(dialog).getByRole("button", { name: "Start job" }));
 
@@ -154,7 +154,7 @@ describe("Repository scan start dialog", () => {
       [`GET /api/projects/${PID}/scope/policy`]: { body: policy() },
       "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (secrets / SAST / dependencies)", available: true, reason: "" }] },
     });
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?new=scan`);
     const u = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Start a job" });
     await u.click(await within(card).findByRole("radio", { name: /Repository scanner/ }));
@@ -172,7 +172,7 @@ describe("Repository scan start dialog", () => {
       [`GET /api/projects/${PID}/scope/policy`]: { body: policy() },
       "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (secrets / SAST / dependencies)", available: true, reason: "" }] },
     });
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?new=scan`);
     const u = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Start a job" });
     await u.click(await within(card).findByRole("radio", { name: /Repository scanner/ }));
@@ -192,7 +192,7 @@ describe("Repository scan start dialog", () => {
       [`GET /api/projects/${PID}/scope/policy`]: { body: policy() },
       "GET /api/jobs/modules": { body: [{ module: "repo_scan", label: "Repository scanner (secrets / SAST / dependencies)", available: true, reason: "" }] },
     });
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?new=scan`);
     const u = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Start a job" });
     await u.click(await within(card).findByRole("radio", { name: /Repository scanner/ }));

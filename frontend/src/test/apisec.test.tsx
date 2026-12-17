@@ -80,7 +80,7 @@ describe("API scan start dialog", () => {
       [`POST /api/projects/${PID}/scans`]: { status: 202, body: { scan_id: SID, project_id: PID, module: "api_security", profile: "default", state: "queued", revision: 1, created_at: "", updated_at: "", queued_at: "", started_at: null, finished_at: null, targets: ["api-spec"], authorized_targets: [], parameters: {}, progress: { stage: "", percent: null, counters: {} }, cancel_requested: false, warnings: [], errors: [], output_refs: [], correlation_id: null, retry_of: null, final_reason: "", scope_hash: null } },
       [`GET /api/projects/${PID}/scans/${SID}`]: { body: { scan: { scan_id: SID, project_id: PID, module: "api_security", profile: "default", state: "queued", revision: 1, created_at: "", updated_at: "", queued_at: "", started_at: null, finished_at: null, targets: ["api-spec"], authorized_targets: [], parameters: {}, progress: { stage: "", percent: null, counters: {} }, cancel_requested: false, warnings: [], errors: [], output_refs: [], correlation_id: null, retry_of: null, final_reason: "", scope_hash: null }, active: false, terminal: false, elapsed_seconds: null } },
     });
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?new=scan`);
     const u = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Start a job" });
     await u.click(await within(card).findByRole("radio", { name: /API security testing/ }));
@@ -88,7 +88,7 @@ describe("API scan start dialog", () => {
     await u.click(await within(card).findByRole("textbox", { name: "API specification" }));
     await u.click(await screen.findByText(/shop.json \(2 ops\)/));
     await u.click(within(card).getByRole("button", { name: /Review & confirm/ }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog", { name: "Confirm job start" });
     await u.click(within(dialog).getByRole("checkbox", { name: /I confirm/ }));
     await u.click(within(dialog).getByRole("button", { name: "Start job" }));
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/scans"))).toBe(true));

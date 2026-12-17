@@ -48,7 +48,7 @@ describe("Scans list", () => {
       "GET /api/scans": { body: { ...emptyPage(), items: [scan()], total: 1 } as Page<ScanJob> },
     });
     renderAt("/scans");
-    const row = await screen.findByRole("row", { name: /Web app/ });
+    const row = await screen.findByRole("row", { name: /Web scan/ });
     // 09:00:30 -> 09:05:30 = exactly 5 minutes
     expect(within(row).getByText("5m 0s")).toBeInTheDocument();
   });
@@ -59,7 +59,7 @@ describe("Scans list", () => {
       "GET /api/scans": { body: { ...emptyPage(), items: [scan({ finished_at: null, state: "running" })], total: 1 } as Page<ScanJob> },
     });
     renderAt("/scans");
-    const row = await screen.findByRole("row", { name: /Web app/ });
+    const row = await screen.findByRole("row", { name: /Web scan/ });
     expect(within(row).getByText("running…")).toBeInTheDocument();
   });
 });

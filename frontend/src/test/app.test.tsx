@@ -196,7 +196,7 @@ describe("project detail and deletion", () => {
       [`DELETE /api/projects/${PID}`]: { body: { project_id: PID, name: "Web assessment", counts: {}, confirm_with: "Web assessment" } },
       "GET /api/projects": { body: emptyPage() },
     });
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?tab=settings`);
     await userEvent.click(await screen.findByRole("button", { name: "Delete…" }));
     const dialog = await screen.findByRole("dialog");
     expect(await within(dialog).findByText("2 Finding record(s)")).toBeInTheDocument();

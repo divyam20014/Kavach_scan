@@ -89,10 +89,11 @@ describe("attack surface start dialog", () => {
       "GET /api/jobs/modules": { body: [{ module: "attack_surface", label: "Attack surface mapper (Option B)", available: true, reason: "" }] },
       [`GET /api/projects/${PID}/surface-scan-profile`]: { body: surfacePreview() },
     });
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?new=scan`);
     const u = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Start a job" });
     await u.click(await within(card).findByRole("radio", { name: /Attack surface mapper/ }));
+    await u.clear(within(card).getByRole("textbox", { name: /targets/i }));
     await u.type(within(card).getByRole("textbox", { name: /targets/i }), "lab.test");
     const plan = await within(card).findByLabelText("Surface scan profile");
     expect(within(plan).getByText(/Ports to test: 80, 443/)).toBeInTheDocument();

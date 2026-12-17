@@ -1,7 +1,7 @@
-import { Alert, Badge, Button, Card, Checkbox, Code, Group, Modal, Radio, Stack, Text, TextInput, Textarea, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Checkbox, Code, Group, Modal, Radio, SimpleGrid, Stack, Text, TextInput, Textarea, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { useApiScanPlan, useKillSwitch, useModules, useScopePolicy, useSetKillSwitch, useStartScan, useSurfaceProfile, useWebScanProfile } from "../api/hooks";
 import type { Project, ScanModule } from "../api/types";
@@ -12,6 +12,36 @@ import { DEFAULT_SURFACE_OPTIONS, SurfaceProfileSummary, SurfaceScanOptions, sur
 import { DEFAULT_API_OPTIONS, ApiScanOptions, apiParams, type ApiOptions } from "./ApiScanProfile";
 import { DEFAULT_REPO_SCAN_OPTIONS, RepoScanOptionsPanel, repoScanParams, type RepoScanOptions } from "./RepoScanProfile";
 
+const MODULE_HINTS: Record<string, string> = {
+  web_app: "Crawls a website and checks pages, headers, cookies and TLS.",
+  attack_surface: "Finds hosts, open ports and web origins for a domain.",
+  api_security: "Tests the operations described by an OpenAPI or Swagger file.",
+  repo_scan: "Looks for secrets and risky dependencies in a repository.",
+  self_test: "Checks that jobs run on this machine. Sends nothing to a target.",
+};
+
+const DEFAULT_PORTS: Record<string, number> = { http: 80, https: 443 };
+
+/** Starting targets taken from the project's scope, so the common case needs no typing. */
+function scopeTargets(project: Project, module: string): string {
+  const { hosts, schemes, ports } = project.scope;
+  if (module === "attack_surface") return hosts.join("\n");
+  if (module !== "web_app") return "";
+  const scheme = schemes.includes("https") ? "https" : (schemes[0] ?? "https");
+  const standard = DEFAULT_PORTS[scheme];
+  const port = ports.length === 0 || (standard !== undefined && ports.includes(standard)) ? "" : `:${ports[0]}`;
+  return hosts.map((h) => `${scheme}://${h}${port}/`).join("\n");
+}
+
+function Options({ children }: { children: React.ReactNode }) {
+  return (
+    <details>
+      <summary style={{ cursor: "pointer" }}><Text span size="sm" fw={500}>Options</Text></summary>
+      <div style={{ marginTop: 10 }}>{children}</div>
+    </details>
+  );
+}
+
 /** Start-a-job panel with an explicit confirmation step (MASTER_SPEC §4.1). */
 export function StartJobCard({ project }: { project: Project }) {
   const modules = useModules();
@@ -20,7 +50,11 @@ export function StartJobCard({ project }: { project: Project }) {
   const start = useStartScan(project.project_id);
   const navigate = useNavigate();
   const [module, setModule] = useState<ScanModule | "">("");
-  const [targets, setTargets] = useState("");
+  // null until the user edits the box: until then it shows the targets taken from the scope.
+  const [typedTargets, setTargets] = useState<string | null>(null);
+  const targets = typedTargets ?? scopeTargets(project, module);
+  const allowed = project.scan_policy.allowed_modules;
+  const hasCodeGuard = allowed.includes("codeguard");
   const [reviewing, setReviewing] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   // One idempotency key per confirmation dialog: double-clicking "Start job" cannot create two jobs.
@@ -69,7 +103,7 @@ export function StartJobCard({ project }: { project: Project }) {
     );
 
   return (
-    <Card withBorder component="section" aria-labelledby="start-h">
+    <Card component="section" aria-labelledby="start-h" padding={0}>
       <Title order={2} size="h4" id="start-h" mb="sm">Start a job</Title>
       <QueryState query={modules}>
         {(list) => (
@@ -79,14 +113,33 @@ export function StartJobCard({ project }: { project: Project }) {
                 {killSwitch.data?.engaged ? "The global kill switch is engaged: no jobs can start." : `Active work is blocked: ${policy.data?.authorization.message ?? "checking authorization…"}`}
               </Alert>
             )}
-            <Radio.Group label="Module" value={module} onChange={(v) => setModule(v as ScanModule)}>
-              <Stack gap={6} mt={4}>
-                {list.map((m) => (
-                  <Radio key={m.module} value={m.module} disabled={!m.available}
-                    label={m.available ? m.label : `${m.label} — unavailable: ${m.reason}`} />
-                ))}
-              </Stack>
+            <Radio.Group label="Scan type" value={module} onChange={(v) => { setModule(v as ScanModule); setTargets(null); }}>
+              <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs" mt={6}>
+                {list
+                  .filter((m) => m.module === "self_test" || (m.module !== "codeguard" && allowed.includes(m.module) && !(m.module === "repo_scan" && hasCodeGuard)))
+                  .map((m) => (
+                    <Radio.Card key={m.module} value={m.module} disabled={!m.available} p="sm" className="kv-scan-type">
+                      <Group gap="sm" wrap="nowrap" align="flex-start">
+                        <Radio.Indicator disabled={!m.available} />
+                        <div>
+                          <Text size="sm" fw={600}>{m.label}</Text>
+                          <Text size="xs" c="dimmed">{m.available ? MODULE_HINTS[m.module] : ` — unavailable: ${m.reason}`}</Text>
+                        </div>
+                      </Group>
+                    </Radio.Card>
+                  ))}
+              </SimpleGrid>
             </Radio.Group>
+            {hasCodeGuard && (
+              <Text size="sm">
+                Scanning source code?{" "}
+                <Anchor component={Link} to={`/codeguard?new=scan&project=${project.project_id}`} size="sm">Start a CodeGuard scan</Anchor>
+              </Text>
+            )}
+            <Text size="xs" c="dimmed">
+              Only the scan types this project allows are shown.{" "}
+              <Anchor component={Link} to={`/projects/${project.project_id}/edit`} size="xs">Change allowed modules</Anchor>
+            </Text>
             {isApi ? (
               <Text size="sm" c="dimmed">Targets come from the selected API spec's in-scope server; no target list is needed.</Text>
             ) : isRepoScan ? (
@@ -100,7 +153,9 @@ export function StartJobCard({ project }: { project: Project }) {
               <Card withBorder padding="sm" component="section" aria-labelledby="web-profile-h">
                 <Title order={3} size="h5" id="web-profile-h" mb="xs">Web scan profile</Title>
                 <Stack gap="sm">
-                  <WebScanOptions value={webOptions} onChange={setWebOptions} limits={{ pages: p.max_pages, depth: p.max_crawl_depth }} />
+                  <Options>
+                    <WebScanOptions value={webOptions} onChange={setWebOptions} limits={{ pages: p.max_pages, depth: p.max_crawl_depth }} />
+                  </Options>
                   <QueryState query={profile} loadingLabel="Loading scan profile…">
                     {(preview) => <WebProfileSummary preview={preview} />}
                   </QueryState>
@@ -134,7 +189,9 @@ export function StartJobCard({ project }: { project: Project }) {
               <Card withBorder padding="sm" component="section" aria-labelledby="surface-profile-h">
                 <Title order={3} size="h5" id="surface-profile-h" mb="xs">Attack surface profile</Title>
                 <Stack gap="sm">
-                  <SurfaceScanOptions value={surfaceOptions} onChange={setSurfaceOptions} />
+                  <Options>
+                    <SurfaceScanOptions value={surfaceOptions} onChange={setSurfaceOptions} />
+                  </Options>
                   {targetList.length === 0 ? (
                     <Text size="sm" c="dimmed">Enter at least one in-scope host or authorized root domain above to preview the plan.</Text>
                   ) : (

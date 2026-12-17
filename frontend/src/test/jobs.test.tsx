@@ -96,7 +96,7 @@ describe("start a job", () => {
   it("shows unavailable modules disabled with the reason and requires confirmation", async () => {
     const { calls } = projectApi(true, { [`POST /api/projects/${PID}/scans`]: { status: 202, body: job({ state: "queued" }) },
       [`GET /api/projects/${PID}/scans/${SID}`]: { body: detail(job({ state: "queued" })) } });
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?new=scan`);
     const u = userEvent.setup();
     const card = await screen.findByRole("region", { name: "Start a job" });
     const web = await within(card).findByRole("radio", { name: /API security testing.*unavailable: Scanner not implemented yet \(Phase 07\)/ });
@@ -104,7 +104,7 @@ describe("start a job", () => {
     await u.click(within(card).getByRole("radio", { name: /self-test/ }));
     await u.type(within(card).getByRole("textbox", { name: /targets/i }), "https://app.example.com/");
     await u.click(within(card).getByRole("button", { name: /Review & confirm/ }));
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog", { name: "Confirm job start" });
     const startBtn = within(dialog).getByRole("button", { name: "Start job" });
     expect(startBtn).toBeDisabled();
     await u.click(within(dialog).getByRole("checkbox", { name: /I confirm/ }));
@@ -118,7 +118,7 @@ describe("start a job", () => {
 
   it("disables starting when the safety gate is closed", async () => {
     projectApi(false);
-    renderAt(`/projects/${PID}`);
+    renderAt(`/projects/${PID}?new=scan`);
     const card = await screen.findByRole("region", { name: "Start a job" });
     expect(await within(card).findByText(/Active work is blocked: Authorization window ended/)).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: /Review & confirm/ })).toBeDisabled();
