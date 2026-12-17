@@ -126,7 +126,38 @@ describe("start a job", () => {
 });
 
 describe("kill switch", () => {
-  it("engages only with a reason and shows the engaged state", async () => {
+  it("engages in one click, without typing a reason", async () => {
+    const { calls } = mockApi({
+      ...base,
+      "GET /api/dashboard/summary": { body: (await import("./utils")).emptySummary() },
+      "PUT /api/kill-switch": { body: { engaged: true, changed_at: "2026-11-01T10:00:00Z", reason: "", actor: "local-operator" } },
+    });
+    renderAt("/");
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole("button", { name: "Kill switch…" }));
+    const dialog = await screen.findByRole("dialog");
+    await u.click(within(dialog).getByRole("button", { name: "Engage kill switch" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
+    expect(calls.find((c) => c.method === "PUT")!.body).toEqual({ engaged: true, reason: "" });
+  });
+
+  it("still requires a reason to release", async () => {
+    mockApi({
+      ...base,
+      "GET /api/kill-switch": { body: { engaged: true, changed_at: "2026-11-01T10:00:00Z", reason: "", actor: "local-operator" } },
+      "GET /api/dashboard/summary": { body: (await import("./utils")).emptySummary() },
+    });
+    renderAt("/");
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole("button", { name: "Release kill switch…" }));
+    const dialog = await screen.findByRole("dialog");
+    const release = within(dialog).getByRole("button", { name: "Release" });
+    expect(release).toBeDisabled();
+    await u.type(within(dialog).getByRole("textbox", { name: /reason/i }), "resolved");
+    expect(release).toBeEnabled();
+  });
+
+  it("records a typed reason when engaging and shows the engaged state", async () => {
     const { calls } = mockApi({
       ...base,
       "GET /api/dashboard/summary": { body: (await import("./utils")).emptySummary() },
@@ -137,11 +168,29 @@ describe("kill switch", () => {
     await u.click(await screen.findByRole("button", { name: "Kill switch…" }));
     const dialog = await screen.findByRole("dialog");
     const engage = within(dialog).getByRole("button", { name: "Engage kill switch" });
-    expect(engage).toBeDisabled();
     await u.type(within(dialog).getByRole("textbox", { name: /reason/i }), "incident");
     await u.click(engage);
     await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
     expect(calls.find((c) => c.method === "PUT")!.body).toEqual({ engaged: true, reason: "incident" });
+  });
+});
+
+describe("job warnings", () => {
+  it("lists every warning and error in the Warnings tab, not just the latest five", async () => {
+    const warnings = Array.from({ length: 8 }, (_, i) => `warning number ${i + 1}`);
+    const errors = Array.from({ length: 7 }, (_, i) => `error number ${i + 1}`);
+    mockApi({
+      ...base,
+      [`GET /api/projects/${PID}/scans/${SID}`]: { body: detail(job({ module: "self_test", state: "failed", warnings, errors }), true) },
+    });
+    renderAt(`/projects/${PID}/scans/${SID}`);
+    expect(await screen.findByText(/Showing the latest 5. All 8 are in the Warnings tab/)).toBeInTheDocument();
+    expect(screen.queryByText("! warning number 1")).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("tab", { name: "Warnings (15)" }));
+    const allWarnings = await screen.findByRole("region", { name: "All warnings" });
+    const allErrors = screen.getByRole("region", { name: "All errors" });
+    for (const w of warnings) expect(within(allWarnings).getByText(`! ${w}`)).toBeInTheDocument();
+    for (const e of errors) expect(within(allErrors).getByText(`✕ ${e}`)).toBeInTheDocument();
   });
 });
 

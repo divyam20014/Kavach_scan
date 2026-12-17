@@ -1,5 +1,5 @@
 import { Anchor, Badge, Button, Card, CloseButton, Collapse, Group, MultiSelect, Pagination, Select, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useDashboard, useFindings } from "../api/hooks";
 import type { AnalystStatus, Confidence, Severity } from "../api/types";
@@ -11,23 +11,25 @@ import { severityToken } from "../theme/tokens";
 import { formatDateTime, humanize } from "../lib/format";
 
 const PAGE_SIZE = 25;
+const DEFAULT_SORT = "risk_score";
+const SEARCH_DEBOUNCE_MS = 300;
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low", "informational"];
 const CONFIDENCES: Confidence[] = ["confirmed", "probable", "potential", "needs_review"];
 const STATUSES: AnalystStatus[] = ["new", "confirmed", "false_positive", "accepted_risk", "fixed", "retest_needed", "needs_review"];
-const MODULES = ["web_app", "attack_surface", "api_security", "import", "unknown"];
+const MODULES = ["web_app", "attack_surface", "api_security", "codeguard", "repo_scan", "import", "unknown"];
 
 function useWorkbenchFilters() {
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number(params.get("page") ?? "1"));
   const get = (k: string) => params.get(k) ?? "";
   const getAll = (k: string) => params.getAll(k);
-  const set = (k: string, v: string | string[] | null) => {
+  const set = (k: string, v: string | string[] | null, options?: { replace?: boolean }) => {
     const next = new URLSearchParams(params);
     next.delete(k);
     next.delete("page");
     if (Array.isArray(v)) v.forEach((x) => next.append(k, x));
     else if (v) next.set(k, v);
-    setParams(next);
+    setParams(next, options);
   };
   const setPage = (p: number) => {
     const next = new URLSearchParams(params);
@@ -37,7 +39,7 @@ function useWorkbenchFilters() {
   const query: Record<string, string | string[] | number | boolean | undefined> = {
     offset: (page - 1) * PAGE_SIZE,
     limit: PAGE_SIZE,
-    sort: get("sort") || "updated_at",
+    sort: get("sort") || DEFAULT_SORT,
     order: get("order") || "desc",
   };
   const project_id = get("project_id");
@@ -85,7 +87,7 @@ function RiskMeter({ score, tier }: { score: number; tier: string }) {
 }
 
 function SortHeader({ label, field, f }: { label: string; field: string; f: ReturnType<typeof useWorkbenchFilters> }) {
-  const current = f.get("sort") || "updated_at";
+  const current = f.get("sort") || DEFAULT_SORT;
   const order = f.get("order") || "desc";
   const active = current === field;
   return (
@@ -104,6 +106,36 @@ function SortHeader({ label, field, f }: { label: string; field: string; f: Retu
         <span aria-hidden="true">{active ? (order === "asc" ? " ↑" : " ↓") : ""}</span>
       </UnstyledButton>
     </Table.Th>
+  );
+}
+
+/** Search box that writes `q` to the URL once typing pauses, replacing the current history
+ * entry, so Back leaves the page instead of replaying the query one letter at a time. */
+function SearchInput({ f }: { f: ReturnType<typeof useWorkbenchFilters> }) {
+  const [text, setText] = useState(f.q);
+  const written = useRef(f.q);
+  useEffect(() => {
+    // The URL changed from outside this box (Back, "Clear filters"): show its value.
+    if (f.q !== written.current) {
+      written.current = f.q;
+      setText(f.q);
+    }
+  }, [f.q]);
+  const { set } = f;
+  useEffect(() => {
+    if (text === written.current) return;
+    const timer = setTimeout(() => {
+      written.current = text;
+      set("q", text || null, { replace: true });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [text, set]);
+  return (
+    <TextInput
+      label="Search" placeholder="Title, summary, URL…" value={text}
+      onChange={(e) => setText(e.currentTarget.value)}
+      style={{ flex: "1 1 240px", minWidth: 200 }}
+    />
   );
 }
 
@@ -153,11 +185,7 @@ export function FindingsWorkbenchPage() {
 
         <Card component="section" aria-label="Filters">
           <Group gap="sm" wrap="wrap" align="flex-end">
-            <TextInput
-              label="Search" placeholder="Title, summary, URL…" value={f.q}
-              onChange={(e) => f.set("q", e.currentTarget.value || null)}
-              style={{ flex: "1 1 240px", minWidth: 200 }}
-            />
+            <SearchInput f={f} />
             <MultiSelect
               label="Severity" data={SEVERITIES.map((s) => ({ value: s, label: humanize(s) }))}
               value={f.severity} onChange={(v) => f.set("severity", v)} clearable style={{ minWidth: 180 }}
@@ -191,7 +219,7 @@ export function FindingsWorkbenchPage() {
                   { value: "severity", label: "Severity" }, { value: "risk_score", label: "Risk score" },
                   { value: "title", label: "Title" }, { value: "analyst_status", label: "Analyst status" },
                 ]}
-                value={f.get("sort") || "updated_at"} onChange={(v) => f.set("sort", v)} style={{ minWidth: 160 }}
+                value={f.get("sort") || DEFAULT_SORT} onChange={(v) => f.set("sort", v)} style={{ minWidth: 160 }}
               />
             </Group>
           </Collapse>

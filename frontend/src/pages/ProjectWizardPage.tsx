@@ -170,6 +170,10 @@ function fromProject(p: Project): WizardValues {
   };
 }
 
+const SCOPE_FIELDS = [
+  "targets", "schemes", "ports", "path_prefixes", "exclude_targets", "exclude_ports", "exclude_paths", "api_server_urls",
+] as const satisfies readonly (keyof WizardValues)[];
+
 type Errors = Partial<Record<keyof WizardValues, string>>;
 
 export function validateStep(step: number, v: WizardValues): Errors {
@@ -282,13 +286,18 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
   const set = <K extends keyof WizardValues>(key: K, value: WizardValues[K]) => {
     setValues((v) => ({ ...v, [key]: value }));
     setErrors((e) => ({ ...e, [key]: undefined }));
-    if (["targets", "schemes", "ports", "path_prefixes", "exclude_targets", "exclude_ports", "exclude_paths", "api_server_urls"].includes(key)) {
+    if ((SCOPE_FIELDS as readonly string[]).includes(key)) {
       setPreview(null); // any scope edit invalidates the preview
     }
     if (["organization", "target_owner", "authorized_by", "reference", "window_start", "window_end", "auth_notes", "attestation", "includeAuthorization"].includes(key)) {
       setAuthorizationTouched(true);
     }
   };
+
+  // An edit that leaves the stored scope alone needs no preview and does not resend the scope.
+  const keptScope =
+    existing && SCOPE_FIELDS.every((k) => JSON.stringify(values[k]) === JSON.stringify(initial[k])) ? existing.scope : null;
+  const reviewScope = keptScope ?? preview?.scope ?? null;
 
   const runPreview = () =>
     scopePreview.mutate(
@@ -311,7 +320,7 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
       setErrors(stepErrors);
       return;
     }
-    if (active === 2 && !(preview?.valid && preview.scope)) {
+    if (active === 2 && !keptScope && !(preview?.valid && preview.scope)) {
       setErrors({ targets: "Preview the scope and fix any errors before continuing" });
       return;
     }
@@ -319,15 +328,12 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
   };
 
   const save = () => {
-    const scope = preview?.scope as ScopeDefinition;
     const base = {
       name: values.name.trim(),
       client_name: values.client_name.trim(),
       description: values.description,
       labels: splitLines(values.labels),
       notes: values.notes,
-      scope,
-      scope_preview_hash: preview?.scope_hash ?? null, // proves this exact scope was previewed
       // Mutually exclusive on the backend (`Project`'s own model validator): only the
       // fields for the selected source are ever sent, never both at once.
       repository_path: values.repository_source === "path" ? values.repository_path.trim() : "",
@@ -336,11 +342,16 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
         values.repository_source === "url" ? values.repository_credential_alias.trim() : "",
       scan_policy: buildPolicy(values),
     };
+    const scopeChange = {
+      scope: preview?.scope as ScopeDefinition,
+      scope_preview_hash: preview?.scope_hash ?? null, // proves this exact scope was previewed
+    };
     const onError = () => setActive((a) => a); // errors render inline below
     if (existing) {
       update.mutate(
         {
           ...base,
+          ...(keptScope ? {} : scopeChange),
           expected_revision: existing.revision,
           ...(authorizationTouched && values.includeAuthorization ? { authorization: buildAuthorization(values) } : {}),
         },
@@ -353,7 +364,7 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
         },
       );
     } else {
-      const body: ProjectCreate = { ...base, authorization: values.includeAuthorization ? buildAuthorization(values) : null };
+      const body: ProjectCreate = { ...base, ...scopeChange, authorization: values.includeAuthorization ? buildAuthorization(values) : null };
       create.mutate(body, {
         onSuccess: (p) => {
           notifications.show({ color: "green", message: `Project “${p.name}” created` });
@@ -619,7 +630,7 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
             </Stack>
           )}
 
-          {active === 4 && preview?.scope && (
+          {active === 4 && reviewScope && (
             <Stack>
               <Title order={2} size="h4">Review</Title>
               <Text size="sm" c="dimmed">Check each section. Use Edit to jump back to a step; nothing is saved until you confirm below.</Text>
@@ -650,7 +661,7 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
                 )}
               </ReviewSection>
               <ReviewSection title="Scope" onEdit={() => setActive(2)}>
-                <ScopeSummary scope={preview.scope} />
+                <ScopeSummary scope={reviewScope} />
               </ReviewSection>
               <ReviewSection title="Scanners & limits" onEdit={() => setActive(3)}>
                 <Group gap={4}>

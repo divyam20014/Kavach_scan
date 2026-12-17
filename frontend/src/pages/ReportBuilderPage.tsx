@@ -19,7 +19,7 @@ import { formatDateTime, humanize } from "../lib/format";
 
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low", "informational"];
 const STATUSES: AnalystStatus[] = ["new", "confirmed", "false_positive", "accepted_risk", "fixed", "retest_needed", "needs_review"];
-const MODULES = ["web_app", "attack_surface", "api_security", "import", "unknown"];
+const MODULES = ["web_app", "attack_surface", "api_security", "codeguard", "repo_scan", "import", "unknown"];
 const FORMATS: ReportFormat[] = ["html", "pdf", "json", "csv"];
 
 export function ReportBuilderPage() {

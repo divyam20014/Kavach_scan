@@ -252,15 +252,42 @@ describe("project wizard submission", { timeout: 40_000 }, () => {
     await u.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByText(/stored authorization is kept/)).toBeInTheDocument();
     await u.click(screen.getByRole("button", { name: "Next" }));
-    await u.click(await screen.findByRole("button", { name: "Preview scope" }));
-    await screen.findByText("✓ Scope is valid");
+    // The scope was not touched, so the scope step needs no preview.
+    await screen.findByRole("button", { name: "Preview scope" });
     await u.click(screen.getByRole("button", { name: "Next" }));
-    await u.click(await screen.findByRole("button", { name: "Next" }));
+    await screen.findByRole("heading", { name: /Allowed modules/ });
+    await u.click(screen.getByRole("button", { name: "Next" }));
     await u.click(await screen.findByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
     const body = calls.find((c) => c.method === "PATCH")!.body as Record<string, unknown>;
     expect(body.expected_revision).toBe(1);
     expect(body.name).toBe("Renamed");
     expect(body).not.toHaveProperty("authorization"); // untouched authorization is not re-attested
+    expect(body).not.toHaveProperty("scope");
+    expect(body).not.toHaveProperty("scope_preview_hash");
+    expect(calls.some((c) => c.path === "/api/scope/preview")).toBe(false);
+  });
+
+  it("requires a fresh preview when an edit changes the scope, and sends the new scope", async () => {
+    const { calls } = apiFor({ [`PATCH /api/projects/${PID}`]: { body: overview({ revision: 2 }).project } });
+    const u = user();
+    renderAt(`/projects/${PID}/edit`);
+    await screen.findByRole("textbox", { name: /project name/i });
+    await u.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByText(/stored authorization is kept/);
+    await u.click(screen.getByRole("button", { name: "Next" }));
+    await u.type(await screen.findByRole("textbox", { name: /in-scope targets/i }), "{Enter}api.example.com");
+    await u.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText(/Preview the scope and fix any errors/)).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: "Preview scope" }));
+    await screen.findByText("✓ Scope is valid");
+    await u.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByRole("heading", { name: /Allowed modules/ });
+    await u.click(screen.getByRole("button", { name: "Next" }));
+    await u.click(await screen.findByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    const body = calls.find((c) => c.method === "PATCH")!.body as Record<string, unknown>;
+    expect(body.scope).toEqual(VALID_PREVIEW.scope);
+    expect(body.scope_preview_hash).toBe(VALID_PREVIEW.scope_hash);
   });
 });

@@ -150,12 +150,14 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
 
         {scan.errors.length > 0 && (
           <Alert color="red" title={`${scan.errors.length} error(s)`} role="alert">
-            {scan.errors.slice(-5).map((e) => <Text size="sm" key={e}>✕ {e}</Text>)}
+            {scan.errors.slice(-5).map((e, i) => <Text size="sm" key={i}>✕ {e}</Text>)}
+            {scan.errors.length > 5 && <Text size="xs" mt={4}>Showing the latest 5. All {scan.errors.length} are in the Warnings tab.</Text>}
           </Alert>
         )}
         {scan.warnings.length > 0 && (
           <Alert color="yellow" title={`${scan.warnings.length} warning(s)`} role="status">
-            {scan.warnings.slice(-5).map((w) => <Text size="sm" key={w}>! {w}</Text>)}
+            {scan.warnings.slice(-5).map((w, i) => <Text size="sm" key={i}>! {w}</Text>)}
+            {scan.warnings.length > 5 && <Text size="xs" mt={4}>Showing the latest 5. All {scan.warnings.length} are in the Warnings tab.</Text>}
           </Alert>
         )}
         <Tabs defaultValue="summary" keepMounted={false} className="kv-tabs-scroll">
@@ -262,7 +264,11 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
           </Tabs.Panel>
           <Tabs.Panel value="warnings" pt="md">
             <Stack gap="md">
-        <Text size="sm" c="dimmed">{scan.warnings.length + scan.errors.length === 0 ? "No warnings or errors recorded for this job." : `${scan.warnings.length} warning(s) and ${scan.errors.length} error(s) are shown above.`}</Text>
+              {scan.warnings.length + scan.errors.length === 0 && (
+                <Text size="sm" c="dimmed">No warnings or errors recorded for this job.</Text>
+              )}
+              <MessageList title="Errors" symbol="✕" items={scan.errors} />
+              <MessageList title="Warnings" symbol="!" items={scan.warnings} />
               {isWeb && <WebWarningsPanel scan={scan} ready={resultsReady} />}
             </Stack>
           </Tabs.Panel>
@@ -306,6 +312,18 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
   );
 }
 
+
+function MessageList({ title, symbol, items }: { title: string; symbol: string; items: string[] }) {
+  if (items.length === 0) return null;
+  return (
+    <Card withBorder component="section" aria-label={`All ${title.toLowerCase()}`}>
+      <Title order={2} size="h4" mb="sm">{title} ({items.length})</Title>
+      <Stack gap={4}>
+        {items.map((m, i) => <Text size="sm" key={i} style={{ wordBreak: "break-word" }}>{symbol} {m}</Text>)}
+      </Stack>
+    </Card>
+  );
+}
 
 /** Events + console. Queries live here so they re-render when this tab is shown. */
 function JobLogs({ scan, live, terminal }: { scan: ScanJob; live: boolean; terminal: boolean }) {

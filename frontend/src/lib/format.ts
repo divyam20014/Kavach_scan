@@ -13,6 +13,7 @@ export function formatDateTime(iso: string | null | undefined): string {
 }
 
 export function humanize(value: string): string {
+  if (value === "codeguard") return "CodeGuard";
   return value.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 }
 

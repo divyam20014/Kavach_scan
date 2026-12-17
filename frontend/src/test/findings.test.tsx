@@ -2,7 +2,7 @@
 // provenance, risk breakdown, merge/unmerge).
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { EvidenceMetadata, Finding, FindingDetailView, FindingListItem } from "../api/types";
 import { mockApi, overview, PID, renderAt, VERSION } from "./utils";
 
@@ -64,6 +64,39 @@ describe("Findings workbench page", () => {
     expect(table).toHaveTextContent("Web app");
     const link = within(table).getByRole("link", { name: "Reflected XSS in search" });
     expect(link).toHaveAttribute("href", `/projects/${PID}/findings/${FID}`);
+  });
+
+  it("sorts by risk, highest first, unless the URL says otherwise", async () => {
+    const spy = vi.spyOn(globalThis, "fetch");
+    mockApi({ ...base, "GET /api/findings": { body: { items: [listItem()], total: 1, offset: 0, limit: 25, errors: [] } } });
+    const fetchMock = vi.mocked(globalThis.fetch);
+    renderAt("/findings");
+    await screen.findByRole("table", { name: "Findings" });
+    const urls = fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.includes("/api/findings"));
+    expect(urls.length).toBeGreaterThan(0);
+    for (const u of urls) {
+      expect(u).toContain("sort=risk_score");
+      expect(u).toContain("order=desc");
+    }
+    spy.mockRestore();
+  });
+
+  it("waits for typing to pause before searching", async () => {
+    mockApi({ ...base, "GET /api/findings": { body: { items: [listItem()], total: 1, offset: 0, limit: 25, errors: [] } } });
+    const inner = globalThis.fetch;
+    const queries: string[] = [];
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input instanceof Request ? input.url : input), "http://localhost");
+      const q = url.searchParams.get("q");
+      if (url.pathname === "/api/findings" && q) queries.push(q);
+      return inner(input, init);
+    });
+    renderAt("/findings");
+    await screen.findByRole("table", { name: "Findings" });
+    await userEvent.setup().type(screen.getByRole("textbox", { name: "Search" }), "cookie");
+    expect(screen.getByRole("textbox", { name: "Search" })).toHaveValue("cookie");
+    await waitFor(() => expect(queries).toContain("cookie"));
+    expect(new Set(queries)).toEqual(new Set(["cookie"]));
   });
 
   it("passes severity/module filters from the URL to the API and shows active scope badges", async () => {

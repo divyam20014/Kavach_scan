@@ -30,6 +30,15 @@ def test_module_for_uses_the_documented_rule_id_prefixes() -> None:
     )
     assert svc.module_for(imported) == "import"
     assert svc.module_for(make_finding(pid, rule_id="")) == "unknown"
+    assert svc.module_for(make_finding(pid, rule_id="CG-AUTHZ-001")) == "codeguard"
+    assert svc.module_for(make_finding(pid, rule_id="CG-CUS-001")) == "codeguard"
+    for category, rule_id in [
+        ("repo_scan_secrets", "aws-access-key"),
+        ("repo_scan_sast", "python-eval"),
+        ("repo_scan_dependency", "CVE-2024-0001"),
+    ]:
+        finding = make_finding(pid, rule_id=rule_id, category=category)
+        assert svc.module_for(finding) == "repo_scan"
 
 
 def test_list_findings_filters_by_severity_and_free_text_search(repo: StorageRepository) -> None:

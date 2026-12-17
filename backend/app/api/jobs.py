@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Request, Response
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from app.api.deps import Repository
 from app.core.errors import ServiceUnavailableError
@@ -54,7 +54,14 @@ class ConsoleView(StrictModel):
 
 class KillSwitchRequest(StrictModel):
     engaged: bool
-    reason: ShortText = Field(min_length=3)
+    # Optional when engaging: an emergency stop must not wait for typing.
+    reason: ShortText = ""
+
+    @model_validator(mode="after")
+    def _release_needs_a_reason(self) -> KillSwitchRequest:
+        if not self.engaged and len(self.reason.strip()) < 3:
+            raise ValueError("Releasing the kill switch requires a reason of at least 3 characters")
+        return self
 
 
 class WebProfilePreview(StrictModel):

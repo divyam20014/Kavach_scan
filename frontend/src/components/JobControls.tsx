@@ -242,10 +242,10 @@ export function KillSwitchControl() {
           <Text size="sm">
             {engaged ? "New jobs will be allowed to start again." : "All running and queued jobs are cancelled and no new jobs can start until it is released."}
           </Text>
-          <TextInput label="Reason (recorded in the audit log)" value={reason} onChange={(e) => setReason(e.currentTarget.value)} />
+          <TextInput label={engaged ? "Reason (recorded in the audit log)" : "Reason (optional, recorded in the audit log)"} value={reason} onChange={(e) => setReason(e.currentTarget.value)} />
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button color={engaged ? "blue" : "red"} disabled={reason.trim().length < 3} loading={set.isPending} onClick={toggle}>
+            <Button color={engaged ? "blue" : "red"} disabled={engaged && reason.trim().length < 3} loading={set.isPending} onClick={toggle}>
               {engaged ? "Release" : "Engage kill switch"}
             </Button>
           </Group>

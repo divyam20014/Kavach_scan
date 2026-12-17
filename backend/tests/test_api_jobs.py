@@ -174,6 +174,16 @@ def test_modules_status_and_kill_switch(jobs_client: TestClient, repo: StorageRe
     assert _start(jobs_client, pid).status_code == 202
 
 
+def test_kill_switch_needs_a_reason_only_to_release(jobs_client: TestClient) -> None:
+    on = jobs_client.put("/api/kill-switch", json={"engaged": True})
+    assert on.status_code == 200 and on.json()["engaged"] is True and on.json()["reason"] == ""
+    for body in ({"engaged": False}, {"engaged": False, "reason": "   "}):
+        assert jobs_client.put("/api/kill-switch", json=body).status_code == 422
+        assert jobs_client.get("/api/kill-switch").json()["engaged"] is True
+    off = jobs_client.put("/api/kill-switch", json={"engaged": False, "reason": "resolved"})
+    assert off.status_code == 200 and off.json()["engaged"] is False
+
+
 def test_job_routes_reject_bad_ids(jobs_client: TestClient, repo: StorageRepository) -> None:
     pid = attested_project(repo).project_id
     for path in (

@@ -40,6 +40,7 @@ _MODULE_PREFIXES: dict[str, str] = {
     "WEB-": "web_app",
     "SURF-": "attack_surface",
     "API-": "api_security",
+    "CG-": "codeguard",
 }
 
 SortField = Literal["updated_at", "created_at", "severity", "risk_score", "title", "analyst_status"]
@@ -47,11 +48,15 @@ SortField = Literal["updated_at", "created_at", "severity", "risk_score", "title
 
 def module_for(finding: Finding) -> str:
     """Derived module classification. Scanner-native findings use a documented rule_id
-    prefix convention (WEB-/SURF-/API-, see app/scanners/*/rules.py); anything else came
-    from an import (Phase 08) or predates the convention."""
+    prefix convention (WEB-/SURF-/API-, see app/scanners/*/rules.py, and CG- for CodeGuard).
+    Repository-scan rule ids are free-form or CVE ids, so those are recognised by the
+    `repo_scan_*` category their writer sets. Anything else came from an import (Phase 08)
+    or predates the convention."""
     for prefix, module in _MODULE_PREFIXES.items():
         if finding.rule_id.startswith(prefix):
             return module
+    if finding.category.startswith("repo_scan_"):
+        return "repo_scan"
     if any(s.import_id for s in finding.sources):
         return "import"
     return "unknown"
