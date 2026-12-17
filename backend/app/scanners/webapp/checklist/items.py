@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-ACCESS = "Needs test accounts, an API definition or a UAT environment (planned). Verify manually."
 SERVER = "Needs server-side access or files (planned). Verify manually."
 MANUAL = "Has to be confirmed by a person."
 
@@ -79,40 +78,40 @@ SECTIONS: tuple[Section, ...] = (
         I(37, "Frontend POST", "403"),
         I(38, "Frontend PUT", "403"),
         I(39, "Frontend DELETE", "403"),
-        I(40, "API GET / POST", "Allowed as required", ACCESS),
-        I(41, "API PUT / PATCH / DELETE", "Allowed only as required", ACCESS),
+        I(40, "API GET / POST", "Allowed as required"),
+        I(41, "API PUT / PATCH / DELETE", "Allowed only as required"),
         I(42, "API TRACE", "Rejected"),
         I(43, "OPTIONS / CORS preflight", "Correctly handled"),
     )),
     Section("Rate Limiting & Brute Force Protection", (
-        I(44, "General frontend rate limit", "10 requests/sec configured", ACCESS),
-        I(45, "API rate limit", "5 requests/sec configured", ACCESS),
-        I(46, "Login rate limit", "5 requests/min configured", ACCESS),
-        I(47, "Login brute-force protection", "Excessive attempts restricted", ACCESS),
-        I(48, "Rate-limit response", "HTTP 429 when limit exceeded", ACCESS),
-        I(49, "Connection limit", "20 connections/IP configured", ACCESS),
+        I(44, "General frontend rate limit", "10 requests/sec configured"),
+        I(45, "API rate limit", "5 requests/sec configured"),
+        I(46, "Login rate limit", "5 requests/min configured"),
+        I(47, "Login brute-force protection", "Excessive attempts restricted"),
+        I(48, "Rate-limit response", "HTTP 429 when limit exceeded"),
+        I(49, "Connection limit", "20 connections/IP configured", SERVER),
     )),
     Section("API Security & CORS", (
-        I(50, "API authentication", "Authentication required where applicable", ACCESS),
-        I(51, "API authorization", "Role-based access enforced", ACCESS),
+        I(50, "API authentication", "Authentication required where applicable"),
+        I(51, "API authorization", "Role-based access enforced"),
         I(52, "CORS origin", "Only trusted origins allowed"),
         I(53, "CORS credentials", "No wildcard origin with credentials"),
-        I(54, "Unauthorized API request", "401 / 403 as appropriate", ACCESS),
-        I(55, "IDOR testing", "Users cannot access unauthorized records", ACCESS),
+        I(54, "Unauthorized API request", "401 / 403 as appropriate"),
+        I(55, "IDOR testing", "Users cannot access unauthorized records"),
         I(56, "SQL injection testing", "No SQL injection vulnerability"),
-        I(57, "API input validation", "Invalid input rejected safely", ACCESS),
+        I(57, "API input validation", "Invalid input rejected safely"),
     )),
     Section("Cache Security", (
         I(58, "Cache-Control", "no-store / no-cache for sensitive API responses"),
         I(59, "Pragma", "no-cache"),
         I(60, "Expires", "0"),
         I(61, "Authentication response caching", "Sensitive response not cached"),
-        I(62, "Sensitive user data caching", "Not stored in shared caches", ACCESS),
+        I(62, "Sensitive user data caching", "Not stored in shared caches"),
     )),
     Section("Access Control & IP Restriction", (
-        I(63, "Access policy file", "Correct policy included", ACCESS),
-        I(64, "Authorized IP access", "Allowed", ACCESS),
-        I(65, "Unauthorized IP access", "Denied where restriction applies", ACCESS),
+        I(63, "Access policy file", "Correct policy included", SERVER),
+        I(64, "Authorized IP access", "Allowed"),
+        I(65, "Unauthorized IP access", "Denied where restriction applies"),
         I(66, "Unknown HTTP Host", "Connection rejected"),
         I(67, "Unknown HTTPS Host", "Connection rejected"),
     )),
@@ -123,7 +122,7 @@ SECTIONS: tuple[Section, ...] = (
         I(71, "Source map exposure", "No sensitive source code exposure"),
         I(72, "Error messages", "No stack traces / internal details"),
         I(73, "Frontend API endpoint", "Correct HTTPS API endpoint"),
-        I(74, "File upload validation", "Type, size and authorization checked", ACCESS),
+        I(74, "File upload validation", "Type, size and authorization checked"),
     )),
     Section("Additional Server-Side VAPT Checks", (
         I(75, "Nginx configuration audit", "No insecure directives", SERVER),

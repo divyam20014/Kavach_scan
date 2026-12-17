@@ -123,19 +123,48 @@ class _DecisionSink:
         )
 
 
+#: hard ceiling, per scan, on requests that may skip the per-host rate limit
+MAX_UNTHROTTLED_REQUESTS = 300
+
+
 class _BudgetedTransport:
-    def __init__(self, ctx: JobContext, inner: Transport) -> None:
+    def __init__(self, ctx: JobContext, inner: Transport, *, throttle: bool = True) -> None:
         self.ctx = ctx
         self.inner = inner
+        self.throttle = throttle
 
     def send(
         self, method: str, authorized: AuthorizedTarget, options: RequestOptions | None = None
     ) -> TransportResponse:
-        self.ctx.acquire_request(authorized.target.host)
+        self.ctx.acquire_request(authorized.target.host, throttle=self.throttle)
         with self.ctx.slot():
             response = self.inner.send(method, authorized, options)
         self.ctx.incr("requests_sent")
         return response
+
+
+class _UnthrottledContext:
+    """What an `HttpService` needs from the job, without the per-host token bucket.
+
+    Only for the checklist's opt-in rate-limit and login tests. Scope checks, the request
+    budget, concurrency slots, cancellation and the kill switch all still apply.
+    """
+
+    def __init__(self, ctx: JobContext) -> None:
+        self._ctx = ctx
+        self.sleep = ctx.sleep
+        self.incr = ctx.incr
+        self.emit = ctx.emit
+
+    def requester(
+        self, transport: Transport, *, max_redirects: int | None = None
+    ) -> GuardedRequester:
+        redirects = self._ctx.policy.max_redirects if max_redirects is None else max_redirects
+        return GuardedRequester(
+            self._ctx.guard,
+            _BudgetedTransport(self._ctx, transport, throttle=False),
+            max_redirects=redirects,
+        )
 
 
 class JobContext:
@@ -173,6 +202,7 @@ class JobContext:
         self._dirty = False
         self._per_target: dict[str, int] = defaultdict(int)
         self._buckets: dict[str, _Bucket] = {}
+        self._unthrottled = 0
         self._slots = threading.BoundedSemaphore(self.policy.max_concurrency)
         self._events = repo.scan_events(self.project_id, self.scan_id)
         self._console = repo.scan_console(self.project_id, self.scan_id)
@@ -234,7 +264,10 @@ class JobContext:
             self.checkpoint()
         self.checkpoint()
 
-    def acquire_request(self, host: str) -> None:
+    def unthrottled(self) -> _UnthrottledContext:
+        return _UnthrottledContext(self)
+
+    def acquire_request(self, host: str, *, throttle: bool = True) -> None:
         """Account one request to `host`: request budget, then per-host token bucket."""
         self.checkpoint()
         with self._lock:
@@ -243,6 +276,13 @@ class JobContext:
                 raise BudgetExhausted(
                     f"request budget of {self.policy.max_requests_per_target} for {host} exhausted"
                 )
+            if not throttle:
+                self._unthrottled += 1
+                if self._unthrottled > MAX_UNTHROTTLED_REQUESTS:
+                    raise BudgetExhausted(
+                        f"limit of {MAX_UNTHROTTLED_REQUESTS} unthrottled requests reached"
+                    )
+                return
             rate = self.policy.requests_per_second
             bucket = self._buckets.setdefault(
                 host, _Bucket(rate, max(1.0, rate), max(1.0, rate), time.monotonic())

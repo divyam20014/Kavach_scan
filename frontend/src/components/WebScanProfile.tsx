@@ -1,4 +1,4 @@
-import { Alert, Badge, Group, List, NumberInput, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Title } from "@mantine/core";
+import { Alert, Badge, Group, List, NumberInput, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Textarea, Title } from "@mantine/core";
 import type { ScanParams, WebProfilePreview, WebScanProfile } from "../api/types";
 import { AdvancedOptions } from "./AdvancedOptions";
 import { humanize } from "../lib/format";
@@ -6,6 +6,21 @@ import { humanize } from "../lib/format";
 export interface WebOptions {
   checklist: boolean;
   checklist_write_methods: boolean;
+  checklist_api_urls: string;
+  checklist_private_urls: string;
+  checklist_admin_urls: string;
+  checklist_user_a_ref: string;
+  checklist_user_b_ref: string;
+  checklist_user_b_url: string;
+  checklist_api_methods: string;
+  checklist_rate_limits: boolean;
+  checklist_rate_api_url: string;
+  checklist_login_url: string;
+  checklist_login_body: string;
+  checklist_ip_access: "" | "allowed" | "denied";
+  checklist_upload_url: string;
+  checklist_upload_field: string;
+  checklist_upload_max_mb: number | "";
   respect_robots: boolean;
   tls_verify: boolean;
   check_cors: boolean;
@@ -24,6 +39,21 @@ export interface WebOptions {
 export const DEFAULT_WEB_OPTIONS: WebOptions = {
   checklist: false,
   checklist_write_methods: false,
+  checklist_api_urls: "",
+  checklist_private_urls: "",
+  checklist_admin_urls: "",
+  checklist_user_a_ref: "",
+  checklist_user_b_ref: "",
+  checklist_user_b_url: "",
+  checklist_api_methods: "",
+  checklist_rate_limits: false,
+  checklist_rate_api_url: "",
+  checklist_login_url: "",
+  checklist_login_body: "",
+  checklist_ip_access: "",
+  checklist_upload_url: "",
+  checklist_upload_field: "",
+  checklist_upload_max_mb: "",
   respect_robots: true,
   tls_verify: true,
   check_cors: true,
@@ -39,11 +69,25 @@ export const DEFAULT_WEB_OPTIONS: WebOptions = {
   auth_password_ref: "",
 };
 
+const CHECKLIST_TEXT_OPTIONS = [
+  "checklist_api_urls", "checklist_private_urls", "checklist_admin_urls", "checklist_user_a_ref",
+  "checklist_user_b_ref", "checklist_user_b_url", "checklist_api_methods",
+  "checklist_rate_api_url", "checklist_login_url", "checklist_login_body", "checklist_ip_access",
+  "checklist_upload_url", "checklist_upload_field",
+] as const;
+
 /** Start-request parameters: only values that differ from defaults are sent. */
 export function webParams(o: WebOptions): ScanParams {
   const p: ScanParams = {};
   if (o.checklist) p.checklist = true;
   if (o.checklist && o.checklist_write_methods) p.checklist_write_methods = true;
+  if (o.checklist) {
+    CHECKLIST_TEXT_OPTIONS.forEach((k) => {
+      if (o[k].trim()) p[k] = o[k].trim();
+    });
+    if (o.checklist_rate_limits) p.checklist_rate_limits = true;
+    if (o.checklist_upload_max_mb !== "") p.checklist_upload_max_mb = o.checklist_upload_max_mb;
+  }
   (["respect_robots", "tls_verify", "check_cors", "run_tls_tool"] as const).forEach((k) => {
     if (!o[k]) p[k] = false;
   });
@@ -84,6 +128,67 @@ export function WebScanOptions({ value, onChange, limits }: { value: WebOptions;
           checked={value.checklist_write_methods}
           onChange={(e) => set("checklist_write_methods", e.currentTarget.checked)}
         />
+      )}
+      {value.checklist && (
+        <details style={{ marginLeft: "var(--mantine-spacing-xl)" }}>
+          <summary><Text span size="sm" fw={500}>API and access checks (optional)</Text></summary>
+          <Stack gap="xs" mt="xs">
+            <Text size="xs" c="dimmed">
+              Only the URLs you enter here are requested, with GET and OPTIONS. They must be in the project's scope. Anything left empty shows as Pending in the checklist.
+            </Text>
+            <Textarea label="API URLs that should require a login" description="One per line. Tried with no login and with a made-up token. A URL with a query (?id=42) is also tried with invalid values." autosize minRows={2}
+              value={value.checklist_api_urls} onChange={(e) => set("checklist_api_urls", e.currentTarget.value)} placeholder="https://uat.example.com/api/orders?page=1" />
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+              <TextInput label="User A login" description="Environment variable holding one header line, e.g. Authorization: Bearer …" value={value.checklist_user_a_ref}
+                onChange={(e) => set("checklist_user_a_ref", e.currentTarget.value)} placeholder="env:VAPT_USER_A" />
+              <TextInput label="User B login" description="A second, ordinary user, in the same format" value={value.checklist_user_b_ref}
+                onChange={(e) => set("checklist_user_b_ref", e.currentTarget.value)} placeholder="env:VAPT_USER_B" />
+            </SimpleGrid>
+            <Textarea label="Records that belong to user A" description="One URL per line. User B must not be able to read them (IDOR)." autosize minRows={2}
+              value={value.checklist_private_urls} onChange={(e) => set("checklist_private_urls", e.currentTarget.value)} placeholder="https://uat.example.com/api/orders/1001" />
+            <Textarea label="URLs only user A's role may open" description="One per line, e.g. admin endpoints. User B must be refused (roles)." autosize minRows={2}
+              value={value.checklist_admin_urls} onChange={(e) => set("checklist_admin_urls", e.currentTarget.value)} placeholder="https://uat.example.com/api/admin/users" />
+            <TextInput label="A URL user B can open" description="Proves user B's login works, so that a refusal above means something." value={value.checklist_user_b_url}
+              onChange={(e) => set("checklist_user_b_url", e.currentTarget.value)} placeholder="https://uat.example.com/api/me" />
+            <Textarea label="Methods each endpoint should allow" description="One per line: methods, a space, the URL. Read with OPTIONS; PUT and DELETE are not sent." autosize minRows={2}
+              value={value.checklist_api_methods} onChange={(e) => set("checklist_api_methods", e.currentTarget.value)} placeholder="GET,POST https://uat.example.com/api/orders" />
+          </Stack>
+        </details>
+      )}
+      {value.checklist && (
+        <details style={{ marginLeft: "var(--mantine-spacing-xl)" }}>
+          <summary><Text span size="sm" fw={500}>Rate limits, login, IP and upload (optional, UAT)</Text></summary>
+          <Stack gap="xs" mt="xs">
+            <Text size="xs" c="dimmed">
+              These can affect the target. Each one runs only if you turn it on or fill it in. Use a UAT environment.
+            </Text>
+            <Switch label="Test rate limits" description="Sends up to 130 requests in short bursts, faster than the project's request rate, and stops at the first 429 or 503."
+              checked={value.checklist_rate_limits} onChange={(e) => set("checklist_rate_limits", e.currentTarget.checked)} />
+            {value.checklist_rate_limits && (
+              <TextInput label="API URL for the rate-limit test" description="A GET endpoint. The first target is used for the frontend limit." value={value.checklist_rate_api_url}
+                onChange={(e) => set("checklist_rate_api_url", e.currentTarget.value)} placeholder="https://uat.example.com/api/health" />
+            )}
+            <TextInput label="Login endpoint" description="12 sign-ins with a random wrong password. This can lock the account, so use a throwaway one." value={value.checklist_login_url}
+              onChange={(e) => set("checklist_login_url", e.currentTarget.value)} placeholder="https://uat.example.com/api/login" />
+            <TextInput label="Login request body" description="JSON or form data, with {password} where the password goes. Do not type a real password." value={value.checklist_login_body}
+              onChange={(e) => set("checklist_login_body", e.currentTarget.value)} placeholder='{"email":"throwaway@example.com","password":"{password}"}' />
+            <Select label="IP restriction" description="What should happen when this machine opens the first target?"
+              data={[
+                { value: "", label: "Do not test" },
+                { value: "allowed", label: "This machine should be allowed" },
+                { value: "denied", label: "This machine should be blocked" },
+              ]}
+              value={value.checklist_ip_access} onChange={(v) => set("checklist_ip_access", (v ?? "") as WebOptions["checklist_ip_access"])} allowDeselect={false} />
+            <TextInput label="Upload endpoint" description="Uploads a few small text files as user A, including one named .php. Files the server accepts stay there." value={value.checklist_upload_url}
+              onChange={(e) => set("checklist_upload_url", e.currentTarget.value)} placeholder="https://uat.example.com/api/files" />
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
+              <TextInput label="Upload form field" value={value.checklist_upload_field}
+                onChange={(e) => set("checklist_upload_field", e.currentTarget.value)} placeholder="file" />
+              <NumberInput label="Upload size limit (MB)" description="One file slightly over this is sent" min={0} max={25} allowDecimal={false} value={value.checklist_upload_max_mb}
+                onChange={(v) => set("checklist_upload_max_mb", typeof v === "number" ? v : "")} placeholder="5" />
+            </SimpleGrid>
+          </Stack>
+        </details>
       )}
       <AdvancedOptions>
         <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">

@@ -38,7 +38,7 @@ from app.jobs.context import JobContext, JobStop, RunResult
 from app.models.common import ScanModule, ScanState
 from app.models.project import ScanPolicy
 from app.scanners.webapp.active_checks import ActiveChecks
-from app.scanners.webapp.checklist import urlchecks
+from app.scanners.webapp.checklist import activechecks, apichecks, urlchecks
 from app.scanners.webapp.checklist.evaluate import Observations, build_checklist
 from app.scanners.webapp.checklist.probes import (
     ProbeFact,
@@ -416,6 +416,38 @@ class WebAppRunner:
         url = ctx.scan.authorized_targets[0]
         report = self.browser(url, urlchecks.browser_fetch(browser_service))
         self._add(state, urlchecks.browser_checks(url, report, authenticated=authenticated))
+
+        ctx.stage("checklist: api and access", 79)
+
+        def as_user(headers: apichecks.Headers) -> HttpService:
+            # One client per caller: no shared cookies, no cache, no redirects to carry a login.
+            return HttpService(
+                ctx, self.transport_factory(config), max_redirects=0, default_headers=headers
+            )
+
+        self._add(
+            state, apichecks.run(ctx.scan.parameters, os.environ, as_user, ctx.checkpoint)
+        )
+        burst_service = HttpService(
+            ctx.unthrottled(),
+            self.transport_factory(config),
+            max_redirects=0,
+            max_retries=0,
+            backoff_base=0.0,
+            max_retry_after=0.0,
+        )
+        self._add(
+            state,
+            activechecks.run(
+                ctx.scan.parameters,
+                os.environ,
+                origins[0] + "/",
+                as_user,
+                burst_service,
+                ctx.checkpoint,
+                ctx.sleep,
+            ),
+        )
 
     @staticmethod
     def _add(state: _RunState, outcome: tuple[list[CheckResult], list[ProbeFact]]) -> None:

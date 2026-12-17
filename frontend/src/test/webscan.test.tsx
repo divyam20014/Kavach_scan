@@ -1,5 +1,6 @@
 // Phase 05 UI: web scan profile in the start dialog, scan detail tabs, findings filter.
 import { screen, waitFor, within } from "@testing-library/react";
+import { DEFAULT_WEB_OPTIONS, webParams } from "../components/WebScanProfile";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { CoverageRow, PagesInventory, ScanDetail, ScanJob, ScopePolicyView, WebProfilePreview, WebScanSummary } from "../api/types";
@@ -162,6 +163,24 @@ describe("web scan start dialog", () => {
     expect(calls.some((c) => c.query.has("checklist_write_methods"))).toBe(false);
     await u.click(writes);
     await waitFor(() => expect(calls.some((c) => c.path.endsWith("/web-scan-profile") && c.query.get("checklist_write_methods") === "true")).toBe(true));
+  });
+
+  it("sends API and UAT checklist options only when the checklist is on", () => {
+    const filled = {
+      ...DEFAULT_WEB_OPTIONS,
+      checklist_api_urls: " https://uat.example.com/api/orders ",
+      checklist_user_a_ref: "env:VAPT_USER_A",
+      checklist_rate_limits: true,
+      checklist_upload_max_mb: 5 as const,
+    };
+    expect(webParams(filled)).toEqual({});
+    expect(webParams({ ...filled, checklist: true })).toEqual({
+      checklist: true,
+      checklist_api_urls: "https://uat.example.com/api/orders",
+      checklist_user_a_ref: "env:VAPT_USER_A",
+      checklist_rate_limits: true,
+      checklist_upload_max_mb: 5,
+    });
   });
 
   it("blocks review when the options are invalid", async () => {

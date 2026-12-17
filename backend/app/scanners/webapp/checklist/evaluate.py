@@ -405,7 +405,7 @@ def build_checklist(
     v[18] = _from_rules(results, {"WEB-COOKIE-001"}, nothing=no_cookie)
     v[19] = _from_rules(results, {"WEB-COOKIE-002"}, nothing="No session-like cookie was set on the pages scanned. If the site sets one at login, rerun with authenticated crawling.")
     v[20] = _from_rules(results, {"WEB-COOKIE-003"}, nothing=no_cookie)
-    for row in (23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34, 35, 36, 37, 38, 39, 42, 43, 66, 67, 69, 70, 71, 73, 77):
+    for row in (23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 50, 51, 54, 55, 57, 62, 64, 65, 66, 67, 69, 70, 71, 73, 74, 77):
         v[row] = _from_facts(facts, row)
     v[33] = _from_rules(results, {"WEB-INFO-004"})
 

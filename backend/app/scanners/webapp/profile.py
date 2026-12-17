@@ -15,6 +15,7 @@ from pydantic import Field
 
 from app.models.common import StrictModel
 from app.models.project import ScanPolicy
+from app.scanners.webapp.checklist import activechecks, apichecks
 from app.scanners.webapp.rules import CATALOG_VERSION, RULES, Kind
 
 PROFILE_VERSION = 1
@@ -48,6 +49,65 @@ PARAMETERS: dict[str, tuple[type, Any, str]] = {
         "Checklist only: also send POST, PUT and DELETE to a path that does not exist, to see "
         "whether they are refused",
     ),
+    "checklist_api_urls": (
+        str,
+        "",
+        "Checklist only: API URLs that should require a login, one per line",
+    ),
+    "checklist_private_urls": (
+        str,
+        "",
+        "Checklist only: URLs of records that belong to user A, one per line (IDOR test)",
+    ),
+    "checklist_admin_urls": (
+        str,
+        "",
+        "Checklist only: URLs that only user A's role may open, one per line (role test)",
+    ),
+    "checklist_user_a_ref": (
+        str,
+        "",
+        "Checklist only: env:NAME holding user A's header line, e.g. 'Authorization: Bearer ...'",
+    ),
+    "checklist_user_b_ref": (
+        str,
+        "",
+        "Checklist only: env:NAME holding user B's header line",
+    ),
+    "checklist_user_b_url": (
+        str,
+        "",
+        "Checklist only: a URL user B can open, to prove user B's login works",
+    ),
+    "checklist_api_methods": (
+        str,
+        "",
+        "Checklist only: expected methods per endpoint, one per line, e.g. 'GET,POST https://...'",
+    ),
+    "checklist_rate_limits": (
+        bool,
+        False,
+        "Checklist only: send a short burst of requests to see whether rate limits apply (UAT)",
+    ),
+    "checklist_rate_api_url": (str, "", "Checklist only: API URL for the rate-limit test"),
+    "checklist_login_url": (
+        str,
+        "",
+        "Checklist only: login endpoint to try wrong passwords against (UAT, throwaway account)",
+    ),
+    "checklist_login_body": (
+        str,
+        "",
+        "Checklist only: login request body, with {password} where the wrong password goes",
+    ),
+    "checklist_ip_access": (
+        str,
+        "",
+        "Checklist only: 'allowed' or 'denied', what should happen from this machine's IP",
+    ),
+    "checklist_upload_url": (str, "", "Checklist only: upload endpoint to test as user A (UAT)"),
+    "checklist_upload_field": (str, "", "Checklist only: form field name for the file"),
+    "checklist_upload_max_mb": (int, None, "Checklist only: the upload size limit in MB"),
     "auth_scheme": (
         str,
         "none",
@@ -87,6 +147,11 @@ CHECKLIST_LIMITATIONS = [
     "POST, PUT and DELETE are tested only when that option is turned on.",
     "In-scope scripts and the source maps they reference are downloaded. Console output and "
     "browser storage are read from the first target only, and need Playwright plus Edge or Chrome.",
+    "API and access checks request only the URLs entered for them; no endpoint or record ID is "
+    "guessed. They use GET and OPTIONS, except the login and upload tests, which POST.",
+    "The rate-limit test sends up to 130 requests faster than the project's request rate. The "
+    "login test can lock the account it names. The upload test can leave files on the server. "
+    "Each runs only when configured for the scan.",
     "A checklist row is marked Pass only when its check ran. Rows that are not automated yet, "
     "or had nothing to examine, are Pending.",
 ]
@@ -184,6 +249,12 @@ GROUPS: list[tuple[str, str, list[str], str | None]] = [
         None,
     ),
     ("write_methods", "POST / PUT / DELETE refusal test", ["WEB-METHOD-002"], None),
+    (
+        "api_access",
+        "API login, roles, IDOR, rate limits, IP and upload (only what you configure)",
+        [f"WEB-API-00{i}" for i in range(1, 10)],
+        None,
+    ),
     ("redirects", "Unsafe redirect indicators (passive)", ["WEB-REDIR-001"], None),
     ("cors", "CORS policy", ["WEB-CORS-001"], "check_cors"),
     (
@@ -315,6 +386,8 @@ def validate_parameters(params: dict[str, Any], policy: ScanPolicy) -> list[str]
     header_name = params.get("auth_header_name")
     if isinstance(header_name, str) and (not header_name or len(header_name) > 64):
         errors.append("auth_header_name must be 1-64 characters")
+    errors += apichecks.parameter_problems(params)
+    errors += activechecks.parameter_problems(params)
     return errors
 
 
@@ -326,7 +399,7 @@ def build_profile(params: dict[str, Any], policy: ScanPolicy) -> WebScanProfile:
         enabled, reason = True, ""
         if group in ALWAYS_SKIPPED:
             enabled, reason = False, ALWAYS_SKIPPED[group]
-        elif group in ("sensitive_files", "checklist_probes"):
+        elif group in ("sensitive_files", "checklist_probes", "api_access"):
             if not _bool(params, "checklist"):
                 enabled, reason = False, "Runs only in a security checklist scan"
         elif group == "write_methods":

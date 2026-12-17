@@ -1,6 +1,8 @@
-# Web Scanner Rule Catalog — `vapt-web-rules` 1.3.0
+# Web Scanner Rule Catalog — `vapt-web-rules` 1.4.0
 
-> Source of truth: `backend/app/scanners/webapp/rules.py` (`CATALOG_VERSION = "1.3.0"`). This document describes it; a change to rule semantics must bump the catalog version and this file.
+> Source of truth: `backend/app/scanners/webapp/rules.py` (`CATALOG_VERSION = "1.4.0"`). This document describes it; a change to rule semantics must bump the catalog version and this file.
+>
+> **1.4.0** added `WEB-API-001` to `WEB-API-009` for the checklist's API, access-control, rate-limit, IP and upload points (TBD-120). They run only in a checklist scan, against URLs the operator enters.
 >
 > **1.3.0** added 5 rules for the security checklist (`WEB-TLS-007`, `WEB-METHOD-002`, `WEB-HOST-001`, `WEB-JS-001`, `WEB-JS-002`; TBD-119). They run only in a checklist scan.
 >
@@ -60,6 +62,15 @@ OWASP column: OWASP Top 10:2025 category the rule *relates to* (mapping confiden
 | WEB-HOST-001 | Server answers for an unknown Host name — **checklist scans only** | probe | low / confirmed | 16 | A02 |
 | WEB-JS-001 | Provider-format credential in served JavaScript or HTML — **checklist scans only** | probe | high / probable | 798 | A02 |
 | WEB-JS-002 | Public source map containing original source — **checklist scans only** | probe | medium / confirmed | 540 | A02 |
+| WEB-API-001 | Listed API endpoint answers with no login or a made-up token — **checklist scans only** | probe | high / probable | 306 | A01 |
+| WEB-API-002 | Malformed query value causes a 5xx or internal details — **checklist scans only** | probe | medium / probable | 20 | A10 |
+| WEB-API-003 | User B receives user A's record or privileged response — **checklist scans only** | probe | high / probable | 639 | A01 |
+| WEB-API-004 | Private response without `private`/`no-store` — **checklist scans only** | probe | medium / probable | 525 | A02 |
+| WEB-API-005 | `Allow` advertises unexpected PUT/PATCH/DELETE — **checklist scans only** | probe | low / potential | 650 | A02 |
+| WEB-API-006 | No rate limit observed during a burst — **checklist scans with the rate test on** | probe | medium / probable | 770 | A02 |
+| WEB-API-007 | Repeated wrong passwords meet no limit or lockout — **checklist scans with the login test on** | probe | high / probable | 307 | A02 |
+| WEB-API-008 | Site answers an address that should be blocked — **checklist scans only** | probe | high / probable | 284 | A01 |
+| WEB-API-009 | Upload accepted without login, as `.php`, or over the size limit — **checklist scans with the upload test on** | probe | high / probable | 434 | A01 |
 | WEB-REDIR-001 | Possible open redirect: a URL-valued parameter observed in a redirect to another host (destination never requested) | passive | low / potential | 601 | A01 |
 | WEB-CORS-001 | Untrusted Origin reflected (with credentials: medium; without: low); `*` is an observation | probe | medium / confirmed | 942 | A02 |
 | WEB-CACHE-001 | Sensitive-looking response (sets cookies / password form) without `no-store`/`private` — heuristic | passive | low / potential | 525 | A02 |

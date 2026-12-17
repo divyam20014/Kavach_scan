@@ -41,6 +41,7 @@ The scan detail page shows live progress, a stage timeline, counters, and warnin
 - Send an active exploit payload (SQLi, XSS, or otherwise) — passive indicators only (TBD-049).
 - Probe for sensitive files by guessing paths, unless you turn on the security inspection checklist for that scan, which requests a fixed list of paths (TBD-050, TBD-118).
 - Send `POST`, `PUT` or `DELETE` in a checklist scan unless you also turn on **Also test POST, PUT and DELETE**; even then only with an empty body to a random path that does not exist (TBD-119).
+- Send requests faster than the project's rate limit, try passwords against a login, or upload files, unless you configure that specific test in a checklist scan. Run those against UAT (TBD-120).
 - Perform a mutating/destructive API write, even when a check is "enabled" — schema inventory only (Module 7.5).
 - Use stealth/SYN scanning, OS fingerprinting, or vulnerability-script port scanning — the built-in port scanner is TCP-connect only, pure Python, no external tool.
 - Follow a redirect out of scope, or resolve a target to a private/metadata IP without your explicit internal-target override.
