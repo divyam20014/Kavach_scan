@@ -7,7 +7,9 @@ import { useCancelScan, useRetryScan, useScanConsole, useScanDetail, useScanEven
 import type { ScanDetail, ScanJob } from "../api/types";
 import { PageHeader } from "../components/PageHeader";
 import { ErrorAlert, QueryState } from "../components/QueryState";
+import { scanLabel } from "../components/RecordLabels";
 import { ScanStateLabel } from "../components/StatusLabel";
+import { TechnicalDetails } from "../components/TechnicalDetails";
 import { formatDateTime, humanize } from "../lib/format";
 import { ChecklistTab } from "./ChecklistTab";
 import { CodeGuardReportTab } from "./CodeGuardReport";
@@ -78,12 +80,12 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
   return (
     <>
       <PageHeader
-        title={`Job ${scan.scan_id.slice(4, 12)}`}
-        description={`${humanize(scan.module)} · queued ${formatDateTime(scan.queued_at)}`}
+        title={scanLabel(scan)}
+        description={`Queued ${formatDateTime(scan.queued_at)}`}
         crumbs={[
           { label: "Dashboard", to: "/" },
           { label: "Scans", to: "/scans" },
-          { label: scan.scan_id.slice(0, 12) + "…" },
+          { label: scanLabel(scan) },
         ]}
         actions={
           <>
@@ -201,7 +203,18 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
             <Stack gap={4}>
               {scan.authorized_targets.map((t) => <Code key={t}>{t}</Code>)}
             </Stack>
-            <Text size="xs" c="dimmed" mt="sm">Scope hash {scan.scope_hash?.slice(0, 16)}… · correlation {scan.correlation_id}</Text>
+            <div style={{ marginTop: 12 }}>
+              <TechnicalDetails>
+                <Stack gap={4}>
+                  <Text size="xs">Scan id <Code>{scan.scan_id}</Code></Text>
+                  {scan.scope_hash && <Text size="xs">Scope hash <Code>{scan.scope_hash.slice(0, 16)}…</Code></Text>}
+                  {scan.correlation_id && <Text size="xs">Correlation id <Code>{scan.correlation_id}</Code></Text>}
+                  {scan.output_refs.length > 0 && (
+                    <Text size="xs">Output files {scan.output_refs.map((o) => <Code key={o} mr={4}>{o}</Code>)}</Text>
+                  )}
+                </Stack>
+              </TechnicalDetails>
+            </div>
           </Card>
           <Card withBorder component="section" aria-labelledby="counters-h">
             <Title order={2} size="h4" id="counters-h" mb="sm">Counters</Title>
@@ -218,9 +231,6 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
                   ))}
                 </Table.Tbody>
               </Table>
-            )}
-            {scan.output_refs.length > 0 && (
-              <Text size="sm" mt="sm">Outputs: {scan.output_refs.map((o) => <Code key={o} mr={4}>{o}</Code>)}</Text>
             )}
           </Card>
         </SimpleGrid>

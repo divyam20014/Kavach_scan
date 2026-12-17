@@ -100,9 +100,9 @@ describe("project wizard validation", () => {
     await fillAuthorizationStep(u);
     await u.type(await screen.findByRole("textbox", { name: /in-scope targets/i }), "https://u:p@x.com");
     await u.click(screen.getByRole("button", { name: "Next" }));
-    expect(await screen.findByText(/Preview the scope/)).toBeInTheDocument();
-    await u.click(screen.getByRole("button", { name: "Preview scope" }));
+    expect(await screen.findByText(/Fix the scope problems shown below/)).toBeInTheDocument();
     expect(await screen.findByText(/embedded credentials are rejected/)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /Allowed modules/ })).not.toBeInTheDocument();
     expect(screen.getByText(/1 problem/)).toBeInTheDocument();
   });
 });
@@ -277,12 +277,11 @@ describe("project wizard submission", { timeout: 40_000 }, () => {
     await screen.findByText(/stored authorization is kept/);
     await u.click(screen.getByRole("button", { name: "Next" }));
     await u.type(await screen.findByRole("textbox", { name: /in-scope targets/i }), "{Enter}api.example.com");
-    await u.click(screen.getByRole("button", { name: "Next" }));
-    expect(await screen.findByText(/Preview the scope and fix any errors/)).toBeInTheDocument();
-    await u.click(screen.getByRole("button", { name: "Preview scope" }));
-    await screen.findByText("✓ Scope is valid");
+    expect(calls.some((c) => c.path === "/api/scope/preview")).toBe(false);
+    // Next validates the changed scope itself: no separate Preview click.
     await u.click(screen.getByRole("button", { name: "Next" }));
     await screen.findByRole("heading", { name: /Allowed modules/ });
+    expect(calls.filter((c) => c.path === "/api/scope/preview")).toHaveLength(1);
     await u.click(screen.getByRole("button", { name: "Next" }));
     await u.click(await screen.findByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));

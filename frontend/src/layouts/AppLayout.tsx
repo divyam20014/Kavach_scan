@@ -28,7 +28,6 @@ const ICONS: Record<string, ReactNode> = {
   audit: <Icon path={<><circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.6" /><path d="M12 7v5l3 2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></>} />,
   settings: <Icon path={<><circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.6" /><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.1 1.3M17.7 15.2l2.1 1.3M4.2 16.5l2.1-1.3M17.7 8.8l2.1-1.3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></>} />,
   help: <Icon path={<><circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.6" /><path d="M9.5 9.3a2.5 2.5 0 1 1 3.9 2.1c-.9.6-1.4 1-1.4 2.1M12 17v.1" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></>} />,
-  rules: <Icon path={<path d="M5 4h14M5 12h14M5 20h14M9 2v4M15 10v4M8 18v4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />} />,
   repo: <Icon path={<path d="M8 6 3 12l5 6M16 6l5 6-5 6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" fill="none" />} />,
 };
 
@@ -77,7 +76,6 @@ const NAV_SECTIONS: NavSection[] = [
   {
     label: "Configure",
     items: [
-      { to: "/codeguard/rules", label: "CodeGuard rules", icon: "rules", preload: "CodeGuardRulesPage" },
       { to: "/integrations", label: "Integrations & CVE data", icon: "integrations", preload: "IntegrationsPage" },
     ],
   },
@@ -85,7 +83,7 @@ const NAV_SECTIONS: NavSection[] = [
     label: "Administer",
     items: [
       { to: "/audit", label: "Audit log", icon: "audit", preload: "AuditPage" },
-      { to: "/settings", label: "Settings & storage", icon: "settings", preload: "SettingsPage" },
+      { to: "/settings", label: "Settings & storage", icon: "settings", preload: "SettingsPage", end: true, match: (p) => p === "/settings" || p.startsWith("/codeguard/rules") },
       { to: "/help", label: "Help & limitations", icon: "help", preload: "HelpPage" },
     ],
   },

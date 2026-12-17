@@ -71,7 +71,7 @@ describe("Dashboard", () => {
     });
     renderAt("/");
     expect(await screen.findByRole("heading", { name: "No projects yet" })).toBeInTheDocument();
-    for (const id of ["kpi-projects", "kpi-scans", "kpi-critical-high", "kpi-findings", "kpi-assets"]) {
+    for (const id of ["kpi-projects", "kpi-critical-high", "kpi-findings", "kpi-active-scans"]) {
       expect(screen.getByTestId(id).textContent).toMatch(/0/);
     }
     expect(await screen.findByText("No scans have been run yet.", { exact: false })).toBeInTheDocument();
@@ -85,8 +85,11 @@ describe("Dashboard", () => {
     });
     renderAt("/");
     expect(await screen.findByTestId("kpi-projects")).toHaveTextContent("3");
-    expect(screen.getByTestId("kpi-scans")).toHaveTextContent("10");
-    expect(screen.getByTestId("kpi-failed-scans")).toHaveTextContent("2");
+    expect(screen.getByTestId("kpi-findings")).toHaveTextContent("5");
+    expect(screen.getByTestId("kpi-active-scans")).toHaveTextContent("1");
+    for (const gone of ["kpi-scans", "kpi-failed-scans", "kpi-confirmed", "kpi-retest", "kpi-assets"]) {
+      expect(screen.queryByTestId(gone)).not.toBeInTheDocument();
+    }
     // critical (1) + high (2) = 3, computed from the same by_severity data already shown
     // in the severity table below -- never a separate, independently-fabricated number.
     const criticalHigh = screen.getByTestId("kpi-critical-high");
@@ -102,8 +105,7 @@ describe("Dashboard", () => {
     });
     renderAt("/");
     const card = await screen.findByRole("region", { name: "Recent scans" });
-    expect(await within(card).findByText("Web app")).toBeInTheDocument();
-    const scanLink = within(card).getByRole("link", { name: /scn_1{8}/ });
+    const scanLink = await within(card).findByRole("link", { name: "Web scan · app.example.com" });
     expect(scanLink).toHaveAttribute("href", `/projects/${PID}/scans/scn_${"1".repeat(32)}`);
     expect(within(card).getByRole("link", { name: "All scans" })).toHaveAttribute("href", "/scans");
   });

@@ -6,6 +6,7 @@ import { ApiError } from "../api/client";
 import { useAudit, useBackupPreview, useBackupRestore, useStorageDiagnostics, useVersion } from "../api/hooks";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, QueryState } from "../components/QueryState";
+import { ProjectLink } from "../components/RecordLabels";
 import { NotConfiguredLabel } from "../components/StatusLabel";
 import { formatBytes, formatDateTime, humanize } from "../lib/format";
 
@@ -53,9 +54,7 @@ export function AuditPage() {
                           <Table.Td>{humanize(e.outcome)}</Table.Td>
                           <Table.Td>
                             {e.project_id ? (
-                              <Anchor component={Link} to={`/projects/${e.project_id}`} size="sm">
-                                {e.project_id.slice(0, 12)}…
-                              </Anchor>
+                              <ProjectLink id={e.project_id} />
                             ) : (
                               "—"
                             )}
@@ -173,6 +172,18 @@ export function SettingsPage() {
           </Text>
           <Anchor component={Link} to="/integrations">
             Open Integrations &amp; CVE catalog
+          </Anchor>
+        </Card>
+
+        <Card withBorder component="section" aria-labelledby="rules-h">
+          <Title order={2} size="h4" id="rules-h" mb="sm">
+            CodeGuard rules
+          </Title>
+          <Text size="sm" c="dimmed" mb="sm">
+            Browse the detection rules, test one against a snippet, and manage your own custom rules.
+          </Text>
+          <Anchor component={Link} to="/codeguard/rules">
+            Open CodeGuard rules
           </Anchor>
         </Card>
 

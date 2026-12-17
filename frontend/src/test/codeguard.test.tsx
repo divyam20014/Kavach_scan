@@ -5,7 +5,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { CodeGuardCatalog, CodeGuardEvidence, CodeGuardSummary, FindingListItem, ScanJob } from "../api/types";
-import { emptyPage, emptySummary, mockApi, PID, renderAt, VERSION } from "./utils";
+import { emptyPage, emptySummary, mockApi, overview, PID, renderAt, VERSION } from "./utils";
 
 const SID = "scn_" + "c".repeat(32);
 
@@ -79,7 +79,7 @@ describe("CodeGuard overview", () => {
       [`POST /api/projects/${PID}/scans`]: { status: 202, body: queued },
       [`GET /api/projects/${PID}/scans/${SID}`]: { body: { scan: queued, active: true, terminal: false, elapsed_seconds: null } },
     });
-    renderAt("/codeguard");
+    renderAt("/codeguard?new=scan");
     const u = userEvent.setup();
     await u.click(await screen.findByRole("button", { name: "Start scan" }));
     expect(await screen.findByText("Name is required")).toBeInTheDocument();
@@ -114,6 +114,33 @@ describe("CodeGuard overview", () => {
   });
 });
 
+describe("CodeGuard rescans", () => {
+  it("offers an existing project first and starts the scan inside it, reusing its last options", async () => {
+    const queued = scan({ state: "queued" });
+    const { calls } = mockApi({
+      ...base,
+      "GET /api/codeguard/engines": { body: catalog },
+      "GET /api/projects": { body: { ...emptyPage(), total: 1, items: [overview({ name: "Shop backend", repository_path: "/srv/shop", scan_policy: { ...overview().project.scan_policy, allowed_modules: ["codeguard"] } })] } },
+      "GET /api/scans": { body: { ...emptyPage(), total: 1, items: [scan({ parameters: { engines: ["taint"], exclude_paths: ["docs/"] } })] } },
+      [`POST /api/projects/${PID}/scans`]: { status: 202, body: queued },
+      [`GET /api/projects/${PID}/scans/${SID}`]: { body: { scan: queued, active: true, terminal: false, elapsed_seconds: null } },
+    });
+    renderAt("/codeguard?new=scan");
+    const u = userEvent.setup();
+    expect(await screen.findByText("/srv/shop", { exact: false })).toBeInTheDocument();
+    const start = screen.getByRole("button", { name: "Start scan" });
+    expect(start).toBeDisabled();
+    await u.click(screen.getByRole("checkbox", { name: /I confirm I am authorized/ }));
+    await waitFor(() => expect(start).toBeEnabled());
+    await u.click(start);
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    expect(calls.filter((c) => c.method === "POST").map((c) => c.path)).toEqual([`/api/projects/${PID}/scans`]);
+    expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({
+      module: "codeguard", confirmed: true, parameters: { engines: ["taint", "secrets"], exclude_paths: ["docs/"] },
+    });
+  });
+});
+
 describe("CodeGuard repository sources", () => {
   const fillAuth = async (u: ReturnType<typeof userEvent.setup>) => {
     await u.type(screen.getByLabelText(/^Name/), "Repo");
@@ -134,7 +161,7 @@ describe("CodeGuard repository sources", () => {
   it("sends the chosen branch, tag or commit with a URL clone and rejects an unsafe ref", async () => {
     const queued = scan({ state: "queued" });
     const { calls } = mockApi({ ...handlers(queued), [`POST /api/projects/${PID}/scans`]: { status: 202, body: queued } });
-    renderAt("/codeguard");
+    renderAt("/codeguard?new=scan");
     const u = userEvent.setup();
     await u.click(await screen.findByText("Clone from a URL (https)"));
     await u.type(screen.getByLabelText(/^Repository URL/), "https://example.test/acme/app.git");
@@ -161,7 +188,7 @@ describe("CodeGuard repository sources", () => {
       [`POST /api/projects/${PID}/sources`]: { status: 201, body: { upload_id: UPLOAD, project_id: PID, filename: "r.zip", sha256: "0".repeat(64), size_bytes: 3, file_count: 1, extracted_bytes: 3, skipped_count: 0, skipped: [], created_at: "" } },
       [`POST /api/projects/${PID}/scans`]: { status: 202, body: queued },
     });
-    renderAt("/codeguard");
+    renderAt("/codeguard?new=scan");
     const u = userEvent.setup({ applyAccept: false });
     await u.click(await screen.findByText("Upload an archive"));
     await fillAuth(u);

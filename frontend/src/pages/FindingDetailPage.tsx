@@ -1,4 +1,4 @@
-import { Alert, Anchor, Badge, Button, Card, Code, Group, List, Modal, Select, SimpleGrid, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Code, Group, List, Modal, Select, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -164,7 +164,8 @@ function FindingDetailBody({
   };
 
   return (
-    <Stack gap="md">
+    <div className="kv-finding-grid">
+    <Stack gap="md" className="kv-finding-main">
       <Card withBorder>
         <Group justify="space-between" align="flex-start" mb="sm">
           <div>
@@ -224,47 +225,12 @@ function FindingDetailBody({
         {f.remediation ? (
           <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>{f.remediation}</Text>
         ) : (
-          <Text size="sm" c="dimmed">No remediation guidance is recorded yet — add it under Analyst triage below; it appears in reports.</Text>
+          <Text size="sm" c="dimmed">No remediation guidance is recorded yet — add it under Analyst triage; it appears in reports.</Text>
         )}
         {f.business_impact && (
           <Text size="sm" mt="xs"><b>Business impact:</b> {f.business_impact}</Text>
         )}
       </Card>
-
-      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
-        <Card withBorder component="section" aria-labelledby="triage-h">
-          <Title order={3} size="h5" id="triage-h" mb="sm">Analyst triage</Title>
-          <Stack gap="sm">
-            <Select label="Status" data={STATUSES.map((s) => ({ value: s, label: humanize(s) }))}
-                   value={status} onChange={(v) => setStatus((v as AnalystStatus) ?? status)} />
-            <Select label="Business priority" data={PRIORITIES.map((p) => ({ value: p, label: p.toUpperCase() }))}
-                   value={priority || null} onChange={(v) => setPriority((v as BusinessPriority) ?? "")} clearable />
-            <Textarea label="Business impact" value={impact} onChange={(e) => setImpact(e.currentTarget.value)} autosize minRows={2} />
-            <Textarea label="Remediation" value={remediation} onChange={(e) => setRemediation(e.currentTarget.value)} autosize minRows={2} />
-            <Button onClick={saveTriage} loading={update.isPending} w="fit-content">Save triage</Button>
-            <Text size="xs" c="dimmed">
-              Scanner-reported severity, confidence, CWE, and evidence are never changed here — only analyst-owned fields.
-            </Text>
-          </Stack>
-        </Card>
-
-        <Card withBorder component="section" aria-labelledby="risk-h">
-          <Title order={3} size="h5" id="risk-h" mb="sm">Risk score breakdown</Title>
-          <Text size="xs" c="dimmed" mb="sm">Internal prioritization only — not CVSS, never fabricated.</Text>
-          <Table>
-            <Table.Tbody>
-              <Table.Tr><Table.Td>Severity × confidence</Table.Td><Table.Td>{detail.risk.severity_after_confidence as number}</Table.Td></Table.Tr>
-              <Table.Tr><Table.Td>Asset criticality bonus</Table.Td><Table.Td>{detail.risk.asset_criticality_bonus as number}</Table.Td></Table.Tr>
-              <Table.Tr><Table.Td>Exposure bonus</Table.Td><Table.Td>{detail.risk.exposure_bonus as number}</Table.Td></Table.Tr>
-              <Table.Tr><Table.Td>Verification bonus</Table.Td><Table.Td>{detail.risk.verification_bonus as number}</Table.Td></Table.Tr>
-              <Table.Tr><Table.Td><b>Score</b></Table.Td><Table.Td><b>{detail.risk.score as number} / 100 ({humanize(detail.risk.tier as string)})</b></Table.Td></Table.Tr>
-            </Table.Tbody>
-          </Table>
-          {detail.risk.capped_for_needs_review as boolean && (
-            <Text size="xs" c="dimmed" mt="xs">Capped at "high": confidence is needs_review, so this can never show as critical.</Text>
-          )}
-        </Card>
-      </SimpleGrid>
 
       <Card withBorder component="section" aria-labelledby="provenance-h">
         <Title order={3} size="h5" id="provenance-h" mb="sm">Source provenance</Title>
@@ -361,5 +327,40 @@ function FindingDetailBody({
         </Stack>
       </Modal>
     </Stack>
+    <Stack gap="md" component="aside" className="kv-finding-side">
+      <Card withBorder component="section" aria-labelledby="triage-h">
+        <Title order={3} size="h5" id="triage-h" mb="sm">Analyst triage</Title>
+        <Stack gap="sm">
+          <Select label="Status" data={STATUSES.map((s) => ({ value: s, label: humanize(s) }))}
+                 value={status} onChange={(v) => setStatus((v as AnalystStatus) ?? status)} />
+          <Select label="Business priority" data={PRIORITIES.map((p) => ({ value: p, label: p.toUpperCase() }))}
+                 value={priority || null} onChange={(v) => setPriority((v as BusinessPriority) ?? "")} clearable />
+          <Textarea label="Business impact" value={impact} onChange={(e) => setImpact(e.currentTarget.value)} autosize minRows={2} maxRows={8} />
+          <Textarea label="Remediation" value={remediation} onChange={(e) => setRemediation(e.currentTarget.value)} autosize minRows={2} maxRows={8} />
+          <Button onClick={saveTriage} loading={update.isPending} w="fit-content">Save triage</Button>
+          <Text size="xs" c="dimmed">
+            Scanner-reported severity, confidence, CWE, and evidence are never changed here — only analyst-owned fields.
+          </Text>
+        </Stack>
+      </Card>
+
+      <Card withBorder component="section" aria-labelledby="risk-h">
+        <Title order={3} size="h5" id="risk-h" mb="sm">Risk score breakdown</Title>
+        <Text size="xs" c="dimmed" mb="sm">Internal prioritization only — not CVSS, never fabricated.</Text>
+        <Table>
+          <Table.Tbody>
+            <Table.Tr><Table.Td>Severity × confidence</Table.Td><Table.Td>{detail.risk.severity_after_confidence as number}</Table.Td></Table.Tr>
+            <Table.Tr><Table.Td>Asset criticality bonus</Table.Td><Table.Td>{detail.risk.asset_criticality_bonus as number}</Table.Td></Table.Tr>
+            <Table.Tr><Table.Td>Exposure bonus</Table.Td><Table.Td>{detail.risk.exposure_bonus as number}</Table.Td></Table.Tr>
+            <Table.Tr><Table.Td>Verification bonus</Table.Td><Table.Td>{detail.risk.verification_bonus as number}</Table.Td></Table.Tr>
+            <Table.Tr><Table.Td><b>Score</b></Table.Td><Table.Td><b>{detail.risk.score as number} / 100 ({humanize(detail.risk.tier as string)})</b></Table.Td></Table.Tr>
+          </Table.Tbody>
+        </Table>
+        {detail.risk.capped_for_needs_review as boolean && (
+          <Text size="xs" c="dimmed" mt="xs">Capped at "high": confidence is needs_review, so this can never show as critical.</Text>
+        )}
+      </Card>
+    </Stack>
+    </div>
   );
 }

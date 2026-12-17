@@ -1,13 +1,14 @@
-import { Alert, Anchor, Badge, Button, Card, Checkbox, FileInput, Group, SegmentedControl, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Checkbox, Drawer, FileInput, Group, SegmentedControl, Select, Stack, Table, Text, Textarea, TextInput, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { useCodeGuardCatalog, useCreateAndStartCodeGuardScan, useRecords } from "../api/hooks";
-import type { RepoScanProjectCreate, ScanJob, StartScanRequest } from "../api/types";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useCodeGuardCatalog, useCreateAndStartCodeGuardScan, useProjects, useRecords, useStartScan } from "../api/hooks";
+import type { ProjectOverview, RepoScanProjectCreate, ScanJob, StartScanRequest } from "../api/types";
 import { PageHeader } from "../components/PageHeader";
+import { ProjectLink } from "../components/RecordLabels";
 import { EmptyState, ErrorAlert, QueryState } from "../components/QueryState";
 import { ScanStateLabel } from "../components/StatusLabel";
-import { isoToLocalInput, localInputToIso } from "../lib/format";
+import { formatDateTime, isoToLocalInput, localInputToIso } from "../lib/format";
 
 const plusDays = (d: Date, days: number) => new Date(d.getTime() + days * 86_400_000);
 
@@ -23,16 +24,17 @@ function RecentScans() {
           <Card component="section" aria-labelledby="cg-recent-h">
             <Title order={2} size="h4" id="cg-recent-h" mb="sm">Recent CodeGuard scans</Title>
             {cg.length === 0 ? (
-              <EmptyState title="No CodeGuard scans yet">Start one below.</EmptyState>
+              <EmptyState title="No CodeGuard scans yet">Choose New scan to analyse a repository.</EmptyState>
             ) : (
               <Table aria-label="Recent CodeGuard scans">
                 <Table.Thead>
-                  <Table.Tr><Table.Th>Started</Table.Th><Table.Th>State</Table.Th><Table.Th>Stage</Table.Th><Table.Th>Warnings</Table.Th><Table.Th>Security intelligence</Table.Th></Table.Tr>
+                  <Table.Tr><Table.Th>Started</Table.Th><Table.Th>Project</Table.Th><Table.Th>State</Table.Th><Table.Th>Stage</Table.Th><Table.Th>Warnings</Table.Th><Table.Th>Security intelligence</Table.Th></Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
                   {cg.slice(0, 8).map((s) => (
                     <Table.Tr key={s.scan_id}>
-                      <Table.Td><Anchor component={Link} to={`/projects/${s.project_id}/scans/${s.scan_id}`}>{s.queued_at ?? s.created_at}</Anchor></Table.Td>
+                      <Table.Td><Anchor component={Link} to={`/projects/${s.project_id}/scans/${s.scan_id}`}>{formatDateTime(s.queued_at ?? s.created_at)}</Anchor></Table.Td>
+                      <Table.Td><ProjectLink id={s.project_id} /></Table.Td>
                       <Table.Td><ScanStateLabel state={s.state} /></Table.Td>
                       <Table.Td>{s.progress.stage || "—"}</Table.Td>
                       <Table.Td>{s.warnings.length + s.errors.length}</Table.Td>
@@ -46,6 +48,102 @@ function RecentScans() {
         );
       }}
     </QueryState>
+  );
+}
+
+type Engine = { name: string; description: string };
+
+function EnginePicker({ engines, selected, onChange, error }: { engines: Engine[]; selected: string[]; onChange: (v: string[]) => void; error?: string }) {
+  const all = selected.length === engines.length;
+  return (
+    <div>
+      <Text size="sm" fw={500} mb={4}>Security engines</Text>
+      <details>
+        <summary style={{ cursor: "pointer" }}>
+          <Text span size="sm">{all ? `All engines (${engines.length})` : `${selected.length} of ${engines.length} engines`} · Customize</Text>
+        </summary>
+        <Stack gap={6} mt="xs" role="group" aria-label="Security engines">
+          {engines.map((en) => (
+            <Checkbox key={en.name} label={en.name.replace("_", " ")} description={en.description}
+              checked={selected.includes(en.name)}
+              onChange={(x) => onChange(x.currentTarget.checked ? [...selected, en.name] : selected.filter((e) => e !== en.name))} />
+          ))}
+        </Stack>
+      </details>
+      {error && <Text size="xs" c="red" mt={4}>{error}</Text>}
+    </div>
+  );
+}
+
+/** Scan a project that already exists, so the new run joins its history and can be compared
+ * with, or baselined against, the earlier ones. */
+function ExistingProjectForm({ engines, projects }: { engines: Engine[]; projects: ProjectOverview[] }) {
+  const [projectId, setProjectId] = useState(projects[0]?.project.project_id ?? "");
+  const [selected, setSelected] = useState(() => engines.map((e) => e.name));
+  const [attest, setAttest] = useState(false);
+  const scans = useRecords<ScanJob>("scans", { project_id: projectId, limit: 200 });
+  const start = useStartScan(projectId);
+  const navigate = useNavigate();
+  const project = projects.find((o) => o.project.project_id === projectId)?.project;
+  const previous = (scans.data?.items ?? [])
+    .filter((s) => s.module === "codeguard")
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+  const uploadId = previous?.parameters.upload_id;
+  const hasSource = Boolean(project?.repository_path || project?.repository_url || uploadId);
+
+  const submit = () =>
+    start.mutate(
+      {
+        module: "codeguard",
+        targets: ["codeguard"],
+        parameters: { ...(previous?.parameters ?? {}), engines: selected },
+        confirmed: true,
+      },
+      {
+        onSuccess: (s) => {
+          notifications.show({ color: "green", message: "CodeGuard scan started" });
+          navigate(`/projects/${s.project_id}/scans/${s.scan_id}`);
+        },
+      },
+    );
+
+  return (
+    <Stack gap="md">
+      <Select label="Project" searchable allowDeselect={false} value={projectId}
+        onChange={(v) => { if (v) { setProjectId(v); start.reset(); } }}
+        data={projects.map((o) => ({ value: o.project.project_id, label: o.project.name }))} />
+      {project && (
+        <Text size="sm" c="dimmed">
+          {project.repository_url || project.repository_path || (uploadId ? "Uses the archive uploaded for this project's last scan." : "This project has no repository source yet. Create a new project instead.")}
+          {previous ? " Exclusions and other options are taken from its last CodeGuard scan." : ""}
+        </Text>
+      )}
+      <EnginePicker engines={engines} selected={selected} onChange={setSelected} />
+      <Checkbox label="I confirm I am authorized to scan this project's source code and want to start the scan." checked={attest}
+        onChange={(x) => setAttest(x.currentTarget.checked)} />
+      {start.isError && <ErrorAlert error={start.error} title="The scan was not started" />}
+      <Group justify="flex-end">
+        <Button loading={start.isPending} disabled={!attest || !hasSource || selected.length === 0 || scans.isPending} onClick={submit}>Start scan</Button>
+      </Group>
+    </Stack>
+  );
+}
+
+function NewScanDrawer({ opened, onClose, engines }: { opened: boolean; onClose: () => void; engines: Engine[] }) {
+  const projects = useProjects({ status: "active", limit: 200 });
+  const candidates = (projects.data?.items ?? []).filter((o) => o.project.scan_policy?.allowed_modules?.includes("codeguard"));
+  const [mode, setMode] = useState<"existing" | "new" | null>(null);
+  const effective = candidates.length === 0 ? "new" : (mode ?? "existing");
+  return (
+    <Drawer opened={opened} onClose={onClose} position="right" size="xl" title="New CodeGuard scan" keepMounted={false}>
+      <Stack gap="md">
+        {candidates.length > 0 && (
+          <SegmentedControl value={effective} onChange={(x) => setMode(x as "existing" | "new")}
+            data={[{ label: "Scan an existing project", value: "existing" }, { label: "New project", value: "new" }]} />
+        )}
+        {effective === "existing" ? <ExistingProjectForm engines={engines} projects={candidates} /> : <NewScanForm engines={engines} />}
+      </Stack>
+    </Drawer>
   );
 }
 
@@ -79,14 +177,12 @@ function initial(allEngines: string[]): FormValues {
   };
 }
 
-function NewScanForm({ engines }: { engines: { name: string; description: string }[] }) {
+function NewScanForm({ engines }: { engines: Engine[] }) {
   const [v, setV] = useState<FormValues>(() => initial(engines.map((e) => e.name)));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const create = useCreateAndStartCodeGuardScan();
   const navigate = useNavigate();
   const set = <K extends keyof FormValues>(k: K, val: FormValues[K]) => setV({ ...v, [k]: val });
-
-  const toggleEngine = (name: string, on: boolean) => set("engines", on ? [...v.engines, name] : v.engines.filter((e) => e !== name));
 
   const submit = () => {
     const e: Record<string, string> = {};
@@ -136,8 +232,6 @@ function NewScanForm({ engines }: { engines: { name: string; description: string
   };
 
   return (
-    <Card component="section" aria-labelledby="cg-new-h" maw={760}>
-      <Title order={2} size="h4" id="cg-new-h" mb="sm">New CodeGuard scan</Title>
       <Stack gap="md">
         <TextInput label="Name" required value={v.name} error={errors.name} onChange={(x) => set("name", x.currentTarget.value)} />
         <div>
@@ -165,16 +259,7 @@ function NewScanForm({ engines }: { engines: { name: string; description: string
             )}
           </Stack>
         </div>
-        <div>
-          <Text size="sm" fw={500} mb={4}>Security engines</Text>
-          <Stack gap={6} role="group" aria-label="Security engines">
-            {engines.map((en) => (
-              <Checkbox key={en.name} label={en.name.replace("_", " ")} description={en.description}
-                checked={v.engines.includes(en.name)} onChange={(x) => toggleEngine(en.name, x.currentTarget.checked)} />
-            ))}
-            {errors.engines && <Text size="xs" c="red">{errors.engines}</Text>}
-          </Stack>
-        </div>
+        <EnginePicker engines={engines} selected={v.engines} onChange={(x) => set("engines", x)} error={errors.engines} />
         <Textarea label="Exclusions (one glob or path prefix per line)" description="Matching files are skipped and listed as excluded in the coverage report."
           placeholder={"tests/*\ndocs/"} autosize minRows={2} value={v.exclusions} onChange={(x) => set("exclusions", x.currentTarget.value)} />
         <Checkbox label="Analyse git history when the repository has one" description="URL clones are shallow, so only the fetched commits are analysed."
@@ -203,26 +288,37 @@ function NewScanForm({ engines }: { engines: { name: string; description: string
           <Button loading={create.isPending} onClick={submit}>Start scan</Button>
         </Group>
       </Stack>
-    </Card>
   );
 }
 
 export function CodeGuardPage() {
   const catalog = useCodeGuardCatalog();
+  const [params, setParams] = useSearchParams();
+  const setOpen = (open: boolean) => {
+    const next = new URLSearchParams(params);
+    if (open) next.set("new", "scan");
+    else next.delete("new");
+    setParams(next, { replace: true });
+  };
   return (
     <>
       <PageHeader
         title="Kavach CodeGuard"
         description="Proprietary static analysis: source-to-sink taint, authentication and authorization analysis, API inventory, secrets, configuration and git history."
         crumbs={[{ label: "CodeGuard" }]}
-        actions={<Button component={Link} to="/codeguard/rules" variant="light">Security rules &amp; test lab</Button>}
+        actions={
+          <Group gap="sm">
+            <Button component={Link} to="/codeguard/rules" variant="default">Security rules &amp; test lab</Button>
+            <Button onClick={() => setOpen(true)}>New scan</Button>
+          </Group>
+        }
       />
       <Stack gap="lg">
         <RecentScans />
         <QueryState query={catalog} loadingLabel="Loading engines…">
           {(c) => (
             <>
-              <NewScanForm engines={c.engines} />
+              <NewScanDrawer opened={params.get("new") === "scan"} onClose={() => setOpen(false)} engines={c.engines} />
               <Card component="section" aria-labelledby="cg-lim-h">
                 <Group justify="space-between" mb="xs">
                   <Title order={2} size="h4" id="cg-lim-h">Analysis limitations</Title>

@@ -110,7 +110,7 @@ describe("Findings workbench page", () => {
     expect(call.query.get("project_id")).toBe(PID);
     expect(call.query.getAll("severity")).toEqual(["high"]);
     expect(call.query.getAll("module")).toEqual(["web_app"]);
-    expect(screen.getByText(/Project id:/)).toBeInTheDocument();
+    expect(screen.getByText(/Project:/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Clear filters" })).toHaveAttribute("href", "/findings");
   });
 

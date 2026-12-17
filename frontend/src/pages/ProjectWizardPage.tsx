@@ -261,7 +261,7 @@ const STEPS = ["Project", "Authorization", "Scope", "Modules & limits", "Review"
 const STEP_HELP: { blurb: string; tips: string[] }[] = [
   { blurb: "Who this engagement is for.", tips: ["Use the client's name as it appears in the contract.", "Labels make projects easy to filter later (e.g. q4, external)."] },
   { blurb: "Written permission to test, and the dates it covers.", tips: ["Scans are refused outside the window you enter here.", "Quote the ticket or contract number in Reference."] },
-  { blurb: "Exactly which hosts, ports and paths may be touched.", tips: ["One target per line: hostnames, wildcards or CIDR ranges.", "Exclusions always win over inclusions.", "Run the check once; it must come back clean to continue."] },
+  { blurb: "Exactly which hosts, ports and paths may be touched.", tips: ["One target per line: hostnames, wildcards or CIDR ranges.", "Exclusions always win over inclusions.", "The scope is checked when you press Next; Preview shows the result without moving on."] },
   { blurb: "Which scanners may run, and how hard they may push.", tips: ["Defaults are deliberately gentle; raise them only if the target owner agreed.", "Active injection probes are off unless you switch them on."] },
   { blurb: "One last look before anything is saved.", tips: ["Use Back to change anything.", "Nothing is scanned until you start a scan from the project page."] },
 ];
@@ -299,30 +299,39 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
     existing && SCOPE_FIELDS.every((k) => JSON.stringify(values[k]) === JSON.stringify(initial[k])) ? existing.scope : null;
   const reviewScope = keptScope ?? preview?.scope ?? null;
 
-  const runPreview = () =>
-    scopePreview.mutate(
-      {
-        targets: splitLines(values.targets),
-        schemes: values.schemes,
-        ports: splitLines(values.ports),
-        path_prefixes: splitLines(values.path_prefixes),
-        exclude_targets: splitLines(values.exclude_targets),
-        exclude_ports: splitLines(values.exclude_ports),
-        exclude_paths: splitLines(values.exclude_paths),
-        api_server_urls: splitLines(values.api_server_urls),
-      },
-      { onSuccess: setPreview },
-    );
+  const scopeRequest = () => ({
+    targets: splitLines(values.targets),
+    schemes: values.schemes,
+    ports: splitLines(values.ports),
+    path_prefixes: splitLines(values.path_prefixes),
+    exclude_targets: splitLines(values.exclude_targets),
+    exclude_ports: splitLines(values.exclude_ports),
+    exclude_paths: splitLines(values.exclude_paths),
+    api_server_urls: splitLines(values.api_server_urls),
+  });
+  const runPreview = () => scopePreview.mutate(scopeRequest(), { onSuccess: setPreview });
 
-  const next = () => {
+  const next = async () => {
+    if (scopePreview.isPending) return;
     const stepErrors = validateStep(active, existing && !authorizationTouched && active === 1 ? { ...values, includeAuthorization: false } : values);
     if (Object.keys(stepErrors).length) {
       setErrors(stepErrors);
       return;
     }
     if (active === 2 && !keptScope && !(preview?.valid && preview.scope)) {
-      setErrors({ targets: "Preview the scope and fix any errors before continuing" });
-      return;
+      let checked = preview;
+      if (!checked) {
+        try {
+          checked = await scopePreview.mutateAsync(scopeRequest());
+        } catch {
+          return; // the request error is shown below the form
+        }
+        setPreview(checked);
+      }
+      if (!(checked.valid && checked.scope)) {
+        setErrors({ targets: "Fix the scope problems shown below before continuing" });
+        return;
+      }
     }
     setActive((a) => Math.min(a + 1, STEPS.length - 1));
   };
@@ -408,7 +417,7 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
           noValidate
           onSubmit={(e) => {
             e.preventDefault();
-            if (active < STEPS.length - 1) next();
+            if (active < STEPS.length - 1) void next();
             else save();
           }}
         >
@@ -476,7 +485,7 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
             <Stack>
               <Title order={2} size="h4">Scope</Title>
               <Alert role="note" color="blue" variant="light">
-                Preview normalizes and checks what you enter with the scope engine. Saving requires a fresh preview of exactly this scope.
+                Next checks what you enter with the scope engine and only continues if it is valid. Use Preview to see how each line is read.
               </Alert>
               <Textarea label="In-scope targets" required description="One per line: hostname, *.wildcard.domain, IP/CIDR, or http(s) URL"
                 value={values.targets} error={errors.targets} onChange={(e) => set("targets", e.currentTarget.value)} autosize minRows={4} />
@@ -697,7 +706,7 @@ export function ProjectWizard({ existing }: { existing?: Project }) {
               {active === 0 ? "Cancel" : "Back"}
             </Button>
             {active < STEPS.length - 1 ? (
-              <Button type="submit">Next</Button>
+              <Button type="submit" loading={active === 2 && scopePreview.isPending}>Next</Button>
             ) : (
               <Button type="submit" loading={saving}>
                 {existing ? "Save changes" : "Create project"}

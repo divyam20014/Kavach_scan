@@ -6,10 +6,10 @@ import { CodeGuardPanel } from "../components/CodeGuardPanel";
 import { KpiCard } from "../components/KpiCard";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, QueryState } from "../components/QueryState";
-import { SeverityDonut, StackedBar } from "../components/SeverityChart";
+import { StackedBar } from "../components/SeverityChart";
 import { ScanStateLabel, SeverityLabel } from "../components/StatusLabel";
 import { formatDateTime, humanize } from "../lib/format";
-import { projectLink } from "../components/ProjectLink";
+import { ProjectLink, scanLabel } from "../components/RecordLabels";
 import { severityToken } from "../theme/tokens";
 
 // Triage workflow order, left (needs work) to right (done), with a fixed colour per state.
@@ -55,7 +55,7 @@ export function DashboardPage() {
 }
 
 function DashboardBody({ data }: { data: DashboardSummary }) {
-  const { projects, scans, findings, assets } = data;
+  const { projects, scans, findings } = data;
   return (
     <Stack gap="lg">
       {data.unreadable_records > 0 && (
@@ -72,22 +72,13 @@ function DashboardBody({ data }: { data: DashboardSummary }) {
         <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="md">
           <KpiCard testId="kpi-critical-high" label="Critical & High findings" value={findings.by_severity.critical + findings.by_severity.high}
             to="/findings?severity=critical&severity=high" tone="danger" hint="Needs attention first" />
-          <KpiCard testId="kpi-findings" label="Findings (unique records)" value={findings.total} to="/findings"
-            tone="info" hint={`${findings.open} open`} />
+          <KpiCard testId="kpi-findings" label="Open findings" value={findings.open} to="/findings"
+            tone="info" hint={`${findings.total} in total`} />
           <KpiCard testId="kpi-active-scans" label="Active scans" value={scans.active} tone="info"
             to="/scans?state=queued&state=validating&state=running"
             hint={scans.last_scan_at ? `Last: ${humanize(scans.last_scan_state ?? "")} ${formatDateTime(scans.last_scan_at)}` : "No scans recorded"} />
           <KpiCard testId="kpi-projects" label="Projects" value={projects.total} to="/projects"
             hint={`${projects.active} active · ${projects.archived} archived`} />
-        </SimpleGrid>
-        <SimpleGrid cols={{ base: 2, sm: 3, md: 5 }} spacing="sm" mt="sm">
-          <KpiCard variant="compact" testId="kpi-scans" label="Total scans" value={scans.total} to="/scans" />
-          <KpiCard variant="compact" testId="kpi-failed-scans" label="Failed scans" value={scans.failed} to="/scans?state=failed" tone="warning" />
-          <KpiCard variant="compact" testId="kpi-confirmed" label="Confirmed findings" value={findings.by_confidence.confirmed}
-            to="/findings?confidence=confirmed" />
-          <KpiCard variant="compact" testId="kpi-retest" label="Retest needed" value={findings.by_status.retest_needed}
-            to="/findings?analyst_status=retest_needed" tone="warning" />
-          <KpiCard variant="compact" testId="kpi-assets" label="Assets discovered" value={assets.total} to="/assets" />
         </SimpleGrid>
       </section>
 
@@ -120,8 +111,6 @@ function DashboardBody({ data }: { data: DashboardSummary }) {
             ) : (
               <Stack gap="md">
                 <Group align="center" gap="xl" wrap="wrap">
-                  {/* Purely visual; the rows beside it carry the real, accessible counts. */}
-                  <SeverityDonut counts={findings.by_severity} />
                   <Stack gap={0} style={{ flex: 1, minWidth: 240 }}>
                     {SEVERITIES.map((s) => {
                       const t = severityToken(s);
@@ -223,7 +212,7 @@ function RecentScansCard() {
         {(page) =>
           page.total === 0 ? (
             <Text size="sm" c="dimmed">
-              No scans have been run yet. Open a project and start one from its "Start a job" card.
+              No scans have been run yet. Open a project and choose New scan.
             </Text>
           ) : (
             <Table.ScrollContainer minWidth={320}>
@@ -231,7 +220,6 @@ function RecentScansCard() {
                 <Table.Thead>
                   <Table.Tr>
                     <Table.Th scope="col">Scan</Table.Th>
-                    <Table.Th scope="col">Module</Table.Th>
                     <Table.Th scope="col">Project</Table.Th>
                     <Table.Th scope="col">State</Table.Th>
                     <Table.Th scope="col">Updated</Table.Th>
@@ -242,11 +230,10 @@ function RecentScansCard() {
                     <Table.Tr key={s.scan_id}>
                       <Table.Td>
                         <Anchor component={Link} to={`/projects/${s.project_id}/scans/${s.scan_id}`} size="sm">
-                          {s.scan_id.slice(0, 12)}…
+                          {scanLabel(s)}
                         </Anchor>
                       </Table.Td>
-                      <Table.Td>{humanize(s.module)}</Table.Td>
-                      <Table.Td>{projectLink(s.project_id)}</Table.Td>
+                      <Table.Td><ProjectLink id={s.project_id} /></Table.Td>
                       <Table.Td>
                         <ScanStateLabel state={s.state} />
                       </Table.Td>

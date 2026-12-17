@@ -103,11 +103,9 @@ describe("dashboard", () => {
     mockApi({ ...base, "GET /api/dashboard/summary": { body: summary } });
     renderAt("/");
     expect(await screen.findByTestId("kpi-projects")).toHaveTextContent("3");
-    expect(screen.getByTestId("kpi-scans")).toHaveTextContent("7");
-    expect(screen.getByTestId("kpi-assets")).toHaveTextContent("11");
-    expect(screen.getByTestId("kpi-failed-scans")).toHaveAttribute("href", "/scans?state=failed");
-    expect(screen.getByTestId("kpi-confirmed")).toHaveAttribute("href", "/findings?confidence=confirmed");
-    expect(screen.getByTestId("kpi-retest")).toHaveAttribute("href", "/findings?analyst_status=retest_needed");
+    expect(screen.getByTestId("kpi-findings")).toHaveTextContent("4");
+    expect(screen.getByTestId("kpi-findings")).toHaveAttribute("href", "/findings");
+    expect(screen.getByTestId("kpi-active-scans")).toHaveTextContent("2");
     expect(screen.getByRole("link", { name: "high findings" })).toHaveAttribute("href", "/findings?severity=high");
   });
 

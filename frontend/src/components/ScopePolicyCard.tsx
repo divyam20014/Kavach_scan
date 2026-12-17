@@ -6,6 +6,7 @@ import { useRemoveOverride, useScopeCheck, useScopePolicy, useSetOverride } from
 import type { BlockedRange, Decision, Project } from "../api/types";
 import { formatDateTime, humanize, localInputToIso, splitLines } from "../lib/format";
 import { ErrorAlert, QueryState } from "./QueryState";
+import { TechnicalDetails } from "./TechnicalDetails";
 
 export function BlockedRangesTable({ ranges }: { ranges: BlockedRange[] }) {
   return (
@@ -79,8 +80,11 @@ export function ScopePolicyCard({ project }: { project: Project }) {
             <UrlChecker projectId={project.project_id} />
             <BlockedRangesTable ranges={view.blocked_ranges} />
             <Text size="xs" c="dimmed">
-              Scope hash <Code>{view.scope_hash.slice(0, 16)}…</Code>. Every request, redirect and resolved address is checked against this policy before any traffic is sent.
+              Every request, redirect and resolved address is checked against this policy before any traffic is sent.
             </Text>
+            <TechnicalDetails>
+              <Text size="xs">Scope hash <Code>{view.scope_hash.slice(0, 16)}…</Code></Text>
+            </TechnicalDetails>
           </Stack>
         )}
       </QueryState>

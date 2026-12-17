@@ -119,9 +119,9 @@ class RecoveryReport(StrictModel):
 
 
 MODULE_LABELS = {
-    ScanModule.WEB_APP: "Web application scanner (Option A)",
-    ScanModule.ATTACK_SURFACE: "Attack surface mapper (Option B)",
-    ScanModule.API_SECURITY: "API security testing (Option C)",
+    ScanModule.WEB_APP: "Web application scanner",
+    ScanModule.ATTACK_SURFACE: "Attack surface mapper",
+    ScanModule.API_SECURITY: "API security testing",
     ScanModule.REPO_SCAN: "Repository scanner (secrets / SAST / dependencies)",
     ScanModule.CODEGUARD: "Kavach CodeGuard (taint / authn / authz / API / secrets / history)",
     ScanModule.SELF_TEST: "Job system self-test (no network traffic)",

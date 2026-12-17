@@ -6,6 +6,7 @@ import type { AnalystStatus, Confidence, Severity } from "../api/types";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, QueryState } from "../components/QueryState";
 import { SeverityTiles } from "../components/SeverityChart";
+import { ProjectLink } from "../components/RecordLabels";
 import { SeverityLabel } from "../components/StatusLabel";
 import { severityToken } from "../theme/tokens";
 import { formatDateTime, humanize } from "../lib/format";
@@ -169,8 +170,8 @@ export function FindingsWorkbenchPage() {
       <Stack gap="md">
         {(f.project_id || f.scan_id) && (
           <Group gap="xs" aria-label="Active filters">
-            {f.project_id && <Badge variant="outline">Project id: {f.project_id.slice(0, 12)}…</Badge>}
-            {f.scan_id && <Badge variant="outline">Scan id: {f.scan_id.slice(0, 12)}…</Badge>}
+            {f.project_id && <Text size="sm">Project: <ProjectLink id={f.project_id} /></Text>}
+            {f.scan_id && <Badge variant="outline">From one scan</Badge>}
           </Group>
         )}
 

@@ -1,4 +1,4 @@
-import { projectLink } from "../components/ProjectLink";
+import { ProjectLink, scanLabel } from "../components/RecordLabels";
 import { Anchor, Badge, Card, Group, Pagination, Stack, Table, Text } from "@mantine/core";
 import type { ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -109,7 +109,6 @@ function RecordList<T>({
   );
 }
 
-export { projectLink };
 
 export function AssetsPage() {
   return (
@@ -125,7 +124,7 @@ export function AssetsPage() {
           <Table.Td>{humanize(a.asset_type)}</Table.Td>
           <Table.Td>{humanize(a.scope_status)}</Table.Td>
           <Table.Td>{humanize(a.confidence)}</Table.Td>
-          <Table.Td>{projectLink(a.project_id)}</Table.Td>
+          <Table.Td><ProjectLink id={a.project_id} /></Table.Td>
           <Table.Td>{formatDateTime(a.last_seen)}</Table.Td>
         </Table.Tr>
       )}
@@ -140,17 +139,16 @@ export function ScansPage() {
       base="/scans"
       kind="scans"
       emptyText="No jobs have been recorded. Start a job from a project page (web, attack-surface and API scanners available)."
-      columns={["Scan", "Module", "State", "Project", "Duration", "Updated"]}
+      columns={["Scan", "State", "Project", "Duration", "Updated"]}
       row={(s) => (
         <Table.Tr key={s.scan_id}>
           <Table.Td>
             <Anchor component={Link} to={`/projects/${s.project_id}/scans/${s.scan_id}`} size="sm">
-              {s.scan_id.slice(0, 12)}…
+              {scanLabel(s)}
             </Anchor>
           </Table.Td>
-          <Table.Td>{humanize(s.module)}</Table.Td>
           <Table.Td><ScanStateLabel state={s.state} /></Table.Td>
-          <Table.Td>{projectLink(s.project_id)}</Table.Td>
+          <Table.Td><ProjectLink id={s.project_id} /></Table.Td>
           <Table.Td>{formatDuration(s.started_at, s.finished_at)}</Table.Td>
           <Table.Td>{formatDateTime(s.updated_at)}</Table.Td>
         </Table.Tr>

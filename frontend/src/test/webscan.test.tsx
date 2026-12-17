@@ -296,7 +296,7 @@ describe("web scan detail tabs", () => {
   it("filters the global findings view by scan", async () => {
     const { calls } = detailApi(job());
     renderAt(`/findings?project_id=${PID}&scan_id=${SID}`);
-    expect(await screen.findByText(/Scan id: scn_eeeeeeee…/)).toBeInTheDocument();
+    expect(await screen.findByText("From one scan")).toBeInTheDocument();
     await waitFor(() => expect(calls.some((c) => c.path === "/api/findings" && c.query.get("scan_id") === SID)).toBe(true));
   });
 

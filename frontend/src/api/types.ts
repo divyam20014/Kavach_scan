@@ -39,9 +39,9 @@ export const ANALYST_STATUSES: AnalystStatus[] = [
   "needs_review",
 ];
 export const SCAN_MODULES: { value: ScanModule; label: string }[] = [
-  { value: "web_app", label: "Web application scanner (Option A)" },
-  { value: "attack_surface", label: "Attack surface mapper (Option B)" },
-  { value: "api_security", label: "API security testing (Option C)" },
+  { value: "web_app", label: "Web application scanner" },
+  { value: "attack_surface", label: "Attack surface mapper" },
+  { value: "api_security", label: "API security testing" },
   { value: "repo_scan", label: "Repository scanner (secrets / SAST / dependencies)" },
   { value: "codeguard", label: "Kavach CodeGuard (taint / authn / authz / API / secrets / config / history)" },
 ];
