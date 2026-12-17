@@ -42,6 +42,12 @@ PARAMETERS: dict[str, tuple[type, Any, str]] = {
         "Security inspection checklist: fill in the 82-point checklist and probe for "
         "sensitive files, TRACE and CORS preflight handling",
     ),
+    "checklist_write_methods": (
+        bool,
+        False,
+        "Checklist only: also send POST, PUT and DELETE to a path that does not exist, to see "
+        "whether they are refused",
+    ),
     "auth_scheme": (
         str,
         "none",
@@ -76,7 +82,11 @@ PARAMETERS: dict[str, tuple[type, Any, str]] = {
 CHECKLIST_LIMITATIONS = [
     "Sensitive-file probing requests a fixed list of paths per origin, without credentials; "
     "files under other names or paths are not found.",
-    "One TRACE request and one CORS preflight are sent per origin; PUT and DELETE are not sent.",
+    "Per origin, a few extra requests are sent: GET, HEAD, TRACE, a CORS preflight, one request "
+    "with an unknown .invalid Host name, and TLS hellos offering weak cipher suites.",
+    "POST, PUT and DELETE are tested only when that option is turned on.",
+    "In-scope scripts and the source maps they reference are downloaded. Console output and "
+    "browser storage are read from the first target only, and need Playwright plus Edge or Chrome.",
     "A checklist row is marked Pass only when its check ran. Rows that are not automated yet, "
     "or had nothing to examine, are Pending.",
 ]
@@ -167,6 +177,13 @@ GROUPS: list[tuple[str, str, list[str], str | None]] = [
         None,
     ),
     ("sensitive_files", "Sensitive-file exposure probing", ["WEB-FILE-001"], None),
+    (
+        "checklist_probes",
+        "Weak ciphers, unknown Host, scripts and source maps",
+        ["WEB-TLS-007", "WEB-HOST-001", "WEB-JS-001", "WEB-JS-002"],
+        None,
+    ),
+    ("write_methods", "POST / PUT / DELETE refusal test", ["WEB-METHOD-002"], None),
     ("redirects", "Unsafe redirect indicators (passive)", ["WEB-REDIR-001"], None),
     ("cors", "CORS policy", ["WEB-CORS-001"], "check_cors"),
     (
@@ -309,9 +326,12 @@ def build_profile(params: dict[str, Any], policy: ScanPolicy) -> WebScanProfile:
         enabled, reason = True, ""
         if group in ALWAYS_SKIPPED:
             enabled, reason = False, ALWAYS_SKIPPED[group]
-        elif group == "sensitive_files":
+        elif group in ("sensitive_files", "checklist_probes"):
             if not _bool(params, "checklist"):
                 enabled, reason = False, "Runs only in a security checklist scan"
+        elif group == "write_methods":
+            if not (_bool(params, "checklist") and _bool(params, "checklist_write_methods")):
+                enabled, reason = False, "Runs only in a checklist scan with this option on"
         elif group == "active_sqli" and not policy.active_probes.sqli_error_differential:
             enabled, reason = (
                 False,

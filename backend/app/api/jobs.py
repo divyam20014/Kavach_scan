@@ -214,6 +214,7 @@ def web_scan_profile(
     check_cors: bool = True,
     run_tls_tool: bool = True,
     checklist: bool = False,
+    checklist_write_methods: bool = False,
 ) -> WebProfilePreview:
     """Preview the web scan profile (checks, budgets, safe mode) for the start dialog."""
     from app.scanners.webapp.profile import build_profile, validate_parameters
@@ -227,6 +228,8 @@ def web_scan_profile(
     }
     if checklist:
         params["checklist"] = True
+    if checklist_write_methods:
+        params["checklist_write_methods"] = True
     if seed_paths:
         params["seed_paths"] = seed_paths
     if max_pages is not None:

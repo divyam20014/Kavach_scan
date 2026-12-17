@@ -20,7 +20,7 @@ from typing import Any
 from app.models.common import Confidence, Severity
 
 CATALOG_ID = "vapt-web-rules"
-CATALOG_VERSION = "1.2.0"
+CATALOG_VERSION = "1.3.0"
 OWASP_VERSION = "2025"
 
 OWASP_TITLES = {
@@ -557,6 +557,79 @@ RULES: dict[str, Rule] = {
             "Disable TRACE/TRACK at the web server. Confirm PUT/DELETE/CONNECT are actually "
             "intended and properly authenticated and authorized if advertised.",
             (_CS + "HTTP_Headers_Cheat_Sheet.html",),
+            aggregate=False,
+        ),
+        Rule(
+            "WEB-TLS-007",
+            "Weak TLS cipher suites accepted",
+            "transport-security",
+            Kind.PROBE,
+            S.MEDIUM,
+            C.CONFIRMED,
+            (327,),
+            "A04",
+            "The server selected a NULL, export, DES, 3DES, RC4 or anonymous cipher suite when "
+            "offered one. Checked only by a security checklist scan.",
+            "Allow only AEAD suites (AES-GCM, ChaCha20-Poly1305) with ECDHE key exchange.",
+            (_CS + "Transport_Layer_Security_Cheat_Sheet.html",),
+        ),
+        Rule(
+            "WEB-METHOD-002",
+            "State-changing HTTP method is not refused",
+            "misconfiguration",
+            Kind.PROBE,
+            S.MEDIUM,
+            C.PROBABLE,
+            (650,),
+            "A02",
+            "POST, PUT or DELETE to a path that does not exist was answered with a success "
+            "status. Checked only by a checklist scan with the method test turned on.",
+            "Refuse methods the frontend does not use (403 or 405) at the web server.",
+            (),
+        ),
+        Rule(
+            "WEB-HOST-001",
+            "Server answers for unknown host names",
+            "misconfiguration",
+            Kind.PROBE,
+            S.LOW,
+            C.CONFIRMED,
+            (16,),
+            "A02",
+            "A request carrying a Host header the site does not serve was answered with the site "
+            "or a redirect. Checked only by a security checklist scan.",
+            "Add a default virtual host that rejects unknown names (nginx: return 444).",
+            (),
+            aggregate=False,
+        ),
+        Rule(
+            "WEB-JS-001",
+            "Credential in client-side JavaScript",
+            "information-disclosure",
+            Kind.PROBE,
+            S.HIGH,
+            C.PROBABLE,
+            (798,),
+            "A02",
+            "A script or page served to visitors contains a value in the format of a provider "
+            "credential. The value itself is not stored. Checked only by a checklist scan.",
+            "Revoke and rotate the credential, and move the call that needs it to the server.",
+            (),
+            aggregate=False,
+        ),
+        Rule(
+            "WEB-JS-002",
+            "Source map exposes original source code",
+            "information-disclosure",
+            Kind.PROBE,
+            S.MEDIUM,
+            C.CONFIRMED,
+            (540,),
+            "A02",
+            "A source map referenced by a served script is public and contains the original "
+            "source code. Checked only by a security checklist scan.",
+            "Do not deploy source maps to production, or restrict access to them.",
+            (),
             aggregate=False,
         ),
         Rule(

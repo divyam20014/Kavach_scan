@@ -42,7 +42,7 @@ Everything above this line is the original build-pack content (TBD-033) and is l
 ```bash
 # Backend
 cd backend
-poetry install
+poetry install                   # add `--extras browser` for the checklist's two headless-browser checks
 poetry run python -m app serve   # http://127.0.0.1:8765
 
 # Frontend (separate terminal, for UI development only — `python -m app serve` above

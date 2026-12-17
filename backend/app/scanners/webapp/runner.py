@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import secrets
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
@@ -23,13 +24,21 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.core.redaction import redact
+from app.integrations.browser import BrowserReport, Fetch, inspect_page
 from app.integrations.http_client import HttpClientConfig, default_transport_factory
 from app.integrations.http_service import HttpExchange, HttpService
-from app.integrations.tls_probe import PROBE_LABEL, TlsProbeReport, probe_protocols
+from app.integrations.tls_probe import (
+    PROBE_LABEL,
+    CipherProbeReport,
+    TlsProbeReport,
+    probe_protocols,
+    probe_weak_ciphers,
+)
 from app.jobs.context import JobContext, JobStop, RunResult
 from app.models.common import ScanModule, ScanState
 from app.models.project import ScanPolicy
 from app.scanners.webapp.active_checks import ActiveChecks
+from app.scanners.webapp.checklist import urlchecks
 from app.scanners.webapp.checklist.evaluate import Observations, build_checklist
 from app.scanners.webapp.checklist.probes import (
     ProbeFact,
@@ -154,9 +163,13 @@ class WebAppRunner:
         transport_factory: TransportFactory = default_transport_factory,
         tls_probe: Callable[[str, int, str], TlsProbeReport] = probe_protocols,
         cve_catalog: CveCatalog | None = None,
+        cipher_probe: Callable[[str, int, str], CipherProbeReport] = probe_weak_ciphers,
+        browser: Callable[[str, Fetch], BrowserReport] = inspect_page,
     ) -> None:
         self.transport_factory = transport_factory
         self.tls_probe = tls_probe
+        self.cipher_probe = cipher_probe
+        self.browser = browser
         self.cve_catalog: CveCatalog = cve_catalog or NoCveCatalog()
 
     def validate_parameters(self, params: dict[str, Any], policy: ScanPolicy) -> list[str]:
@@ -319,7 +332,7 @@ class WebAppRunner:
 
         if profile.checklist:
             ctx.stage("checklist probes", 75)
-            self._checklist_probes(ctx, profile, origins, state)
+            self._checklist_probes(ctx, profile, origins, state, crawl_service)
 
         ctx.stage("tls tool", 80)
         if profile.enabled("tls_tool"):
@@ -330,7 +343,12 @@ class WebAppRunner:
         state.results += cve_results(state.components.components(), self.cve_catalog)
 
     def _checklist_probes(
-        self, ctx: JobContext, profile: WebScanProfile, origins: list[str], state: _RunState
+        self,
+        ctx: JobContext,
+        profile: WebScanProfile,
+        origins: list[str],
+        state: _RunState,
+        crawl_service: HttpService,
     ) -> None:
         # No session credential or cookie jar: exposure is judged as an anonymous visitor,
         # and a TRACE response would echo any credential back.
@@ -348,6 +366,117 @@ class WebAppRunner:
                 results, fact = probe(origin, via)
                 state.results += results
                 state.facts.append(fact)
+            ctx.checkpoint()
+            self._add(state, urlchecks.read_methods(origin, service))
+            if profile.enabled("write_methods"):
+                writer = HttpService(
+                    ctx,
+                    self.transport_factory(replace(config, allow_write_probe=True)),
+                    max_redirects=0,
+                )
+                self._add(state, urlchecks.write_methods(origin, writer))
+            else:
+                off = "Not tested. Turn on 'Also test POST, PUT and DELETE' (best against UAT)."
+                state.facts += [ProbeFact(row, "pending", off) for row in (37, 38, 39)]
+            ctx.checkpoint()
+            self._add(
+                state,
+                urlchecks.waf(
+                    origin, service, send_test_request=ctx.policy.active_probes.xss_reflection
+                ),
+            )
+        self._unknown_hosts(ctx, config, origins, service, state)
+        self._weak_ciphers(ctx, origins, state)
+
+        ctx.stage("checklist: scripts", 77)
+        policy = ctx.guard.policy
+        big = replace(config, max_response_bytes=5 * 1024 * 1024, max_decoded_bytes=8 * 1024 * 1024)
+        assets_service = HttpService(ctx, self.transport_factory(big), cache=True)
+        script_urls = set(state.observations.script_urls)
+        if state.crawl is not None:
+            script_urls |= {
+                r
+                for r in state.crawl.resources
+                if urlsplit(r).path.lower().endswith((".js", ".mjs"))
+            }
+        scripts, gaps = urlchecks.fetch_scripts(
+            script_urls, assets_service, policy, ctx.checkpoint
+        )
+        assets = [*scripts, *state.observations.html_assets]
+        self._add(state, urlchecks.javascript_secrets(assets, gaps, ctx.checkpoint))
+        self._add(
+            state, urlchecks.source_maps(assets, gaps, assets_service, policy, ctx.checkpoint)
+        )
+        self._add(state, urlchecks.api_endpoints(assets))
+
+        ctx.stage("checklist: browser", 78)
+        ctx.checkpoint()
+        authenticated = profile.auth_scheme != "none"
+        browser_service = crawl_service if authenticated else assets_service
+        url = ctx.scan.authorized_targets[0]
+        report = self.browser(url, urlchecks.browser_fetch(browser_service))
+        self._add(state, urlchecks.browser_checks(url, report, authenticated=authenticated))
+
+    @staticmethod
+    def _add(state: _RunState, outcome: tuple[list[CheckResult], list[ProbeFact]]) -> None:
+        state.results += outcome[0]
+        state.facts += outcome[1]
+
+    def _unknown_hosts(
+        self,
+        ctx: JobContext,
+        config: HttpClientConfig,
+        origins: list[str],
+        service: HttpService,
+        state: _RunState,
+    ) -> None:
+        candidates = list(origins)
+        for origin in origins:  # plain HTTP is worth asking too when it is in scope
+            host = urlsplit(origin).hostname or ""
+            plain = f"http://{host}"
+            in_scope = ctx.guard.policy.is_target_in_scope(plain + "/").allowed
+            if origin.startswith("https://") and in_scope:
+                candidates.append(plain)
+        for origin in dict.fromkeys(candidates):
+            ctx.checkpoint()
+            name = f"kavach-{secrets.token_hex(6)}.invalid"
+            wrong = HttpService(
+                ctx,
+                self.transport_factory(replace(config, verify_tls=False, host_override=name)),
+                max_redirects=0,
+                max_retries=0,
+            )
+            self._add(state, urlchecks.unknown_host(origin, service, wrong, name))
+        for row, scheme in ((66, "http://"), (67, "https://")):
+            if not any(o.startswith(scheme) for o in candidates):
+                why = f"No {scheme[:-3].upper()} origin of this site is in scope."
+                state.facts.append(ProbeFact(row, "pending", why))
+
+    def _weak_ciphers(self, ctx: JobContext, origins: list[str], state: _RunState) -> None:
+        for origin in origins:
+            if not origin.startswith("https://"):
+                continue
+            ctx.checkpoint()
+            parts = urlsplit(origin)
+            host, port = parts.hostname or "", parts.port or 443
+            try:
+                authorized = ctx.guard.authorize_connect(host, port)
+            except ScopeBlocked as blocked:
+                why = f"blocked by scope: {blocked.decision.message}"
+                state.results.append(CheckResult("WEB-TLS-007", Outcome.SKIPPED, origin, why))
+                continue
+            report = self.cipher_probe(authorized.pinned_ips[0], port, host)
+            outcome = {"accepted": Outcome.FINDING, "refused": Outcome.PASS}.get(
+                report.status, Outcome.ERROR
+            )
+            evidence = (
+                EvidenceDraft(evidence_type="tool_output", response_excerpt=report.detail)
+                if outcome == Outcome.FINDING
+                else None
+            )
+            state.results.append(
+                CheckResult("WEB-TLS-007", outcome, origin, report.detail, evidence=evidence)
+            )
 
     def _port_snapshot(self, ctx: JobContext) -> dict[str, Any] | None:
         """The newest completed attack-surface inventory covering a scanned host, if any."""

@@ -140,6 +140,30 @@ describe("web scan start dialog", () => {
     expect(body.parameters).toEqual({ check_cors: false });
   });
 
+  it("offers the POST/PUT/DELETE test only inside a checklist scan, off by default", async () => {
+    const { calls } = mockApi({
+      ...base,
+      [`GET /api/projects/${PID}`]: { body: overview() },
+      [`GET /api/projects/${PID}/scope/policy`]: { body: policy() },
+      "GET /api/audit": { body: { items: [], offset: 0, limit: 10, has_more: false, corrupt_lines: 0 } },
+      "GET /api/jobs/modules": { body: [{ module: "web_app", label: "Web application scanner (Option A)", available: true, reason: "" }] },
+      [`GET /api/projects/${PID}/web-scan-profile`]: { body: preview() },
+    });
+    renderAt(`/projects/${PID}`);
+    const u = userEvent.setup();
+    const card = await screen.findByRole("region", { name: "Start a job" });
+    await u.click(await within(card).findByRole("radio", { name: /Web application scanner/ }));
+    const checklist = await within(card).findByRole("switch", { name: /Security inspection checklist/ });
+    expect(within(card).queryByRole("switch", { name: /POST, PUT and DELETE/ })).not.toBeInTheDocument();
+    await u.click(checklist);
+    const writes = await within(card).findByRole("switch", { name: /POST, PUT and DELETE/ });
+    expect(writes).not.toBeChecked();
+    await waitFor(() => expect(calls.some((c) => c.path.endsWith("/web-scan-profile") && c.query.get("checklist") === "true")).toBe(true));
+    expect(calls.some((c) => c.query.has("checklist_write_methods"))).toBe(false);
+    await u.click(writes);
+    await waitFor(() => expect(calls.some((c) => c.path.endsWith("/web-scan-profile") && c.query.get("checklist_write_methods") === "true")).toBe(true));
+  });
+
   it("blocks review when the options are invalid", async () => {
     mockApi({
       ...base,

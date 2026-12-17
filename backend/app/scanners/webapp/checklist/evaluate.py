@@ -12,12 +12,16 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 from app.integrations.http_service import HttpExchange
 from app.scanners.webapp.checklist.items import ALL_ITEMS, SECTIONS
 from app.scanners.webapp.checklist.probes import ProbeFact
+from app.scanners.webapp.checklist.urlchecks import Asset
+from app.scanners.webapp.checks import SESSION_COOKIE
 from app.scanners.webapp.crawler import HTML_TYPES, PageRecord
 from app.scanners.webapp.html import HtmlInfo
 from app.scanners.webapp.rules import CheckResult, Outcome
@@ -27,6 +31,10 @@ Verdict = tuple[str, str]
 
 MAX_RESPONSES = 1000
 MAX_DETAILS = 6
+MAX_COOKIES = 500
+MAX_HTML_ASSETS = 30
+SESSION_COOKIE_MAX = timedelta(days=30)
+COOKIE_MAX = timedelta(days=400)  # the lifetime cap browsers themselves apply
 HSTS_YEAR = 31536000
 STRICT_REFERRER = frozenset(
     {"strict-origin-when-cross-origin", "strict-origin", "same-origin", "no-referrer"}
@@ -49,6 +57,33 @@ class ResponseFact:
     xss_protection: str | None
     frame_options: str | None
     cache_control: str | None
+    pragma: str | None = None
+    expires: str | None = None
+
+
+@dataclass(frozen=True)
+class CookieFact:
+    """A Set-Cookie header without its value."""
+
+    url: str
+    name: str
+    domain: str
+    max_age: str | None
+    expires: str | None
+
+
+def parse_cookie(url: str, raw: str) -> CookieFact:
+    attrs: dict[str, str] = {}
+    for part in raw.split(";")[1:]:
+        key, _, value = part.strip().partition("=")
+        attrs[key.lower()] = value.strip()
+    return CookieFact(
+        url=url,
+        name=raw.split("=", 1)[0].strip()[:100],
+        domain=attrs.get("domain", "").lstrip(".").lower(),
+        max_age=attrs.get("max-age"),
+        expires=attrs.get("expires"),
+    )
 
 
 @dataclass
@@ -56,12 +91,27 @@ class Observations:
     """Header values the checklist needs from pages the crawler already fetched."""
 
     responses: list[ResponseFact] = field(default_factory=list)
+    cookies: list[CookieFact] = field(default_factory=list)
+    script_urls: set[str] = field(default_factory=set)
+    html_assets: list[Asset] = field(default_factory=list)  # in memory only, for inline scripts
 
     def observe(self, page: PageRecord, exchange: HttpExchange, info: HtmlInfo | None) -> None:
         response = exchange.response
         if response is None or len(self.responses) >= MAX_RESPONSES:
             return
         h = response.header
+        url = exchange.final_url
+        for raw in response.header_all("Set-Cookie"):
+            if len(self.cookies) < MAX_COOKIES:
+                self.cookies.append(parse_cookie(url, raw))
+        if info is not None:
+            base = urljoin(url, info.base_href) if info.base_href else url
+            for tag in info.resource_tags:
+                if tag.tag == "script":
+                    self.script_urls.add(urljoin(base, tag.src))
+            if len(self.html_assets) < MAX_HTML_ASSETS:
+                text = response.body.decode("utf-8", "replace")
+                self.html_assets.append(Asset(url=url, text=text, inline=True))
         self.responses.append(
             ResponseFact(
                 url=exchange.final_url,
@@ -75,6 +125,8 @@ class Observations:
                 xss_protection=h("X-XSS-Protection"),
                 frame_options=h("X-Frame-Options"),
                 cache_control=h("Cache-Control"),
+                pragma=h("Pragma"),
+                expires=h("Expires"),
             )
         )
 
@@ -167,6 +219,60 @@ def _not_cached(p: ResponseFact) -> str:
     if "no-store" in value or "no-cache" in value:
         return ""
     return f"Cache-Control is {value[:100] or 'missing'}"
+
+
+def _pragma(p: ResponseFact) -> str:
+    value = (p.pragma or "").lower()
+    return "" if "no-cache" in value else f"Pragma is {value[:100] or 'missing'}"
+
+
+def _expires(p: ResponseFact, now: datetime) -> str:
+    if p.expires is None:
+        return "Expires is missing"
+    value = p.expires.strip()
+    if value in ("0", "-1"):
+        return ""
+    try:
+        when = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return ""  # browsers treat an invalid date as already expired
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return "" if when <= now + timedelta(minutes=1) else f"Expires is {value[:100]}"
+
+
+def _lifetime(cookie: CookieFact, now: datetime) -> timedelta | None:
+    """How long the browser keeps the cookie; None for a session cookie."""
+    if cookie.max_age is not None and re.fullmatch(r"-?\d{1,12}", cookie.max_age):
+        return timedelta(seconds=int(cookie.max_age))
+    if cookie.expires:
+        try:
+            when = parsedate_to_datetime(cookie.expires)
+        except (TypeError, ValueError):
+            return None
+        return (when if when.tzinfo else when.replace(tzinfo=UTC)) - now
+    return None
+
+
+def _cookie_rows(cookies: list[CookieFact], now: datetime) -> dict[int, Verdict]:
+    live = [c for c in cookies if (life := _lifetime(c, now)) is None or life > timedelta(0)]
+    if not live:
+        why = "No cookie was set on the pages scanned. If the site sets cookies at login, rerun with authenticated crawling."
+        return {21: (PENDING, why), 22: (PENDING, why)}
+    too_long, too_wide = [], []
+    for c in live:
+        life = _lifetime(c, now)
+        limit = SESSION_COOKIE_MAX if SESSION_COOKIE.search(c.name) else COOKIE_MAX
+        if life is not None and life > limit + timedelta(hours=1):
+            too_long.append(f"{c.name} is kept for {life.days} days (limit used: {limit.days})")
+        host = (urlsplit(c.url).hostname or "").lower()
+        if c.domain and c.domain != host:
+            too_wide.append(f"{c.name} is shared with all of {c.domain} (set by {host})")
+    names = _join(c.name for c in live)
+    return {
+        21: (FAIL, _join(too_long)) if too_long else (PASS, f"Expiry is reasonable for: {names}"),
+        22: (FAIL, _join(too_wide)) if too_wide else (PASS, f"Not shared with a parent domain: {names}"),
+    }
 
 
 def _certificate(results: list[CheckResult]) -> dict[int, Verdict]:
@@ -276,8 +382,11 @@ def build_checklist(
     html = [p for p in pages if p.html and 200 <= p.status < 300]
     https = [p for p in pages if p.url.startswith("https://") and p.status < 400]
     no_html = "No HTML page was fetched successfully."
+    at = now or datetime.now(UTC)
     v: dict[int, Verdict] = {}
     v.update(_certificate(results))
+    v.update(_cookie_rows(observations.cookies, at))
+    v[9] = _from_rules(results, {"WEB-TLS-007"}, nothing="No HTTPS origin was probed.")
     v.update(_tls_versions(results))
     v[4] = _from_rules(results, {"WEB-TLS-001"})
     v[5] = _from_rules(results, {"WEB-TLS-002"})
@@ -296,7 +405,7 @@ def build_checklist(
     v[18] = _from_rules(results, {"WEB-COOKIE-001"}, nothing=no_cookie)
     v[19] = _from_rules(results, {"WEB-COOKIE-002"}, nothing="No session-like cookie was set on the pages scanned. If the site sets one at login, rerun with authenticated crawling.")
     v[20] = _from_rules(results, {"WEB-COOKIE-003"}, nothing=no_cookie)
-    for row in (24, 25, 26, 27, 28, 29, 30, 31, 34, 42, 43):
+    for row in (23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 34, 35, 36, 37, 38, 39, 42, 43, 66, 67, 69, 70, 71, 73, 77):
         v[row] = _from_facts(facts, row)
     v[33] = _from_rules(results, {"WEB-INFO-004"})
 
@@ -318,6 +427,9 @@ def build_checklist(
     v[56] = _sqli(results)
     sensitive = [p for p in pages if 200 <= p.status < 300 and (p.sets_cookie or p.password_form)]
     v[58] = _from_pages(sensitive, _not_cached, "Sensitive-looking responses send no-store or no-cache", "No sensitive-looking response (login form or cookie) was seen. Rerun with authenticated crawling to check API responses.")
+    none_seen = "No sensitive-looking response (login form or cookie) was seen. Rerun with authenticated crawling."
+    v[59] = _from_pages(sensitive, _pragma, "Sensitive-looking responses send Pragma: no-cache", none_seen)
+    v[60] = _from_pages(sensitive, lambda p: _expires(p, at), "Sensitive-looking responses are already expired", none_seen)
     login = [p for p in html if p.password_form]
     v[61] = _from_pages(login, _not_cached, "Login pages are not cacheable", "No login page was reached by the crawl.")
 

@@ -5,6 +5,7 @@ import { humanize } from "../lib/format";
 
 export interface WebOptions {
   checklist: boolean;
+  checklist_write_methods: boolean;
   respect_robots: boolean;
   tls_verify: boolean;
   check_cors: boolean;
@@ -22,6 +23,7 @@ export interface WebOptions {
 
 export const DEFAULT_WEB_OPTIONS: WebOptions = {
   checklist: false,
+  checklist_write_methods: false,
   respect_robots: true,
   tls_verify: true,
   check_cors: true,
@@ -41,6 +43,7 @@ export const DEFAULT_WEB_OPTIONS: WebOptions = {
 export function webParams(o: WebOptions): ScanParams {
   const p: ScanParams = {};
   if (o.checklist) p.checklist = true;
+  if (o.checklist && o.checklist_write_methods) p.checklist_write_methods = true;
   (["respect_robots", "tls_verify", "check_cors", "run_tls_tool"] as const).forEach((k) => {
     if (!o[k]) p[k] = false;
   });
@@ -69,10 +72,19 @@ export function WebScanOptions({ value, onChange, limits }: { value: WebOptions;
     <Stack gap="xs" aria-label="Web scan options" role="group">
       <Switch
         label="Security inspection checklist (82 points)"
-        description="Fills in the sign-off checklist. Also requests a fixed list of sensitive paths (/.env, /.git/config, backups, …) and sends one TRACE and one CORS preflight per site."
+        description="Fills in the sign-off checklist. Sends extra requests: sensitive paths (/.env, /.git/config, backups, …), TRACE, a CORS preflight, an unknown Host name and weak-cipher handshakes. Also downloads the site's scripts and opens the first page in a headless browser."
         checked={value.checklist}
         onChange={(e) => set("checklist", e.currentTarget.checked)}
       />
+      {value.checklist && (
+        <Switch
+          ml="xl"
+          label="Also test POST, PUT and DELETE"
+          description="Sends each with an empty body to a random path that does not exist, to see whether it is refused. Use against UAT unless you know how production handles them."
+          checked={value.checklist_write_methods}
+          onChange={(e) => set("checklist_write_methods", e.currentTarget.checked)}
+        />
+      )}
       <AdvancedOptions>
         <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
           <Switch label="Respect robots.txt while crawling" checked={value.respect_robots} onChange={(e) => set("respect_robots", e.currentTarget.checked)} />

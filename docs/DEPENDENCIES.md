@@ -22,6 +22,8 @@
 | cvss | 3.6 | LGPL-3.0-or-later | CVSS v3.1/v4.0 vector parsing and base-score computation (`app/models/cvss_calc.py`); a supplied score is always cross-checked against what this library computes from the vector, never trusted verbatim | 09 |
 | fpdf2 | 2.8.9 | LGPL-3.0-only | Pure-Python, searchable/text PDF report rendering (`app/reports/pdf_render.py`); no system/native dependencies (TBD-031) | 10 |
 
+**Optional extra `browser`** (not installed by a plain `poetry install`; TBD-119): `playwright` 1.66.0 (Apache-2.0), with `greenlet` 3.5.6 (MIT) and `pyee` (MIT). Used only by `app/integrations/browser.py` for checklist points 23 and 70, imported lazily, and drives the Edge or Chrome already on the machine, so no browser is downloaded. Install with `poetry install --extras browser`.
+
 Transitive runtime packages: `starlette` 1.9.0 (BSD-3), `pydantic` 2.14.1 / `pydantic-core` 2.50.1 (MIT), `anyio` 4.15.1 (MIT), `idna` 3.20 (BSD-3), `typing-extensions` 4.16.0 (PSF-2.0), `typing-inspection` 0.4.4 (MIT), `annotated-types` 0.8.0 (MIT), `annotated-doc` 0.0.5 (MIT), `click` 8.5.0 (BSD-3), `h11` 0.16.0 (MIT), `colorama` 0.4.6 (BSD, Windows only), **`opentelemetry-api` 1.45.1 (Apache-2.0)**, and (pulled in by `fpdf2`) `pillow` 13.0.0 (MIT-CMU), `fonttools` 4.67.0 (MIT), `defusedxml` 0.7.1 (PSFL).
 
 > **Note on `opentelemetry-api`:** this is a direct dependency of FastAPI 0.150. It is the API package only. With no SDK or exporter installed, it is a no-op and makes **no network calls**. The Workbench does not configure telemetry. Phase 12's "no hidden network requests" review must re-confirm that no OpenTelemetry SDK or exporter ever gets installed.

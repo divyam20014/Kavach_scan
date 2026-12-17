@@ -1,6 +1,8 @@
-# Web Scanner Rule Catalog — `vapt-web-rules` 1.2.0
+# Web Scanner Rule Catalog — `vapt-web-rules` 1.3.0
 
-> Source of truth: `backend/app/scanners/webapp/rules.py` (`CATALOG_VERSION = "1.2.0"`). This document describes it; a change to rule semantics must bump the catalog version and this file.
+> Source of truth: `backend/app/scanners/webapp/rules.py` (`CATALOG_VERSION = "1.3.0"`). This document describes it; a change to rule semantics must bump the catalog version and this file.
+>
+> **1.3.0** added 5 rules for the security checklist (`WEB-TLS-007`, `WEB-METHOD-002`, `WEB-HOST-001`, `WEB-JS-001`, `WEB-JS-002`; TBD-119). They run only in a checklist scan.
 >
 > **1.2.0** turned `WEB-FILE-001` into a real check, run only by a security checklist scan (TBD-118).
 >
@@ -23,7 +25,7 @@ Every rule appears in the scan's `coverage.json`; a rule with no applicable subj
 ## Safe mode by default (TBD-049, TBD-050) — active injection confirmation is opt-in (TBD-115)
 
 - **No injection test input is sent unless explicitly opted in.** By default, SQL injection / XSS coverage comes from *passive* indicators (`WEB-REFL-001`, `WEB-DBERR-001`) and from importing a dedicated tool's results (Phase 08). A project can opt in per probe type via `ScanPolicy.active_probes.sqli_error_differential`/`xss_reflection` (both `false` by default); when on, `WEB-SQLI-001`/`WEB-XSS-001` send a small bounded number of confirmation requests per already-crawled query parameter (and, with `form_post_probes`, per non-login POST form field, never CSRF-token-like or password fields) — never a payload-fuzzing loop, never blind/time-based injection, and gated by a separate, tighter `max_active_probe_requests_per_target` budget on top of the usual scope gate. See TBD_DECISIONS.md.
-- **No sensitive-file probing in an ordinary scan.** `WEB-FILE-001` is `skipped` unless the scan has `checklist: true` (TBD-118), which requests a fixed list of paths per origin and also sends one `TRACE` and one CORS preflight. Directory listings, debug pages and default pages are detected on pages the crawler reaches in either case.
+- **No sensitive-file probing in an ordinary scan.** `WEB-FILE-001` is `skipped` unless the scan has `checklist: true` (TBD-118), which requests a fixed list of paths per origin and also sends the other checklist probes (`HEAD`, `TRACE`, a CORS preflight, an unknown `.invalid` Host, weak-cipher hellos). `POST`/`PUT`/`DELETE` need `checklist_write_methods: true` as well. Directory listings, debug pages and default pages are detected on pages the crawler reaches in either case.
 
 ## Rules
 
@@ -53,6 +55,11 @@ OWASP column: OWASP Top 10:2025 category the rule *relates to* (mapping confiden
 | WEB-INFO-003 | Default installation page (Apache, nginx, IIS, Tomcat) | passive | low / probable | 1188 | A02 |
 | WEB-INFO-004 | Directory listing enabled | passive | medium / confirmed | 548 | A02 |
 | WEB-FILE-001 | Sensitive file is publicly readable (content signature match) — **checklist scans only** | probe | high / confirmed | 538 | A02 |
+| WEB-TLS-007 | Weak TLS cipher suites accepted (NULL, export, DES, 3DES, RC4, anonymous) — **checklist scans only** | probe | medium / confirmed | 327 | A04 |
+| WEB-METHOD-002 | POST/PUT/DELETE to a nonexistent path answered with 2xx — **checklist scans with the method test on** | probe | medium / probable | 650 | A02 |
+| WEB-HOST-001 | Server answers for an unknown Host name — **checklist scans only** | probe | low / confirmed | 16 | A02 |
+| WEB-JS-001 | Provider-format credential in served JavaScript or HTML — **checklist scans only** | probe | high / probable | 798 | A02 |
+| WEB-JS-002 | Public source map containing original source — **checklist scans only** | probe | medium / confirmed | 540 | A02 |
 | WEB-REDIR-001 | Possible open redirect: a URL-valued parameter observed in a redirect to another host (destination never requested) | passive | low / potential | 601 | A01 |
 | WEB-CORS-001 | Untrusted Origin reflected (with credentials: medium; without: low); `*` is an observation | probe | medium / confirmed | 942 | A02 |
 | WEB-CACHE-001 | Sensitive-looking response (sets cookies / password form) without `no-store`/`private` — heuristic | passive | low / potential | 525 | A02 |

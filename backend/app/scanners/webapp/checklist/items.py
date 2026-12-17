@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-LATER = "Not automated yet (planned: new URL checks). Verify manually."
 ACCESS = "Needs test accounts, an API definition or a UAT environment (planned). Verify manually."
 SERVER = "Needs server-side access or files (planned). Verify manually."
 MANUAL = "Has to be confirmed by a person."
@@ -41,7 +40,7 @@ SECTIONS: tuple[Section, ...] = (
         I(6, "TLS 1.2 support", "Enabled"),
         I(7, "TLS 1.3 support", "Enabled"),
         I(8, "Weak TLS protocols", "TLS 1.0 / 1.1 disabled"),
-        I(9, "Weak cipher suites", "Not supported", LATER),
+        I(9, "Weak cipher suites", "Not supported"),
     )),
     Section("HTTP Security Headers", (
         I(10, "X-Content-Type-Options", "nosniff"),
@@ -57,9 +56,9 @@ SECTIONS: tuple[Section, ...] = (
         I(18, "Secure flag", "Enabled for authentication cookies"),
         I(19, "HttpOnly flag", "Enabled for session cookies"),
         I(20, "SameSite attribute", "Lax / Strict as required"),
-        I(21, "Cookie expiration", "Appropriate expiry", LATER),
-        I(22, "Cookie domain", "Restricted to required domain", LATER),
-        I(23, "Sensitive token storage", "No unnecessary exposure in localStorage/sessionStorage", LATER),
+        I(21, "Cookie expiration", "Appropriate expiry"),
+        I(22, "Cookie domain", "Restricted to required domain"),
+        I(23, "Sensitive token storage", "No unnecessary exposure in localStorage/sessionStorage"),
     )),
     Section("Sensitive Files & Directory Protection", (
         I(24, "/.env", "404 / No sensitive content"),
@@ -70,16 +69,16 @@ SECTIONS: tuple[Section, ...] = (
         I(29, "/test.log", "404 / No log exposure"),
         I(30, "/phpinfo.php", "404"),
         I(31, "/server-status", "404"),
-        I(32, "Source map (.map)", "No sensitive source exposure", LATER),
+        I(32, "Source map (.map)", "No sensitive source exposure"),
         I(33, "Directory listing", "Disabled"),
         I(34, "Hidden files / dotfiles", "Restricted"),
     )),
     Section("HTTP Methods Security", (
-        I(35, "Frontend GET", "Allowed", LATER),
-        I(36, "Frontend HEAD", "Allowed", LATER),
-        I(37, "Frontend POST", "403", LATER),
-        I(38, "Frontend PUT", "403", LATER),
-        I(39, "Frontend DELETE", "403", LATER),
+        I(35, "Frontend GET", "Allowed"),
+        I(36, "Frontend HEAD", "Allowed"),
+        I(37, "Frontend POST", "403"),
+        I(38, "Frontend PUT", "403"),
+        I(39, "Frontend DELETE", "403"),
         I(40, "API GET / POST", "Allowed as required", ACCESS),
         I(41, "API PUT / PATCH / DELETE", "Allowed only as required", ACCESS),
         I(42, "API TRACE", "Rejected"),
@@ -105,8 +104,8 @@ SECTIONS: tuple[Section, ...] = (
     )),
     Section("Cache Security", (
         I(58, "Cache-Control", "no-store / no-cache for sensitive API responses"),
-        I(59, "Pragma", "no-cache", LATER),
-        I(60, "Expires", "0", LATER),
+        I(59, "Pragma", "no-cache"),
+        I(60, "Expires", "0"),
         I(61, "Authentication response caching", "Sensitive response not cached"),
         I(62, "Sensitive user data caching", "Not stored in shared caches", ACCESS),
     )),
@@ -114,22 +113,22 @@ SECTIONS: tuple[Section, ...] = (
         I(63, "Access policy file", "Correct policy included", ACCESS),
         I(64, "Authorized IP access", "Allowed", ACCESS),
         I(65, "Unauthorized IP access", "Denied where restriction applies", ACCESS),
-        I(66, "Unknown HTTP Host", "Connection rejected", LATER),
-        I(67, "Unknown HTTPS Host", "Connection rejected", LATER),
+        I(66, "Unknown HTTP Host", "Connection rejected"),
+        I(67, "Unknown HTTPS Host", "Connection rejected"),
     )),
     Section("Frontend & Information Disclosure", (
         I(68, "Mixed content", "No HTTP resources on HTTPS page"),
-        I(69, "JavaScript exposure", "No hardcoded secrets / API keys", LATER),
-        I(70, "Console errors", "No sensitive information disclosure", LATER),
-        I(71, "Source map exposure", "No sensitive source code exposure", LATER),
+        I(69, "JavaScript exposure", "No hardcoded secrets / API keys"),
+        I(70, "Console errors", "No sensitive information disclosure"),
+        I(71, "Source map exposure", "No sensitive source code exposure"),
         I(72, "Error messages", "No stack traces / internal details"),
-        I(73, "Frontend API endpoint", "Correct HTTPS API endpoint", LATER),
+        I(73, "Frontend API endpoint", "Correct HTTPS API endpoint"),
         I(74, "File upload validation", "Type, size and authorization checked", ACCESS),
     )),
     Section("Additional Server-Side VAPT Checks", (
         I(75, "Nginx configuration audit", "No insecure directives", SERVER),
         I(76, "Open ports inspection", "Only required ports exposed"),
-        I(77, "WAF protection", "Appropriate protection enabled", LATER),
+        I(77, "WAF protection", "Appropriate protection enabled"),
         I(78, "Dependency vulnerability scan", "No unresolved critical vulnerabilities", SERVER),
         I(79, "Docker/container security", "Least privilege and restricted exposure", SERVER),
         I(80, "Server OS security", "Security updates applied", SERVER),

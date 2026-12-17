@@ -54,6 +54,10 @@ FORBIDDEN_REQUEST_HEADERS = frozenset(
     }
 )
 ALLOWED_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "POST"})
+#: allowed only on a transport built with `allow_write_probe` (checklist rows 38-39, opt-in)
+WRITE_PROBE_METHODS = frozenset({"PUT", "DELETE"})
+#: a Host override can only name something that cannot exist (RFC 2606)
+_HOST_OVERRIDE = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,200})\.invalid$")
 MAX_HEADER_VALUE = 8192
 _READ_CHUNK = 16384
 
@@ -82,8 +86,24 @@ class HttpClientConfig:
     verify_tls: bool = True
     #: TRACE is refused unless a transport is built for it (the checklist's TRACE probe).
     allow_trace: bool = False
+    #: PUT and DELETE are refused unless a transport is built for the opt-in method probe.
+    allow_write_probe: bool = False
+    #: Host header and SNI to send instead of the target's, to see how a server treats a name
+    #: it does not serve. Only `.invalid` names; the connection still goes to the pinned IP.
+    host_override: str = ""
     user_agent: str = DEFAULT_USER_AGENT
     ssl_context_factory: Callable[[bool], ssl.SSLContext] | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.host_override and not _HOST_OVERRIDE.fullmatch(self.host_override):
+            raise HeaderPolicyError("host_override must be a hostname under .invalid")
+
+    def allows(self, method: str) -> bool:
+        return (
+            method in ALLOWED_METHODS
+            or (method == "TRACE" and self.allow_trace)
+            or (method in WRITE_PROBE_METHODS and self.allow_write_probe)
+        )
 
     @classmethod
     def from_policy(cls, policy: Any, *, verify_tls: bool = True) -> HttpClientConfig:
@@ -174,7 +194,9 @@ class _PinnedTlsConnection(_PinnedConnection):
         is_ip = _is_ip(self.host)
         try:
             wrapped = context.wrap_socket(
-                sock, server_hostname=None if is_ip and not verify else self.host
+                sock,
+                server_hostname=self._config.host_override
+                or (None if is_ip and not verify else self.host),
             )
         except ssl.SSLCertVerificationError as exc:
             sock.close()
@@ -257,7 +279,7 @@ class PinnedHttpTransport:
         self, method: str, authorized: AuthorizedTarget, options: RequestOptions | None = None
     ) -> TransportResponse:
         method = method.upper()
-        if method not in ALLOWED_METHODS and not (method == "TRACE" and self.config.allow_trace):
+        if not self.config.allows(method):
             raise HeaderPolicyError(f"method {method} is not allowed")
         opts = options or RequestOptions()
         extra = validate_request_headers(opts.headers)
@@ -298,7 +320,10 @@ class PinnedHttpTransport:
                 raise
             except (TimeoutError, OSError) as exc:
                 raise TransportError("connect", f"could not connect to {ip}: {exc}"[:300]) from exc
-            conn.putrequest(method, path, skip_host=False, skip_accept_encoding=True)
+            override = self.config.host_override
+            conn.putrequest(method, path, skip_host=bool(override), skip_accept_encoding=True)
+            if override:
+                conn.putheader("Host", override)
             names = {n.lower() for n, _ in extra}
             defaults = [
                 ("User-Agent", self.config.user_agent),
