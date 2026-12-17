@@ -121,6 +121,8 @@ describe("Backup & restore card", () => {
     renderAt("/settings");
     const u = userEvent.setup();
 
+    // Settings is a lazy page: wait for it to render before looking for the file input.
+    await screen.findByRole("button", { name: "Choose backup archive…" });
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     await u.upload(input, uploadedFile());
 
@@ -142,6 +144,8 @@ describe("Backup & restore card", () => {
     });
     renderAt("/settings");
     const u = userEvent.setup();
+    // Settings is a lazy page: wait for it to render before looking for the file input.
+    await screen.findByRole("button", { name: "Choose backup archive…" });
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     await u.upload(input, uploadedFile());
 
@@ -157,6 +161,8 @@ describe("Backup & restore card", () => {
     });
     renderAt("/settings");
     const u = userEvent.setup();
+    // Settings is a lazy page: wait for it to render before looking for the file input.
+    await screen.findByRole("button", { name: "Choose backup archive…" });
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     await u.upload(input, uploadedFile());
 
