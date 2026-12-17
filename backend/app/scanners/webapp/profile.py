@@ -36,6 +36,12 @@ PARAMETERS: dict[str, tuple[type, Any, str]] = {
     "check_cors": (bool, True, "Send one request per origin with a test Origin header"),
     "run_tls_tool": (bool, True, "Run the built-in TLS protocol prober"),
     "check_http_methods": (bool, True, "Send one OPTIONS request per origin to read Allow"),
+    "checklist": (
+        bool,
+        False,
+        "Security inspection checklist: fill in the 82-point checklist and probe for "
+        "sensitive files, TRACE and CORS preflight handling",
+    ),
     "auth_scheme": (
         str,
         "none",
@@ -66,6 +72,14 @@ PARAMETERS: dict[str, tuple[type, Any, str]] = {
         "'none'; never a raw secret value)",
     ),
 }
+
+CHECKLIST_LIMITATIONS = [
+    "Sensitive-file probing requests a fixed list of paths per origin, without credentials; "
+    "files under other names or paths are not found.",
+    "One TRACE request and one CORS preflight are sent per origin; PUT and DELETE are not sent.",
+    "A checklist row is marked Pass only when its check ran. Rows that are not automated yet, "
+    "or had nothing to examine, are Pending.",
+]
 
 LIMITATIONS = [
     "Active SQL injection/XSS confirmation is opt-in and disabled by default (project scan "
@@ -114,6 +128,7 @@ class WebScanProfile(StrictModel):
     profile_version: int = PROFILE_VERSION
     catalog_version: str = CATALOG_VERSION
     safe_mode: bool = True
+    checklist: bool = False
     # Never the secret or the env alias name -- only the non-sensitive scheme/header-name
     # metadata is persisted/displayed (mirrors apisec's `auth_aliases` minimization).
     auth_scheme: Literal["none", "bearer", "header", "cookie", "basic", "form"] = "none"
@@ -204,7 +219,6 @@ GROUPS: list[tuple[str, str, list[str], str | None]] = [
 ]
 ALWAYS_SKIPPED = {
     "cve": "Runs only when a local CVE catalog is imported (none imported in this build)",
-    "sensitive_files": "Not built in: use imported results from a dedicated tool",
 }
 
 
@@ -295,6 +309,9 @@ def build_profile(params: dict[str, Any], policy: ScanPolicy) -> WebScanProfile:
         enabled, reason = True, ""
         if group in ALWAYS_SKIPPED:
             enabled, reason = False, ALWAYS_SKIPPED[group]
+        elif group == "sensitive_files":
+            if not _bool(params, "checklist"):
+                enabled, reason = False, "Runs only in a security checklist scan"
         elif group == "active_sqli" and not policy.active_probes.sqli_error_differential:
             enabled, reason = (
                 False,
@@ -343,7 +360,15 @@ def build_profile(params: dict[str, Any], policy: ScanPolicy) -> WebScanProfile:
         auth_scheme_raw if auth_scheme_raw in AUTH_SCHEMES else "none"
     )
     header_name = params.get("auth_header_name")
+    checklist = _bool(params, "checklist")
+    limitations = list(LIMITATIONS)
+    if checklist:
+        replaced = ("Sensitive-file probing is not built in", "HTTP method checks read")
+        limitations = [t for t in limitations if not t.startswith(replaced)]
+        limitations += CHECKLIST_LIMITATIONS
     return WebScanProfile(
+        checklist=checklist,
+        limitations=limitations,
         auth_scheme=auth_scheme,
         auth_header_name=(
             header_name if isinstance(header_name, str) and header_name else "Authorization"

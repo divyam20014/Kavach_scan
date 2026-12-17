@@ -4,6 +4,7 @@ import { AdvancedOptions } from "./AdvancedOptions";
 import { humanize } from "../lib/format";
 
 export interface WebOptions {
+  checklist: boolean;
   respect_robots: boolean;
   tls_verify: boolean;
   check_cors: boolean;
@@ -20,6 +21,7 @@ export interface WebOptions {
 }
 
 export const DEFAULT_WEB_OPTIONS: WebOptions = {
+  checklist: false,
   respect_robots: true,
   tls_verify: true,
   check_cors: true,
@@ -38,6 +40,7 @@ export const DEFAULT_WEB_OPTIONS: WebOptions = {
 /** Start-request parameters: only values that differ from defaults are sent. */
 export function webParams(o: WebOptions): ScanParams {
   const p: ScanParams = {};
+  if (o.checklist) p.checklist = true;
   (["respect_robots", "tls_verify", "check_cors", "run_tls_tool"] as const).forEach((k) => {
     if (!o[k]) p[k] = false;
   });
@@ -64,6 +67,12 @@ export function WebScanOptions({ value, onChange, limits }: { value: WebOptions;
   const set = <K extends keyof WebOptions>(k: K, v: WebOptions[K]) => onChange({ ...value, [k]: v });
   return (
     <Stack gap="xs" aria-label="Web scan options" role="group">
+      <Switch
+        label="Security inspection checklist (82 points)"
+        description="Fills in the sign-off checklist. Also requests a fixed list of sensitive paths (/.env, /.git/config, backups, …) and sends one TRACE and one CORS preflight per site."
+        checked={value.checklist}
+        onChange={(e) => set("checklist", e.currentTarget.checked)}
+      />
       <AdvancedOptions>
         <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="xs">
           <Switch label="Respect robots.txt while crawling" checked={value.respect_robots} onChange={(e) => set("respect_robots", e.currentTarget.checked)} />

@@ -39,7 +39,7 @@ The scan detail page shows live progress, a stage timeline, counters, and warnin
 ## 6. What this build will never do during a scan
 
 - Send an active exploit payload (SQLi, XSS, or otherwise) — passive indicators only (TBD-049).
-- Probe for sensitive files by guessing paths (TBD-050).
+- Probe for sensitive files by guessing paths, unless you turn on the security inspection checklist for that scan, which requests a fixed list of paths (TBD-050, TBD-118).
 - Perform a mutating/destructive API write, even when a check is "enabled" — schema inventory only (Module 7.5).
 - Use stealth/SYN scanning, OS fingerprinting, or vulnerability-script port scanning — the built-in port scanner is TCP-connect only, pure Python, no external tool.
 - Follow a redirect out of scope, or resolve a target to a private/metadata IP without your explicit internal-target override.

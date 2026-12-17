@@ -1312,3 +1312,18 @@ export interface CustomRuleExport {
   revision: number;
   rules: CustomRuleDefinition[];
 }
+
+export type ChecklistStatus = "pass" | "fail" | "na" | "pending";
+
+export interface ChecklistResult {
+  schema_version: number;
+  generated_at: string;
+  targets: string[];
+  stopped_early: string;
+  counts: { status: ChecklistStatus; count: number }[];
+  total: number;
+  sections: {
+    title: string;
+    rows: { no: number; name: string; expected: string; status: ChecklistStatus; detail: string }[];
+  }[];
+}

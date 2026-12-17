@@ -227,6 +227,29 @@ describe("web scan detail tabs", () => {
     expect(screen.getByRole("tab", { name: "Findings" })).toBeInTheDocument();
   });
 
+  it("shows the security checklist with status filter and export links", async () => {
+    const checklist = {
+      schema_version: 1, generated_at: "2026-11-01T10:02:00Z", targets: ["https://app.example.com/"], stopped_early: "", total: 82,
+      counts: [{ status: "pass", count: 1 }, { status: "fail", count: 1 }, { status: "na", count: 0 }, { status: "pending", count: 80 }],
+      sections: [{ title: "Sensitive Files & Directory Protection", rows: [
+        { no: 24, name: "/.env", expected: "404 / No sensitive content", status: "fail", detail: "content matches environment variable assignments" },
+        { no: 25, name: "/.git/config", expected: "404 / No repository exposure", status: "pass", detail: "HTTP 404" },
+      ] }],
+    };
+    detailApi(
+      job({ output_refs: ["work/summary.json", "work/checklist.json"] }),
+      { [`GET /api/projects/${PID}/scans/${SID}/results/checklist`]: { body: checklist } },
+    );
+    renderAt(`/projects/${PID}/scans/${SID}`);
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole("tab", { name: "Checklist" }));
+    const table = await screen.findByRole("table", { name: "Sensitive Files & Directory Protection" });
+    expect(table).toHaveTextContent("/.git/config");
+    expect(screen.getByRole("link", { name: /sign-off sheet/ })).toHaveAttribute("href", `/api/projects/${PID}/scans/${SID}/checklist/export?format=html`);
+    await u.click(screen.getByRole("radio", { name: "Fail 1" }));
+    expect(screen.getByRole("table", { name: "Sensitive Files & Directory Protection" })).not.toHaveTextContent("/.git/config");
+  });
+
   it("filters the global findings view by scan", async () => {
     const { calls } = detailApi(job());
     renderAt(`/findings?project_id=${PID}&scan_id=${SID}`);

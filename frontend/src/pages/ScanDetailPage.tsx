@@ -9,6 +9,7 @@ import { PageHeader } from "../components/PageHeader";
 import { ErrorAlert, QueryState } from "../components/QueryState";
 import { ScanStateLabel } from "../components/StatusLabel";
 import { formatDateTime, humanize } from "../lib/format";
+import { ChecklistTab } from "./ChecklistTab";
 import { CodeGuardReportTab } from "./CodeGuardReport";
 import { CodeGuardAttackPathsTab, CodeGuardBaselineTab, CodeGuardDataFlowTab, CodeGuardGraphTab, CodeGuardReachabilityTab, CodeGuardRuntimeTab } from "./CodeGuardIntel";
 import { CodeGuardContainersTab } from "./CodeGuardContainers";
@@ -57,6 +58,7 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
   const isApi = scan.module === "api_security";
   const isRepoScan = scan.module === "repo_scan";
   const isCodeGuard = scan.module === "codeguard";
+  const hasChecklist = isWeb && detail.terminal && scan.output_refs.includes("work/checklist.json");
   const hasResults = isWeb || isSurface || isApi || isRepoScan || isCodeGuard;
   // Outputs are written at the end of the run (also on cancellation/limits). A repo_scan
   // writes its own `repo_scan_summary.json` instead of the native engine's `summary.json`.
@@ -159,6 +161,7 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
         <Tabs defaultValue="summary" keepMounted={false} className="kv-tabs-scroll">
           <Tabs.List aria-label="Job detail sections">
             <Tabs.Tab value="summary">Summary</Tabs.Tab>
+            {hasChecklist && <Tabs.Tab value="checklist">Checklist</Tabs.Tab>}
             {isWeb && <Tabs.Tab value="pages">Pages / endpoints</Tabs.Tab>}
             {isSurface && <Tabs.Tab value="hosts">Hosts / ports</Tabs.Tab>}
             {isSurface && <Tabs.Tab value="origins">Web origins</Tabs.Tab>}
@@ -222,6 +225,11 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
 
             </Stack>
           </Tabs.Panel>
+          {hasChecklist && (
+            <Tabs.Panel value="checklist" pt="md">
+              <ChecklistTab scan={scan} />
+            </Tabs.Panel>
+          )}
           {isWeb && (
             <Tabs.Panel value="pages" pt="md">
               <WebPagesTab scan={scan} ready={resultsReady} />

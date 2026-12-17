@@ -1,6 +1,8 @@
-# Web Scanner Rule Catalog — `vapt-web-rules` 1.1.0
+# Web Scanner Rule Catalog — `vapt-web-rules` 1.2.0
 
-> Source of truth: `backend/app/scanners/webapp/rules.py` (`CATALOG_VERSION = "1.1.0"`). This document describes it; a change to rule semantics must bump the catalog version and this file.
+> Source of truth: `backend/app/scanners/webapp/rules.py` (`CATALOG_VERSION = "1.2.0"`). This document describes it; a change to rule semantics must bump the catalog version and this file.
+>
+> **1.2.0** turned `WEB-FILE-001` into a real check, run only by a security checklist scan (TBD-118).
 >
 > **1.1.0** added 5 rules (`WEB-MIXED-001`, `WEB-SRI-001`, `WEB-FORM-001`, `WEB-INFO-005`, `WEB-METHOD-001`) to widen passive/probe detection depth toward OWASP ZAP's passive-scan rule set, at the user's request — still no active injection/exploitation input (TBD-049/050 unchanged).
 
@@ -21,7 +23,7 @@ Every rule appears in the scan's `coverage.json`; a rule with no applicable subj
 ## Safe mode by default (TBD-049, TBD-050) — active injection confirmation is opt-in (TBD-115)
 
 - **No injection test input is sent unless explicitly opted in.** By default, SQL injection / XSS coverage comes from *passive* indicators (`WEB-REFL-001`, `WEB-DBERR-001`) and from importing a dedicated tool's results (Phase 08). A project can opt in per probe type via `ScanPolicy.active_probes.sqli_error_differential`/`xss_reflection` (both `false` by default); when on, `WEB-SQLI-001`/`WEB-XSS-001` send a small bounded number of confirmation requests per already-crawled query parameter (and, with `form_post_probes`, per non-login POST form field, never CSRF-token-like or password fields) — never a payload-fuzzing loop, never blind/time-based injection, and gated by a separate, tighter `max_active_probe_requests_per_target` budget on top of the usual scope gate. See TBD_DECISIONS.md.
-- **No sensitive-file probing.** `WEB-FILE-001` is always `skipped`; directory listings, debug pages and default pages are still detected on pages the crawler reaches.
+- **No sensitive-file probing in an ordinary scan.** `WEB-FILE-001` is `skipped` unless the scan has `checklist: true` (TBD-118), which requests a fixed list of paths per origin and also sends one `TRACE` and one CORS preflight. Directory listings, debug pages and default pages are detected on pages the crawler reaches in either case.
 
 ## Rules
 
@@ -50,7 +52,7 @@ OWASP column: OWASP Top 10:2025 category the rule *relates to* (mapping confiden
 | WEB-INFO-002 | Debug output or stack trace (Python, Werkzeug, Django, Laravel, ASP.NET, Java, PHP, Rails signatures) | passive | medium / probable | 209 | A10 |
 | WEB-INFO-003 | Default installation page (Apache, nginx, IIS, Tomcat) | passive | low / probable | 1188 | A02 |
 | WEB-INFO-004 | Directory listing enabled | passive | medium / confirmed | 548 | A02 |
-| WEB-FILE-001 | Sensitive file exposure probing — **not built in** (always skipped) | tool | — | 538 | A02 |
+| WEB-FILE-001 | Sensitive file is publicly readable (content signature match) — **checklist scans only** | probe | high / confirmed | 538 | A02 |
 | WEB-REDIR-001 | Possible open redirect: a URL-valued parameter observed in a redirect to another host (destination never requested) | passive | low / potential | 601 | A01 |
 | WEB-CORS-001 | Untrusted Origin reflected (with credentials: medium; without: low); `*` is an observation | probe | medium / confirmed | 942 | A02 |
 | WEB-CACHE-001 | Sensitive-looking response (sets cookies / password form) without `no-store`/`private` — heuristic | passive | low / potential | 525 | A02 |

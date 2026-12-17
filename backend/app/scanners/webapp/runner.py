@@ -18,6 +18,7 @@ import json
 import os
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -26,8 +27,16 @@ from app.integrations.http_client import HttpClientConfig, default_transport_fac
 from app.integrations.http_service import HttpExchange, HttpService
 from app.integrations.tls_probe import PROBE_LABEL, TlsProbeReport, probe_protocols
 from app.jobs.context import JobContext, JobStop, RunResult
+from app.models.common import ScanModule, ScanState
 from app.models.project import ScanPolicy
 from app.scanners.webapp.active_checks import ActiveChecks
+from app.scanners.webapp.checklist.evaluate import Observations, build_checklist
+from app.scanners.webapp.checklist.probes import (
+    ProbeFact,
+    preflight_probe,
+    sensitive_file_probes,
+    trace_probe,
+)
 from app.scanners.webapp.checks import PassiveChecks, origin_of
 from app.scanners.webapp.components import (
     ComponentDetector,
@@ -231,6 +240,8 @@ class WebAppRunner:
 
         def on_page(page: PageRecord, exchange: HttpExchange, info: HtmlInfo | None) -> None:
             passive.observe(page, exchange, info)
+            if profile.checklist:
+                state.observations.observe(page, exchange, info)
             if exchange.response is not None:
                 state.components.observe_headers(exchange.final_url, exchange.response.headers)
             if info is not None:
@@ -306,6 +317,10 @@ class WebAppRunner:
                     http_methods_check(html_pages[0] if html_pages else origin + "/", crawl_service)
                 )
 
+        if profile.checklist:
+            ctx.stage("checklist probes", 75)
+            self._checklist_probes(ctx, profile, origins, state)
+
         ctx.stage("tls tool", 80)
         if profile.enabled("tls_tool"):
             self._tls_tool(ctx, origins, state)
@@ -313,6 +328,46 @@ class WebAppRunner:
         ctx.stage("components", 88)
         state.results += state.components.results()
         state.results += cve_results(state.components.components(), self.cve_catalog)
+
+    def _checklist_probes(
+        self, ctx: JobContext, profile: WebScanProfile, origins: list[str], state: _RunState
+    ) -> None:
+        # No session credential or cookie jar: exposure is judged as an anonymous visitor,
+        # and a TRACE response would echo any credential back.
+        config = HttpClientConfig.from_policy(ctx.policy, verify_tls=profile.tls_verify)
+        service = HttpService(ctx, self.transport_factory(config), max_redirects=0)
+        trace_service = HttpService(
+            ctx, self.transport_factory(replace(config, allow_trace=True)), max_redirects=0
+        )
+        for origin in origins:
+            results, facts = sensitive_file_probes(origin, service, ctx.checkpoint)
+            state.results += results
+            state.facts += facts
+            for probe, via in ((trace_probe, trace_service), (preflight_probe, service)):
+                ctx.checkpoint()
+                results, fact = probe(origin, via)
+                state.results += results
+                state.facts.append(fact)
+
+    def _port_snapshot(self, ctx: JobContext) -> dict[str, Any] | None:
+        """The newest completed attack-surface inventory covering a scanned host, if any."""
+        hosts = {urlsplit(t).hostname for t in ctx.scan.authorized_targets}
+        scans = ctx.repo.list_scans(ctx.project_id, sort="created_at", descending=True, limit=200)
+        for scan in scans.items:
+            if scan.module != ScanModule.ATTACK_SURFACE or scan.state not in (
+                ScanState.COMPLETED,
+                ScanState.COMPLETED_WITH_WARNINGS,
+            ):
+                continue
+            try:
+                data = json.loads(
+                    ctx.repo.read_scan_output(ctx.project_id, scan.scan_id, "inventory.json")
+                )
+            except Exception:  # noqa: BLE001, S112 - an unreadable snapshot leaves the row pending
+                continue
+            if isinstance(data, dict) and hosts & set(data.get("hosts") or {}):
+                return data
+        return None
 
     def _tls_tool(self, ctx: JobContext, origins: list[str], state: _RunState) -> None:
         https = [o for o in origins if o.startswith("https://")]
@@ -362,7 +417,7 @@ class WebAppRunner:
                     origin,
                     f"{label}: {tested}",
                     evidence=evidence,
-                    data={"tool": label},
+                    data={"tool": label, "protocols": dict(report.protocols)},
                 )
             )
             legacy = report.legacy_offered
@@ -502,6 +557,18 @@ class WebAppRunner:
             "coverage.json", _json({"catalog_version": CATALOG_VERSION, "results": coverage})
         )
         ctx.write_output("pages.json", _json(pages))
+        if profile.checklist:
+            targets = list(ctx.scan.authorized_targets)
+            checklist = build_checklist(
+                results=results,
+                observations=state.observations,
+                facts=state.facts,
+                hosts={urlsplit(t).hostname or "" for t in targets},
+                targets=targets,
+                port_snapshot=self._port_snapshot(ctx),
+                stopped=stopped,
+            )
+            ctx.write_output("checklist.json", _json(checklist))
         ctx.emit(
             "summary",
             f"{len(crawl.pages)} pages, {len(writer.created)} new findings, "
@@ -518,4 +585,6 @@ class _RunState:
         self.session: FormSession | None = None
         self.crawl: CrawlResult | None = None
         self.components = ComponentDetector()
+        self.observations = Observations()
+        self.facts: list[ProbeFact] = []
         self.tool_versions: dict[str, str] = {}

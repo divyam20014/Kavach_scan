@@ -33,6 +33,15 @@ From a project's page, **Run a scan**, pick a module:
 
 Every scan shows a profile preview (what will run, what's skipped and why, the rate/concurrency/duration limits) before you confirm. You can cancel a running scan at any time, and a visible **kill switch** stops all active scans immediately if you need it.
 
+### Security inspection checklist
+
+To fill in the 82-point sign-off checklist, choose **Web Application Scanner** and turn on **Security inspection checklist** before you confirm. When the scan finishes, open its **Checklist** tab to see each point as Pass, Fail, N/A or Pending with the evidence, and download the sign-off sheet (HTML, printable to PDF) or a CSV.
+
+- A point is Pass only if its check ran. Pending means it is not automated yet, had nothing to examine, or could not be completed; the details say which.
+- The checklist requests a fixed list of sensitive paths (`/.env`, `/.git/config`, …) and sends one `TRACE` and one CORS preflight per site.
+- Include both `http`/80 and `https`/443 in scope, otherwise the HTTP-to-HTTPS redirect cannot be checked. Add the API's origin as a second target to cover it too.
+- Point 56 (SQL injection) needs the project's opt-in `sqli_error_differential` probe. Point 76 (open ports) reads the project's latest Attack Surface Mapper scan, so run that first.
+
 ## 5. Review findings
 
 **Findings** is the cross-project workbench: search, filter, and sort by severity, confidence, status, source, module, CWE/OWASP mapping, and more. Opening a finding shows its evidence (sanitized — no secrets, no raw response bodies by default), an internal risk score (clearly labelled, never CVSS), and its standards mappings. You can:

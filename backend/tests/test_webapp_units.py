@@ -30,7 +30,7 @@ from tests.webfixtures import lab_project
 
 
 def test_catalog_is_versioned_and_complete() -> None:
-    assert CATALOG_VERSION == "1.1.0"
+    assert CATALOG_VERSION == "1.2.0"
     web_rules = [r for r in RULES.values() if r.rule_id.startswith("WEB-")]
     for rule in web_rules:
         assert rule.title and rule.summary
@@ -53,7 +53,7 @@ def test_profile_defaults_are_safe_and_explicit() -> None:
         "active_redirect",
         "sensitive_files",
     }
-    assert "not built in" in disabled["sensitive_files"].lower()
+    assert "checklist" in disabled["sensitive_files"].lower()
     assert all(
         "enable active_probes" in disabled[g]
         for g in ("active_sqli", "active_xss", "active_sqli_boolean", "active_redirect")

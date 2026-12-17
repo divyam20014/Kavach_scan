@@ -80,6 +80,8 @@ class HttpClientConfig:
     max_response_bytes: int = 1024 * 1024
     max_decoded_bytes: int = 2 * 1024 * 1024
     verify_tls: bool = True
+    #: TRACE is refused unless a transport is built for it (the checklist's TRACE probe).
+    allow_trace: bool = False
     user_agent: str = DEFAULT_USER_AGENT
     ssl_context_factory: Callable[[bool], ssl.SSLContext] | None = field(default=None, repr=False)
 
@@ -255,7 +257,7 @@ class PinnedHttpTransport:
         self, method: str, authorized: AuthorizedTarget, options: RequestOptions | None = None
     ) -> TransportResponse:
         method = method.upper()
-        if method not in ALLOWED_METHODS:
+        if method not in ALLOWED_METHODS and not (method == "TRACE" and self.config.allow_trace):
             raise HeaderPolicyError(f"method {method} is not allowed")
         opts = options or RequestOptions()
         extra = validate_request_headers(opts.headers)

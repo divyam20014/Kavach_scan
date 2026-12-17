@@ -184,6 +184,7 @@ RESULT_FILES = {
     "coverage": "coverage.json",
     "pages": "pages.json",
     "profile": "profile.json",
+    "checklist": "checklist.json",
     # repo_scan (secrets / SAST / dependencies)
     "repo_scan_summary": "repo_scan_summary.json",
     # codeguard
@@ -212,6 +213,7 @@ def web_scan_profile(
     tls_verify: bool = True,
     check_cors: bool = True,
     run_tls_tool: bool = True,
+    checklist: bool = False,
 ) -> WebProfilePreview:
     """Preview the web scan profile (checks, budgets, safe mode) for the start dialog."""
     from app.scanners.webapp.profile import build_profile, validate_parameters
@@ -223,6 +225,8 @@ def web_scan_profile(
         "check_cors": check_cors,
         "run_tls_tool": run_tls_tool,
     }
+    if checklist:
+        params["checklist"] = True
     if seed_paths:
         params["seed_paths"] = seed_paths
     if max_pages is not None:
@@ -235,6 +239,36 @@ def web_scan_profile(
         profile=profile.model_dump(mode="json"),
         problems=problems,
         parameters=params,
+    )
+
+
+@router.get("/projects/{project_id}/scans/{scan_id}/checklist/export")
+def export_checklist(
+    project_id: str,
+    scan_id: str,
+    repo: Repository,
+    format: Annotated[str, Query(pattern=r"^(html|csv)$")] = "html",  # noqa: A002
+) -> Response:
+    """The scan's security checklist as a printable sign-off sheet or a CSV."""
+    import json
+
+    from app.core.errors import NotFoundError
+    from app.scanners.webapp.checklist.export import to_csv, to_html
+    from app.storage.errors import RecordNotFoundError
+
+    repo.get_scan(project_id, scan_id)
+    try:
+        raw = repo.read_scan_output(
+            project_id, scan_id, "checklist.json", max_bytes=RESULT_MAX_BYTES
+        )
+        data = redact(json.loads(raw.decode("utf-8")), max_items=20_000)
+    except (RecordNotFoundError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise NotFoundError("This scan has no security checklist") from exc
+    body, media = (to_csv(data), "text/csv") if format == "csv" else (to_html(data), "text/html")
+    return Response(
+        content=body,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="security-checklist.{format}"'},
     )
 
 

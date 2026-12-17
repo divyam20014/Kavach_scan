@@ -82,6 +82,7 @@ SYSTEM_ROUTES = {
     # Phase 05
     "/api/projects/{project_id}/web-scan-profile",
     "/api/projects/{project_id}/scans/{scan_id}/results/{kind}",
+    "/api/projects/{project_id}/scans/{scan_id}/checklist/export",
     # Phase 06
     "/api/projects/{project_id}/surface-scan-profile",
     "/api/projects/{project_id}/surface",

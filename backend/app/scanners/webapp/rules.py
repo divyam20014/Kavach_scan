@@ -20,7 +20,7 @@ from typing import Any
 from app.models.common import Confidence, Severity
 
 CATALOG_ID = "vapt-web-rules"
-CATALOG_VERSION = "1.1.0"
+CATALOG_VERSION = "1.2.0"
 OWASP_VERSION = "2025"
 
 OWASP_TITLES = {
@@ -358,17 +358,19 @@ RULES: dict[str, Rule] = {
         ),
         Rule(
             "WEB-FILE-001",
-            "Sensitive file exposure probing (not built in)",
+            "Sensitive file is publicly readable",
             "misconfiguration",
-            Kind.TOOL,
-            S.INFORMATIONAL,
-            C.NEEDS_REVIEW,
+            Kind.PROBE,
+            S.HIGH,
+            C.CONFIRMED,
             (538,),
             "A02",
-            "This build does not probe for sensitive files. Directory listings, debug and "
-            "default pages are still detected passively on crawled pages. Use imported tool "
-            "results for file-exposure coverage. Always reported as skipped, never as a pass.",
-            "",
+            "A file that should never be served (environment file, repository metadata, "
+            "database dump, backup, log or server status page) was returned with matching "
+            "content. Probed only by a security checklist scan, from a fixed list of paths "
+            "(TBD-118); file contents are not stored.",
+            "Remove the file from the web root or deny access to it at the web server. Rotate "
+            "any credential it contained and assume it has been read.",
             (),
             aggregate=False,
         ),
