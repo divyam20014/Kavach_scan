@@ -161,6 +161,16 @@ main#main { min-width: 0; }
 }
 .kv-technical summary { cursor: pointer; }
 
+/* Findings split view: list left, selected finding right. */
+.kv-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.kv-split-detail { position: sticky; top: 72px; max-height: calc(100vh - 88px); overflow-y: auto; }
+@media (max-width: 75em) {
+  .kv-split { grid-template-columns: minmax(0, 1fr); }
+  .kv-split-detail { position: static; max-height: none; order: -1; }
+}
+.kv-row { cursor: pointer; }
+.kv-row-open { background: var(--mantine-primary-color-light); }
+
 /* Menu count badges */
 .kv-nav-badge {
   min-width: 20px; padding: 1px 6px; border-radius: 999px; font-size: 11px; font-weight: 700;

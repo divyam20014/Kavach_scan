@@ -4,7 +4,7 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { ScanJob } from "../api/types";
-import { mockApi, PID, renderAt, VERSION } from "./utils";
+import { mockApi, PID, renderAt, VERSION, openResultSection } from "./utils";
 
 const SID = "scn_" + "d".repeat(32);
 const base = {
@@ -46,7 +46,7 @@ describe("CodeGuard fixes tab", () => {
       [`GET ${scanBase}/codeguard/remediation`]: { body },
     });
     renderAt(`/projects/${PID}/scans/${SID}`);
-    await userEvent.setup().click(await screen.findByRole("tab", { name: "Fixes" }));
+    await openResultSection(userEvent.setup(), "Code insights", "Fixes");
     expect(await screen.findByText("TLS certificate verification disabled")).toBeInTheDocument();
     expect(screen.getByLabelText("Diff for app.py")).toHaveTextContent("+ return requests.get(url, verify=True).text");
     expect(screen.getByText(/May change behaviour/)).toBeInTheDocument();
@@ -62,7 +62,7 @@ describe("CodeGuard fixes tab", () => {
       [`GET ${scanBase}/codeguard/remediation`]: { body: { ...body, summary: { ...body.summary, with_automatic_fix_rule: 0, suggestions: 0, not_available: 0 }, suggestions: [], unavailable: [] } },
     });
     renderAt(`/projects/${PID}/scans/${SID}`);
-    await userEvent.setup().click(await screen.findByRole("tab", { name: "Fixes" }));
+    await openResultSection(userEvent.setup(), "Code insights", "Fixes");
     expect(await screen.findByText("No automatic fixes apply")).toBeInTheDocument();
   });
 });

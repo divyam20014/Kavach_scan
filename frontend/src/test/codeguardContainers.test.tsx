@@ -4,7 +4,7 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { ScanJob } from "../api/types";
-import { mockApi, PID, renderAt, VERSION } from "./utils";
+import { mockApi, PID, renderAt, VERSION, openResultSection } from "./utils";
 
 const SID = "scn_" + "b".repeat(32);
 const base = {
@@ -41,7 +41,7 @@ describe("CodeGuard containers tab", () => {
       [`GET ${scanBase}/codeguard/containers`]: { body },
     });
     renderAt(`/projects/${PID}/scans/${SID}`);
-    await userEvent.setup().click(await screen.findByRole("tab", { name: "Containers" }));
+    await openResultSection(userEvent.setup(), "Code insights", "Containers");
     expect(await screen.findByText("golang:1.22")).toBeInTheDocument();
     expect(screen.getByText("root (no USER)")).toBeInTheDocument();
     expect(screen.getByText("nginx:1.27")).toBeInTheDocument();

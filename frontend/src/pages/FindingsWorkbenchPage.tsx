@@ -1,8 +1,9 @@
-import { Anchor, Badge, Button, Card, CloseButton, Collapse, Group, MultiSelect, Pagination, Select, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
+import { Anchor, Badge, Button, Card, Checkbox, CloseButton, Collapse, Group, MultiSelect, Pagination, Select, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useDashboard, useFindings } from "../api/hooks";
-import type { AnalystStatus, Confidence, Severity } from "../api/types";
+import type { AnalystStatus, Confidence, FindingListItem, Page, Severity } from "../api/types";
+import { BulkStatusBar, FindingPreview } from "../components/FindingTriage";
 import { PageHeader } from "../components/PageHeader";
 import { EmptyState, QueryState } from "../components/QueryState";
 import { SeverityTiles } from "../components/SeverityChart";
@@ -140,6 +141,120 @@ function SearchInput({ f }: { f: ReturnType<typeof useWorkbenchFilters> }) {
   );
 }
 
+/** True while the key press belongs to a form control or an open dialog, not to the list. */
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(target.closest('input:not([type="checkbox"]), textarea, select, [contenteditable="true"], [role="dialog"], [role="listbox"], [role="menu"]'));
+}
+
+function FindingsList({ page, f }: { page: Page<FindingListItem>; f: ReturnType<typeof useWorkbenchFilters> }) {
+  const items = page.items;
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [ticked, setTicked] = useState<Set<string>>(new Set());
+  const open = items.find((i) => i.finding.finding_id === openId) ?? null;
+  const chosen = items.filter((i) => ticked.has(i.finding.finding_id));
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return;
+      if (e.key === "Escape") return setOpenId(null);
+      if (e.key !== "j" && e.key !== "k") return;
+      const at = items.findIndex((i) => i.finding.finding_id === openId);
+      const next = at < 0 ? 0 : Math.min(items.length - 1, Math.max(0, at + (e.key === "j" ? 1 : -1)));
+      setOpenId(items[next]?.finding.finding_id ?? null);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [items, openId]);
+
+  useEffect(() => {
+    if (openId) document.querySelector(".kv-row-open")?.scrollIntoView?.({ block: "nearest" });
+  }, [openId]);
+
+  const toggle = (id: string, on: boolean) =>
+    setTicked((old) => {
+      const next = new Set(old);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+
+  return (
+    <Stack>
+      {chosen.length > 0 && <BulkStatusBar items={chosen} onDone={() => setTicked(new Set())} />}
+      <div className={open ? "kv-split" : undefined}>
+        <Stack style={{ minWidth: 0 }}>
+          <Card withBorder p={0}>
+            <Table.ScrollContainer minWidth={open ? 420 : 960}>
+              <Table aria-label="Findings">
+                <Table.Caption>
+                  {page.total} finding(s) · showing {page.offset + 1}–{Math.min(page.offset + items.length, page.total)}
+                  {" · "}click a row to preview it, or use j and k to move
+                </Table.Caption>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th scope="col" w={36}>
+                      <Checkbox aria-label="Select all findings on this page" checked={chosen.length === items.length}
+                        indeterminate={chosen.length > 0 && chosen.length < items.length}
+                        onChange={(e) => setTicked(e.currentTarget.checked ? new Set(items.map((i) => i.finding.finding_id)) : new Set())} />
+                    </Table.Th>
+                    <SortHeader label="Severity" field="severity" f={f} />
+                    <SortHeader label="Title" field="title" f={f} />
+                    {!open && <SortHeader label="Risk" field="risk_score" f={f} />}
+                    <SortHeader label="Status" field="analyst_status" f={f} />
+                    {!open && <Table.Th scope="col">Confidence</Table.Th>}
+                    {!open && <Table.Th scope="col">Module</Table.Th>}
+                    {!open && <SortHeader label="Last seen" field="updated_at" f={f} />}
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {items.map((item) => (
+                    <Table.Tr key={item.finding.finding_id}
+                      className={item.finding.finding_id === openId ? "kv-row kv-row-open" : "kv-row"}
+                      aria-selected={item.finding.finding_id === openId}
+                      onClick={(e) => {
+                        if ((e.target as Element).closest("a, input, label, button")) return;
+                        setOpenId(item.finding.finding_id);
+                      }}>
+                      <Table.Td style={{ boxShadow: `inset 4px 0 0 ${severityToken(item.finding.severity).hex}` }}>
+                        <Checkbox aria-label={`Select ${item.finding.title}`} checked={ticked.has(item.finding.finding_id)}
+                          onChange={(e) => toggle(item.finding.finding_id, e.currentTarget.checked)} />
+                      </Table.Td>
+                      <Table.Td><SeverityLabel severity={item.finding.severity} /></Table.Td>
+                      <Table.Td style={{ maxWidth: 420 }}>
+                        <Anchor component={Link} to={`/projects/${item.finding.project_id}/findings/${item.finding.finding_id}`} size="sm" fw={600}>
+                          {item.finding.title}
+                        </Anchor>
+                        {item.finding.merged_into && (
+                          <Text size="xs" c="dimmed">Merged into another finding</Text>
+                        )}
+                        {item.finding.url && (
+                          <Text size="xs" c="dimmed" style={{ wordBreak: "break-all" }}>{item.finding.url}</Text>
+                        )}
+                      </Table.Td>
+                      {!open && <Table.Td><RiskMeter score={item.risk_score} tier={item.risk_tier} /></Table.Td>}
+                      <Table.Td>
+                        <Badge color={STATUS_COLOR[item.finding.analyst_status] ?? "gray"}>{humanize(item.finding.analyst_status)}</Badge>
+                      </Table.Td>
+                      {!open && <Table.Td>{humanize(item.finding.confidence)}</Table.Td>}
+                      {!open && <Table.Td>{humanize(item.module)}</Table.Td>}
+                      {!open && <Table.Td>{formatDateTime(item.finding.updated_at)}</Table.Td>}
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            </Table.ScrollContainer>
+          </Card>
+          {page.total > PAGE_SIZE && (
+            <Pagination total={Math.ceil(page.total / PAGE_SIZE)} value={f.page} onChange={f.setPage} aria-label="Findings pages" />
+          )}
+        </Stack>
+        {open && <FindingPreview projectId={open.finding.project_id} findingId={open.finding.finding_id} onClose={() => setOpenId(null)} />}
+      </div>
+    </Stack>
+  );
+}
+
 export function FindingsWorkbenchPage() {
   const f = useWorkbenchFilters();
   const result = useFindings(f.query);
@@ -247,58 +362,7 @@ export function FindingsWorkbenchPage() {
                 </EmptyState>
               </Card>
             ) : (
-              <Stack>
-                <Card withBorder p={0}>
-                  <Table.ScrollContainer minWidth={900}>
-                    <Table aria-label="Findings">
-                      <Table.Caption>
-                        {page.total} finding(s) · showing {page.offset + 1}–{Math.min(page.offset + page.items.length, page.total)}
-                      </Table.Caption>
-                      <Table.Thead>
-                        <Table.Tr>
-                          <SortHeader label="Severity" field="severity" f={f} />
-                          <SortHeader label="Title" field="title" f={f} />
-                          <SortHeader label="Risk" field="risk_score" f={f} />
-                          <SortHeader label="Status" field="analyst_status" f={f} />
-                          <Table.Th scope="col">Confidence</Table.Th>
-                          <Table.Th scope="col">Module</Table.Th>
-                          <SortHeader label="Last seen" field="updated_at" f={f} />
-                        </Table.Tr>
-                      </Table.Thead>
-                      <Table.Tbody>
-                        {page.items.map((item) => (
-                          <Table.Tr key={item.finding.finding_id}>
-                            <Table.Td style={{ boxShadow: `inset 4px 0 0 ${severityToken(item.finding.severity).hex}` }}>
-                              <SeverityLabel severity={item.finding.severity} />
-                            </Table.Td>
-                            <Table.Td style={{ maxWidth: 420 }}>
-                              <Anchor component={Link} to={`/projects/${item.finding.project_id}/findings/${item.finding.finding_id}`} size="sm" fw={600}>
-                                {item.finding.title}
-                              </Anchor>
-                              {item.finding.merged_into && (
-                                <Text size="xs" c="dimmed">Merged into another finding</Text>
-                              )}
-                              {item.finding.url && (
-                                <Text size="xs" c="dimmed" style={{ wordBreak: "break-all" }}>{item.finding.url}</Text>
-                              )}
-                            </Table.Td>
-                            <Table.Td><RiskMeter score={item.risk_score} tier={item.risk_tier} /></Table.Td>
-                            <Table.Td>
-                              <Badge color={STATUS_COLOR[item.finding.analyst_status] ?? "gray"}>{humanize(item.finding.analyst_status)}</Badge>
-                            </Table.Td>
-                            <Table.Td>{humanize(item.finding.confidence)}</Table.Td>
-                            <Table.Td>{humanize(item.module)}</Table.Td>
-                            <Table.Td>{formatDateTime(item.finding.updated_at)}</Table.Td>
-                          </Table.Tr>
-                        ))}
-                      </Table.Tbody>
-                    </Table>
-                  </Table.ScrollContainer>
-                </Card>
-                {page.total > PAGE_SIZE && (
-                  <Pagination total={Math.ceil(page.total / PAGE_SIZE)} value={f.page} onChange={f.setPage} aria-label="Findings pages" />
-                )}
-              </Stack>
+              <FindingsList page={page} f={f} />
             )
           }
         </QueryState>

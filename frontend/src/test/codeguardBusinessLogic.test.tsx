@@ -3,7 +3,7 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { ScanJob } from "../api/types";
-import { mockApi, PID, renderAt, VERSION } from "./utils";
+import { mockApi, PID, renderAt, VERSION, openResultSection } from "./utils";
 
 const SID = "scn_" + "d".repeat(32);
 const base = {
@@ -44,7 +44,7 @@ describe("CodeGuard business-logic tab", () => {
   it("lists flows with their controls, shows the caveat and filters to flows with findings", async () => {
     setup(body);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("tab", { name: "Business logic" }));
+    await openResultSection(user, "Code insights", "Business logic");
     expect(await screen.findByText("transfer")).toBeInTheDocument();
     expect(screen.getByText("checkout")).toBeInTheDocument();
     expect(screen.getByText("lock, server-side price")).toBeInTheDocument();
@@ -58,7 +58,7 @@ describe("CodeGuard business-logic tab", () => {
 
   it("says when no business flow was found", async () => {
     setup({ ...body, flows: [], total: 0, summary: { ...body.summary, flows: 0, routes: 4, routes_joined_to_handler: 4 } });
-    await userEvent.setup().click(await screen.findByRole("tab", { name: "Business logic" }));
+    await openResultSection(userEvent.setup(), "Code insights", "Business logic");
     expect(await screen.findByText("No business flow found")).toBeInTheDocument();
   });
 });

@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { vi } from "vitest";
 import { AppRoutes, makeQueryClient, Providers } from "../App";
@@ -37,6 +37,12 @@ export function mockApi(handlers: Record<string, Handler | { status?: number; bo
   });
   vi.stubGlobal("fetch", fetchMock);
   return { calls, fetchMock };
+}
+
+/** Opens a scan-result section that lives behind one of the grouped menus. */
+export async function openResultSection(user: { click: (el: Element) => Promise<void> }, group: string, section: string) {
+  await user.click(await screen.findByRole("button", { name: new RegExp(`^${group}`) }));
+  await user.click(await screen.findByRole("menuitem", { name: section }));
 }
 
 export function renderAt(path: string) {

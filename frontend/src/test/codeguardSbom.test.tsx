@@ -4,7 +4,7 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { ScanJob } from "../api/types";
-import { mockApi, PID, renderAt, VERSION } from "./utils";
+import { mockApi, PID, renderAt, VERSION, openResultSection } from "./utils";
 
 const SID = "scn_" + "d".repeat(32);
 const base = {
@@ -39,7 +39,7 @@ describe("CodeGuard SBOM tab", () => {
       [`GET ${scanBase}/codeguard/sbom`]: { body: sbom },
     });
     renderAt(`/projects/${PID}/scans/${SID}`);
-    await userEvent.setup().click(await screen.findByRole("tab", { name: "SBOM" }));
+    await openResultSection(userEvent.setup(), "Code insights", "SBOM");
     expect(await screen.findByText("left-pad")).toBeInTheDocument();
     expect(screen.getByText("not declared")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /CycloneDX/ })).toHaveAttribute("href", `${scanBase}/codeguard/sbom/export?format=cyclonedx`);

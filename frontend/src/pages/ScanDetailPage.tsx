@@ -1,4 +1,4 @@
-import { Alert, Anchor, Badge, Button, Card, Code, Group, Modal, Progress, SimpleGrid, Stack, Table, Tabs, Text, Title } from "@mantine/core";
+import { Menu, Alert, Anchor, Badge, Button, Card, Code, Group, Modal, Progress, SimpleGrid, Stack, Table, Tabs, Text, Title } from "@mantine/core";
 import { notifications } from "@mantine/notifications";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -37,6 +37,42 @@ function tone(state: string, live: boolean): "running" | "ok" | "warn" | "bad" |
 
 const RETRYABLE = new Set(["failed", "interrupted", "cancelled", "expired_authorization", "blocked_scope", "completed_with_warnings"]);
 
+const CODE_INSIGHT_TABS: [string, string][] = [
+  ["paths", "Attack paths"],
+  ["dataflow", "Data flow"],
+  ["reach", "Reachability"],
+  ["api", "API inventory"],
+  ["contract", "API contract"],
+  ["iac", "Infrastructure"],
+  ["containers", "Containers"],
+  ["sbom", "SBOM"],
+  ["logic", "Business logic"],
+  ["graph", "Security graph"],
+  ["runtime", "Runtime correlation"],
+  ["remediation", "Fixes"],
+];
+
+/** A menu that stands in for a run of tabs: it names the open section when one of its own is. */
+function TabGroupMenu({ label, items, active, onSelect }: { label: string; items: [string, string][]; active: string; onSelect: (v: string) => void }) {
+  const current = items.find(([value]) => value === active)?.[1];
+  return (
+    <Menu position="bottom-start" withinPortal>
+      <Menu.Target>
+        <Button size="xs" variant={current ? "light" : "default"}>
+          {current ? `${label}: ${current}` : label} <span aria-hidden="true" style={{ marginLeft: 6 }}>▾</span>
+        </Button>
+      </Menu.Target>
+      <Menu.Dropdown>
+        {items.map(([value, text]) => (
+          <Menu.Item key={value} onClick={() => onSelect(value)} aria-current={value === active || undefined}>
+            {text}
+          </Menu.Item>
+        ))}
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
 export function ScanDetailPage() {
   const { projectId = "", scanId = "" } = useParams();
   const detail = useScanDetail(projectId, scanId);
@@ -55,6 +91,7 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
   const navigate = useNavigate();
   const [confirmCancel, setConfirmCancel] = useState(false);
   const counters = Object.entries(scan.progress.counters);
+  const [tab, setTab] = useState("summary");
   const isWeb = scan.module === "web_app";
   const isSurface = scan.module === "attack_surface";
   const isApi = scan.module === "api_security";
@@ -162,34 +199,37 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
             {scan.warnings.length > 5 && <Text size="xs" mt={4}>Showing the latest 5. All {scan.warnings.length} are in the Warnings tab.</Text>}
           </Alert>
         )}
-        <Tabs defaultValue="summary" keepMounted={false} className="kv-tabs-scroll">
-          <Tabs.List aria-label="Job detail sections">
-            <Tabs.Tab value="summary">Summary</Tabs.Tab>
-            {hasChecklist && <Tabs.Tab value="checklist">Checklist</Tabs.Tab>}
-            {isWeb && <Tabs.Tab value="pages">Pages / endpoints</Tabs.Tab>}
-            {isSurface && <Tabs.Tab value="hosts">Hosts / ports</Tabs.Tab>}
-            {isSurface && <Tabs.Tab value="origins">Web origins</Tabs.Tab>}
-            {hasResults && <Tabs.Tab value="findings">Findings</Tabs.Tab>}
-            {isSurface && <Tabs.Tab value="changes">Changes</Tabs.Tab>}
-            <Tabs.Tab value="logs">Logs</Tabs.Tab>
-            <Tabs.Tab value="warnings">Warnings ({scan.warnings.length + scan.errors.length})</Tabs.Tab>
-            {hasResults && !isRepoScan && <Tabs.Tab value="coverage">Coverage</Tabs.Tab>}
-            {isCodeGuard && <Tabs.Tab value="api">API inventory</Tabs.Tab>}
-            {isCodeGuard && <Tabs.Tab value="paths">Attack paths</Tabs.Tab>}
-            {isCodeGuard && <Tabs.Tab value="reach">Reachability</Tabs.Tab>}
-            {isCodeGuard && <Tabs.Tab value="graph">Security graph</Tabs.Tab>}
-            {isCodeGuard && <Tabs.Tab value="dataflow">Data flow</Tabs.Tab>}
-            {isCodeGuard && <Tabs.Tab value="iac">Infrastructure</Tabs.Tab>}
-            {isCodeGuard && <Tabs.Tab value="containers">Containers</Tabs.Tab>}
-            {isCodeGuard && <Tabs.Tab value="contract">API contract</Tabs.Tab>}
-            {isCodeGuard && <Tabs.Tab value="logic">Business logic</Tabs.Tab>}
-            {isCodeGuard && <Tabs.Tab value="remediation">Fixes</Tabs.Tab>}
-            {isCodeGuard && <Tabs.Tab value="sbom">SBOM</Tabs.Tab>}
-            {isCodeGuard && <Tabs.Tab value="runtime">Runtime correlation</Tabs.Tab>}
-            {isCodeGuard && <Tabs.Tab value="baseline">Baseline</Tabs.Tab>}
-            {isCodeGuard && <Tabs.Tab value="compare">Compare</Tabs.Tab>}
-            {isCodeGuard && <Tabs.Tab value="report">Report</Tabs.Tab>}
-          </Tabs.List>
+        <Tabs value={tab} onChange={(v) => setTab(v ?? "summary")} keepMounted={false} className="kv-tabs-scroll">
+          {isCodeGuard ? (
+            <Group gap="xs" align="center" wrap="wrap">
+              <Tabs.List aria-label="Job detail sections">
+                <Tabs.Tab value="summary">Summary</Tabs.Tab>
+                <Tabs.Tab value="findings">Findings</Tabs.Tab>
+                <Tabs.Tab value="report">Report</Tabs.Tab>
+              </Tabs.List>
+              <TabGroupMenu label="Code insights" active={tab} onSelect={setTab} items={CODE_INSIGHT_TABS} />
+              <TabGroupMenu label="Diagnostics" active={tab} onSelect={setTab} items={[
+                ["logs", "Logs"],
+                ["warnings", `Warnings (${scan.warnings.length + scan.errors.length})`],
+                ["coverage", "Coverage"],
+                ["baseline", "Baseline"],
+                ["compare", "Compare"],
+              ]} />
+            </Group>
+          ) : (
+            <Tabs.List aria-label="Job detail sections">
+              <Tabs.Tab value="summary">Summary</Tabs.Tab>
+              {hasChecklist && <Tabs.Tab value="checklist">Checklist</Tabs.Tab>}
+              {isWeb && <Tabs.Tab value="pages">Pages / endpoints</Tabs.Tab>}
+              {isSurface && <Tabs.Tab value="hosts">Hosts / ports</Tabs.Tab>}
+              {isSurface && <Tabs.Tab value="origins">Web origins</Tabs.Tab>}
+              {hasResults && <Tabs.Tab value="findings">Findings</Tabs.Tab>}
+              {isSurface && <Tabs.Tab value="changes">Changes</Tabs.Tab>}
+              <Tabs.Tab value="logs">Logs</Tabs.Tab>
+              <Tabs.Tab value="warnings">Warnings ({scan.warnings.length + scan.errors.length})</Tabs.Tab>
+              {hasResults && !isRepoScan && <Tabs.Tab value="coverage">Coverage</Tabs.Tab>}
+            </Tabs.List>
+          )}
           <Tabs.Panel value="summary" pt="md">
             <Stack gap="md">
               {isWeb && <WebSummaryPanel scan={scan} ready={resultsReady} />}

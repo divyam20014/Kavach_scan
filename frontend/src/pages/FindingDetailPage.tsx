@@ -45,7 +45,7 @@ function RiskBadge({ tier, score }: { tier: string; score: number }) {
  * the backend before this ever reaches the client (never a raw, unredacted capture). A
  * dangling evidence reference (the record was deleted since) is simply absent from the
  * response, not an error. */
-function EvidenceCard({ projectId, findingId }: { projectId: string; findingId: string }) {
+export function EvidenceCard({ projectId, findingId }: { projectId: string; findingId: string }) {
   const query = useFindingEvidence(projectId, findingId);
   return (
     <Card withBorder component="section" aria-labelledby="evidence-h" className="kv-block kv-block-evidence">

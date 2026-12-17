@@ -4,7 +4,7 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { ScanJob } from "../api/types";
-import { mockApi, PID, renderAt, VERSION } from "./utils";
+import { mockApi, PID, renderAt, VERSION, openResultSection } from "./utils";
 
 const SID = "scn_" + "c".repeat(32);
 const base = {
@@ -40,7 +40,7 @@ describe("CodeGuard infrastructure tab", () => {
       [`GET ${scanBase}/codeguard/iac`]: { body: iac },
     });
     renderAt(`/projects/${PID}/scans/${SID}`);
-    await userEvent.setup().click(await screen.findByRole("tab", { name: "Infrastructure" }));
+    await openResultSection(userEvent.setup(), "Code insights", "Infrastructure");
     expect(await screen.findByText("prod/web")).toBeInTheDocument();
     expect(screen.getByText("aws_s3_bucket")).toBeInTheDocument();
     expect(screen.getByText("1 infrastructure file(s) were not analysed")).toBeInTheDocument();

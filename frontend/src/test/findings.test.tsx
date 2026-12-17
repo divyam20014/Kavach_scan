@@ -66,6 +66,62 @@ describe("Findings workbench page", () => {
     expect(link).toHaveAttribute("href", `/projects/${PID}/findings/${FID}`);
   });
 
+  it("previews findings beside the list and moves between them with j and k", async () => {
+    const other = finding({ finding_id: "fnd_" + "9".repeat(32), title: "Cookie without Secure" });
+    mockApi({
+      ...base,
+      "GET /api/findings": { body: { items: [listItem(), listItem({ finding: other })], total: 2, offset: 0, limit: 25, errors: [] } },
+      [`GET /api/projects/${PID}/findings/${FID}`]: { body: detailView() },
+      [`GET /api/projects/${PID}/findings/${other.finding_id}`]: { body: detailView({ finding: other }) },
+    });
+    renderAt("/findings");
+    await screen.findByRole("table", { name: "Findings" });
+    expect(screen.queryByRole("complementary", { name: "Selected finding" })).not.toBeInTheDocument();
+    const u = userEvent.setup();
+    await u.keyboard("j");
+    const pane = await screen.findByRole("complementary", { name: "Selected finding" });
+    expect(await within(pane).findByRole("heading", { name: "Reflected XSS in search" })).toBeInTheDocument();
+    await u.keyboard("j");
+    expect(await within(pane).findByRole("heading", { name: "Cookie without Secure" })).toBeInTheDocument();
+    await u.keyboard("k");
+    expect(await within(pane).findByRole("heading", { name: "Reflected XSS in search" })).toBeInTheDocument();
+    await u.keyboard("{Escape}");
+    expect(screen.queryByRole("complementary", { name: "Selected finding" })).not.toBeInTheDocument();
+  });
+
+  it("does not treat j and k as shortcuts while typing in the search box", async () => {
+    mockApi({ ...base, "GET /api/findings": { body: { items: [listItem()], total: 1, offset: 0, limit: 25, errors: [] } } });
+    renderAt("/findings");
+    await screen.findByRole("table", { name: "Findings" });
+    await userEvent.setup().type(screen.getByRole("textbox", { name: "Search" }), "jk");
+    expect(screen.queryByRole("complementary", { name: "Selected finding" })).not.toBeInTheDocument();
+  });
+
+  it("changes the status of the ticked findings, each with its own revision", async () => {
+    const other = finding({ finding_id: "fnd_" + "9".repeat(32), title: "Cookie without Secure", revision: 7 });
+    const { calls } = mockApi({
+      ...base,
+      "GET /api/findings": { body: { items: [listItem(), listItem({ finding: other })], total: 2, offset: 0, limit: 25, errors: [] } },
+      [`PATCH /api/projects/${PID}/findings/${FID}`]: { body: detailView() },
+      [`PATCH /api/projects/${PID}/findings/${other.finding_id}`]: { body: detailView({ finding: other }) },
+    });
+    renderAt("/findings");
+    await screen.findByRole("table", { name: "Findings" });
+    const u = userEvent.setup();
+    await u.click(screen.getByRole("checkbox", { name: "Select all findings on this page" }));
+    const bar = screen.getByRole("region", { name: "Bulk actions" });
+    expect(within(bar).getByText("2 selected")).toBeInTheDocument();
+    expect(within(bar).getByRole("button", { name: "Apply" })).toBeDisabled();
+    await u.click(within(bar).getByPlaceholderText("Set status to…"));
+    await u.click((await screen.findAllByRole("option", { name: "False positive", hidden: true })).at(-1)!);
+    await u.click(within(bar).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(2));
+    expect(calls.filter((c) => c.method === "PATCH").map((c) => c.body)).toEqual([
+      { expected_revision: finding().revision, analyst_status: "false_positive" },
+      { expected_revision: 7, analyst_status: "false_positive" },
+    ]);
+  });
+
   it("sorts by risk, highest first, unless the URL says otherwise", async () => {
     const spy = vi.spyOn(globalThis, "fetch");
     mockApi({ ...base, "GET /api/findings": { body: { items: [listItem()], total: 1, offset: 0, limit: 25, errors: [] } } });

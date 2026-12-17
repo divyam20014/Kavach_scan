@@ -4,7 +4,7 @@ import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { ScanJob } from "../api/types";
-import { mockApi, PID, renderAt, VERSION } from "./utils";
+import { mockApi, PID, renderAt, VERSION, openResultSection } from "./utils";
 
 const SID = "scn_" + "c".repeat(32);
 const base = {
@@ -43,7 +43,7 @@ describe("CodeGuard API contract tab", () => {
       [`GET ${scanBase}/codeguard/contract`]: { body },
     });
     renderAt(`/projects/${PID}/scans/${SID}`);
-    await userEvent.setup().click(await screen.findByRole("tab", { name: "API contract" }));
+    await openResultSection(userEvent.setup(), "Code insights", "API contract");
     expect(await screen.findByText("openapi.yaml")).toBeInTheDocument();
     expect(screen.getByText("/v1/secret-admin")).toBeInTheDocument();
     expect(screen.getByText("matched in code")).toBeInTheDocument();
@@ -59,7 +59,7 @@ describe("CodeGuard API contract tab", () => {
       [`GET ${scanBase}/codeguard/contract`]: { body: { ...body, summary: { ...body.summary, drift_assessed: false }, undocumented: [], files: [] } },
     });
     renderAt(`/projects/${PID}/scans/${SID}`);
-    await userEvent.setup().click(await screen.findByRole("tab", { name: "API contract" }));
+    await openResultSection(userEvent.setup(), "Code insights", "API contract");
     expect(await screen.findByText("Not compared with code")).toBeInTheDocument();
   });
 });
