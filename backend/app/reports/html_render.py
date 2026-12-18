@@ -64,7 +64,8 @@ tr { page-break-inside: avoid; }
 .badge.sev-medium { background: var(--med); color: #fff; }
 .badge.sev-low { background: var(--low); color: #fff; }
 .badge.sev-informational { background: var(--info); color: #fff; }
-.sevbar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--line);
+.sevbar { display: flex; height: 14px; border-radius: 7px; overflow: hidden;
+  background: var(--line);
   margin: 0.75rem 0; }
 .sevbar span { display: block; height: 100%; }
 .sevbar .b-critical { background: var(--crit); } .sevbar .b-high { background: var(--high); }
@@ -80,8 +81,10 @@ tr { page-break-inside: avoid; }
 .tile.t-medium { border-top-color: var(--med); } .tile.t-low { border-top-color: var(--low); }
 .finding { border: 1px solid var(--line); border-left: 5px solid var(--info); border-radius: 8px;
   padding: 1rem 1.25rem; margin: 1.25rem 0; }
-.finding.f-critical { border-left-color: var(--crit); } .finding.f-high { border-left-color: var(--high); }
-.finding.f-medium { border-left-color: var(--med); } .finding.f-low { border-left-color: var(--low); }
+.finding.f-critical { border-left-color: var(--crit); }
+.finding.f-high { border-left-color: var(--high); }
+.finding.f-medium { border-left-color: var(--med); }
+.finding.f-low { border-left-color: var(--low); }
 .finding h3 { margin: 0 0 0.3rem; }
 .meta { color: var(--muted); font-size: 0.82rem; margin: 0 0 0.75rem; }
 .blk { margin: 0.8rem 0; padding: 0.6rem 0.9rem; border-radius: 6px; background: var(--bg);
@@ -89,7 +92,8 @@ tr { page-break-inside: avoid; }
 .blk p { margin: 0.3rem 0; } .blk ul, .blk ol { margin: 0.3rem 0; padding-left: 1.2rem; }
 .blk-issue { border-left-color: var(--low); } .blk-issue h4 { color: var(--low); }
 .blk-evidence { border-left-color: #475569; } .blk-evidence h4 { color: #475569; }
-.blk-solution { border-left-color: var(--ok); background: #f0fdf4; } .blk-solution h4 { color: var(--ok); }
+.blk-solution { border-left-color: var(--ok); background: #f0fdf4; }
+.blk-solution h4 { color: var(--ok); }
 .blk-ref { background: transparent; border-left-color: var(--line); font-size: 0.85rem; }
 .blk-ref h4 { color: var(--muted); }
 .muted { color: var(--muted); font-size: 0.9em; }
