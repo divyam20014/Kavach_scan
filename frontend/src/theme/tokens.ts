@@ -33,17 +33,19 @@ export interface SeverityToken {
   hex: string;
   /** Soft tint for backgrounds. */
   soft: string;
+  /** Text colour for labels on `soft` (>= 4.5:1; `hex` alone is not safe for small text). */
+  ink: string;
   /** Shape cue so severity never depends on colour alone. */
   symbol: string;
   label: string;
 }
 
 export const SEVERITY_TOKENS: Record<SeverityKey, SeverityToken> = {
-  critical: { mantine: "red", hex: "#c92a2a", soft: "#fff5f5", symbol: "◆", label: "Critical" },
-  high: { mantine: "orange", hex: "#e8590c", soft: "#fff4e6", symbol: "▲", label: "High" },
-  medium: { mantine: "yellow", hex: "#f08c00", soft: "#fff9db", symbol: "■", label: "Medium" },
-  low: { mantine: "blue", hex: "#1c7ed6", soft: "#e7f5ff", symbol: "●", label: "Low" },
-  informational: { mantine: "gray", hex: "#868e96", soft: "#f1f3f5", symbol: "○", label: "Informational" },
+  critical: { mantine: "red", hex: "#c92a2a", soft: "#fff5f5", ink: "#a61e1e", symbol: "◆", label: "Critical" },
+  high: { mantine: "orange", hex: "#e8590c", soft: "#fff4e6", ink: "#b43c00", symbol: "▲", label: "High" },
+  medium: { mantine: "yellow", hex: "#f08c00", soft: "#fff9db", ink: "#7a4f00", symbol: "■", label: "Medium" },
+  low: { mantine: "blue", hex: "#1c7ed6", soft: "#e7f5ff", ink: "#1864ab", symbol: "●", label: "Low" },
+  informational: { mantine: "gray", hex: "#868e96", soft: "#f1f3f5", ink: "#495057", symbol: "○", label: "Informational" },
 };
 
 /** Accepts CodeGuard's short "info" as well as the platform's "informational". */
@@ -53,3 +55,8 @@ export function severityToken(severity: string): SeverityToken {
 }
 
 export const SEVERITY_ORDER: SeverityKey[] = ["critical", "high", "medium", "low", "informational"];
+
+/** Stacking scale shared with `styles.css` (--kv-z-*): sticky table headers < sticky bars <
+ * app chrome < modals (incl. global search) < toasts < skip link. Mantine's own layers
+ * (header 100, modal 200, notifications 400) sit inside the same order. */
+export const Z = { stickyHead: 1, stickyBar: 10, chrome: 100, modal: 200, toast: 400, skip: 1000 } as const;

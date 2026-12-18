@@ -7,6 +7,25 @@ import { SEVERITY_ORDER, SEVERITY_TOKENS, severityToken } from "../theme/tokens"
 
 type Counts = Record<string, number | undefined>;
 
+const GLYPH: Record<string, JSX.Element> = {
+  critical: <path d="M6 1 11 6 6 11 1 6z" fill="currentColor" />,
+  high: <path d="M6 1.2 11 10.5H1z" fill="currentColor" />,
+  medium: <rect x="1.5" y="1.5" width="9" height="9" rx="1" fill="currentColor" />,
+  low: <circle cx="6" cy="6" r="4.6" fill="currentColor" />,
+  informational: <circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" strokeWidth="1.6" />,
+};
+
+/** Severity shape as an SVG (not a text glyph): the same four-shape cue in every font and
+ * in dark mode, so severity never depends on colour alone. Decorative; the label carries the name. */
+export function SeverityGlyph({ severity, size = 12 }: { severity: string; size?: number }) {
+  const key = severity === "info" ? "informational" : severity;
+  return (
+    <svg className="kv-glyph" width={size} height={size} viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+      {GLYPH[key] ?? GLYPH.informational}
+    </svg>
+  );
+}
+
 function normalise(counts: Counts): Record<string, number> {
   const out: Record<string, number> = {};
   for (const [k, v] of Object.entries(counts)) {
@@ -25,12 +44,12 @@ export function SeverityTiles({ counts, onSelect }: { counts: Counts; onSelect?:
         const t = SEVERITY_TOKENS[k];
         const inner = (
           <>
-            <b style={{ color: (c[k] ?? 0) > 0 ? t.hex : undefined }}>{c[k] ?? 0}</b>
-            <span><span aria-hidden="true">{t.symbol} </span>{t.label}</span>
+            <b data-sev={(c[k] ?? 0) > 0 ? k : undefined}>{c[k] ?? 0}</b>
+            <span><SeverityGlyph severity={k} size={10} /> {t.label}</span>
           </>
         );
         return onSelect ? (
-          <button key={k} type="button" className="kv-stat kv-stat-btn" style={{ borderTop: `4px solid ${t.hex}` }} onClick={() => onSelect(k)}>
+          <button key={k} type="button" className="kv-stat kv-stat-btn" style={{ borderTop: `4px solid ${t.hex}` }} onClick={() => onSelect(k)} aria-label={`${t.label}: ${c[k] ?? 0}. Filter by this severity`}>
             {inner}
           </button>
         ) : (
@@ -89,7 +108,7 @@ export function SeverityDonut({ counts, size = 148 }: { counts: Counts; size?: n
   return (
     <div style={{ position: "relative", width: size, height: size }} aria-hidden="true">
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ transform: "rotate(-90deg)" }}>
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#e9ecef" strokeWidth={16} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--kv-track)" strokeWidth={16} />
         {total > 0 &&
           SEVERITY_ORDER.filter((k) => (c[k] ?? 0) > 0).map((k) => {
             const len = ((c[k] ?? 0) / total) * circ;

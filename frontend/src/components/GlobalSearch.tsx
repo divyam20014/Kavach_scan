@@ -1,5 +1,5 @@
-import { Anchor, Button, Modal, Stack, Text, TextInput } from "@mantine/core";
-import { useDebouncedValue } from "@mantine/hooks";
+import { Anchor, Button, Modal, Skeleton, Stack, Text, TextInput } from "@mantine/core";
+import { useDebouncedValue, useMediaQuery } from "@mantine/hooks";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -64,9 +64,9 @@ function Results({ term, onGo }: { term: string; onGo: () => void }) {
           <Hit key={a.asset_id} to={`/projects/${a.project_id}?tab=assets`} label={a.locator} detail={humanize(a.asset_type)} onGo={onGo} />
         ))}
       </Section>
-      {!pending && failed && <Text size="sm" c="red">Some results could not be loaded.</Text>}
+      {!pending && failed && <Text size="sm" c="red.7" role="alert">Some results could not be loaded. Check the connection and try again.</Text>}
       {!pending && !failed && empty && <Text size="sm" c="dimmed">Nothing matches “{term}”.</Text>}
-      {pending && <Text size="sm" c="dimmed">Searching…</Text>}
+      {pending && <Stack gap={6} aria-label="Searching" role="status"><Skeleton height={14} width="60%" /><Skeleton height={14} width="80%" /><Skeleton height={14} width="45%" /></Stack>}
     </Stack>
   );
 }
@@ -76,6 +76,8 @@ export function GlobalSearch() {
   const [opened, setOpened] = useState(false);
   const [text, setText] = useState("");
   const [term] = useDebouncedValue(text.trim(), 250);
+  // Full-screen sheet on phones so results never sit under the on-screen keyboard.
+  const phone = useMediaQuery("(max-width: 30em)");
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
@@ -95,9 +97,9 @@ export function GlobalSearch() {
       <Button size="xs" variant="default" onClick={() => setOpened(true)} aria-label="Search" aria-keyshortcuts="Control+K">
         Search<Text span size="xs" c="dimmed" ml={8} visibleFrom="md" aria-hidden="true">Ctrl K</Text>
       </Button>
-      <Modal opened={opened} onClose={close} title="Search" size="lg">
+      <Modal opened={opened} onClose={close} title="Search" size="lg" fullScreen={phone} returnFocus>
         <TextInput aria-label="Search projects, findings, hosts and CVEs" placeholder="Project, finding, host or CVE id…"
-          value={text} onChange={(e) => setText(e.currentTarget.value)} data-autofocus />
+          value={text} onChange={(e) => setText(e.currentTarget.value)} data-autofocus autoComplete="off" enterKeyHint="search" />
         {term.length >= 2 ? <Results term={term} onGo={close} /> : <Text size="sm" c="dimmed" mt="md">Type at least two characters.</Text>}
       </Modal>
     </>

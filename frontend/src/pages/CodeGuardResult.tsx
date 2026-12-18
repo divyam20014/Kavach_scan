@@ -12,7 +12,7 @@ import type {
 } from "../api/types";
 import { EmptyState, QueryState } from "../components/QueryState";
 import { humanize } from "../lib/format";
-import { SeverityBar, SeverityTiles } from "../components/SeverityChart";
+import { SeverityBar, SeverityGlyph, SeverityTiles, StackedBar } from "../components/SeverityChart";
 import { severityToken } from "../theme/tokens";
 
 const SEV_ORDER = ["critical", "high", "medium", "low", "info"];
@@ -47,7 +47,7 @@ function SeverityOverview({ counts }: { counts: Record<string, number> }) {
 }
 
 const SevBadge = ({ severity }: { severity: string }) => (
-  <Badge color={severityToken(severity).mantine} variant="light" leftSection={<span aria-hidden="true">{severityToken(severity).symbol}</span>}>{severity}</Badge>
+  <Badge color={severityToken(severity).mantine} variant="light" className="kv-sev" data-sev={severity === "info" ? "informational" : severity} leftSection={<SeverityGlyph severity={severity} />}>{severity}</Badge>
 );
 
 export function CodeGuardSummaryPanel({ scan, ready }: { scan: ScanJob; ready: boolean }) {
@@ -137,14 +137,14 @@ function EvidenceCard({ f }: { f: CodeGuardEvidence }) {
           <Text size="xs" c="dimmed" ta="right">{f.rule_id} · {f.engine} · <Badge variant="outline" size="xs">{f.confidence}</Badge></Text>
         </Group>
 
-        <div className="kv-block kv-block-issue" style={{ padding: "8px 12px", background: "#f8fafc" }}>
+        <div className="kv-block kv-block-issue" style={{ padding: "8px 12px", background: "var(--kv-surface-2)" }}>
           <Text size="xs" fw={700} tt="uppercase" c="blue.7" style={{ letterSpacing: "0.06em" }}>Issue</Text>
           <Text size="sm">{f.message}</Text>
           {f.explanation && <Text size="sm" c="dimmed">{f.explanation}</Text>}
           {f.impact && <Text size="sm"><b>Impact:</b> {f.impact}</Text>}
         </div>
 
-        <div className="kv-block kv-block-evidence" style={{ padding: "8px 12px", background: "#f8fafc" }}>
+        <div className="kv-block kv-block-evidence" style={{ padding: "8px 12px", background: "var(--kv-surface-2)" }}>
           <Text size="xs" fw={700} tt="uppercase" c="gray.7" style={{ letterSpacing: "0.06em" }}>Evidence</Text>
           <Text size="sm"><Code>{f.path}:{f.line}</Code></Text>
           {f.code && <CodeBlock code={f.code} line={f.line} label="Flagged line" />}
@@ -306,16 +306,37 @@ function CompareResult({ projectId, base, head }: { projectId: string; base: str
     <QueryState query={cmp} loadingLabel="Comparing scans…">
       {(c: CodeGuardCompare) => (
         <Stack gap="sm">
-          <Group gap="xs" role="status">
-            <Badge color="red" variant="light">{c.summary.new} new</Badge>
-            <Badge color="green" variant="light">{c.summary.fixed} fixed</Badge>
-            <Badge variant="light">{c.summary.unchanged} unchanged</Badge>
-          </Group>
+          {/* Counts as text tiles (read by screen readers) plus a proportional bar. */}
+          <div className="kv-diff" role="status" aria-label="Comparison summary">
+            <div data-kind="new"><b>{c.summary.new}</b><span>New</span></div>
+            <div data-kind="fixed"><b>{c.summary.fixed}</b><span>Fixed</span></div>
+            <div data-kind="same"><b>{c.summary.unchanged}</b><span>Unchanged</span></div>
+          </div>
+          <StackedBar
+            segments={[
+              { key: "new", label: "New", value: c.summary.new, color: "var(--kv-sev-critical)" },
+              { key: "fixed", label: "Fixed", value: c.summary.fixed, color: "#2f9e44" },
+              { key: "same", label: "Unchanged", value: c.summary.unchanged, color: "var(--kv-sev-informational)" },
+            ]}
+          />
           {(["new", "fixed"] as const).map((k) => (
             <Card key={k} withBorder component="section" aria-label={`${k} findings`}>
-              <Title order={3} size="h5" mb="xs">{k === "new" ? "New in this scan" : "Fixed since the base scan"}</Title>
+              <Title order={3} size="h5" mb="xs">{k === "new" ? `New in this scan (${c[k].length})` : `Fixed since the base scan (${c[k].length})`}</Title>
               {c[k].length === 0 ? <Text size="sm" c="dimmed">None.</Text> : (
-                <List size="sm">{c[k].map((f) => <List.Item key={f.fingerprint}>{f.severity} · {f.title} — <Code>{f.path}:{f.line}</Code></List.Item>)}</List>
+                <Table.ScrollContainer minWidth={420}>
+                  <Table verticalSpacing={6}>
+                    <Table.Thead><Table.Tr><Table.Th scope="col">Severity</Table.Th><Table.Th scope="col">Finding</Table.Th><Table.Th scope="col">Location</Table.Th></Table.Tr></Table.Thead>
+                    <Table.Tbody>
+                      {c[k].map((f) => (
+                        <Table.Tr key={f.fingerprint}>
+                          <Table.Td><SevBadge severity={f.severity} /></Table.Td>
+                          <Table.Td>{f.title}</Table.Td>
+                          <Table.Td><Code>{f.path}:{f.line}</Code></Table.Td>
+                        </Table.Tr>
+                      ))}
+                    </Table.Tbody>
+                  </Table>
+                </Table.ScrollContainer>
               )}
             </Card>
           ))}

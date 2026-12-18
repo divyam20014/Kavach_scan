@@ -1,4 +1,4 @@
-import { Alert, Anchor, Badge, Button, Card, Grid, Group, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
+import { Alert, Anchor, Badge, Button, Card, Grid, Group, SimpleGrid, Skeleton, Stack, Table, Text, Title } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { useDashboard, useRecords } from "../api/hooks";
 import { CONFIDENCES, SEVERITIES, type DashboardSummary, type ScanJob } from "../api/types";
@@ -34,7 +34,7 @@ export function DashboardPage() {
         actions={
           <>
             {updated && (
-              <Text size="xs" c="dimmed" aria-live="polite">
+              <Text size="xs" c="dimmed" aria-live="polite" className="kv-updated">
                 Updated {updated}
               </Text>
             )}
@@ -47,10 +47,25 @@ export function DashboardPage() {
           </>
         }
       />
-      <QueryState query={query} loadingLabel="Loading dashboard…">
+      <QueryState query={query} loadingLabel="Loading dashboard…" skeleton={<DashboardSkeleton />}>
         {(data) => <DashboardBody data={data} />}
       </QueryState>
     </>
+  );
+}
+
+/** Same grid as the loaded dashboard: four KPI tiles, the severity panel, the work queue. */
+function DashboardSkeleton() {
+  return (
+    <Stack gap="lg">
+      <SimpleGrid cols={{ base: 1, xs: 2, md: 4 }} spacing="md">
+        {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="kv-skel-kpi" radius="md" />)}
+      </SimpleGrid>
+      <Grid gutter="md">
+        <Grid.Col span={{ base: 12, lg: 8 }}><Skeleton className="kv-skel-panel" radius="md" /></Grid.Col>
+        <Grid.Col span={{ base: 12, lg: 4 }}><Skeleton className="kv-skel-panel" radius="md" /></Grid.Col>
+      </Grid>
+    </Stack>
   );
 }
 

@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { ApiError } from "./api/client";
-import { TYPE } from "./theme/tokens";
+import { TYPE, Z } from "./theme/tokens";
 import { AppLayout } from "./layouts/AppLayout";
 import { DashboardPage } from "./pages/DashboardPage";
 import { lazyPage } from "./lib/lazyPage";
@@ -96,7 +96,7 @@ export function Providers({ children, client }: { children: ReactNode; client: Q
   return (
     <QueryClientProvider client={client}>
       <MantineProvider theme={theme} defaultColorScheme="light">
-        <Notifications position="top-right" />
+        <Notifications position="top-right" zIndex={Z.toast} limit={4} />
         {children}
       </MantineProvider>
     </QueryClientProvider>

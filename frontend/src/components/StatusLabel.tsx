@@ -5,6 +5,7 @@ import { humanize } from "../lib/format";
 // Status is always conveyed by text (plus a shape symbol), never by colour alone.
 
 import { SEVERITY_TOKENS } from "../theme/tokens";
+import { SeverityGlyph } from "./SeverityChart";
 
 export const SEVERITY: Record<Severity, { color: string; symbol: string }> = {
   critical: { color: SEVERITY_TOKENS.critical.mantine, symbol: SEVERITY_TOKENS.critical.symbol },
@@ -17,7 +18,7 @@ export const SEVERITY: Record<Severity, { color: string; symbol: string }> = {
 export function SeverityLabel({ severity }: { severity: Severity }) {
   const s = SEVERITY[severity];
   return (
-    <Badge color={s.color} variant="light" leftSection={<span aria-hidden="true">{s.symbol}</span>}>
+    <Badge color={s.color} variant="light" className="kv-sev" data-sev={severity} leftSection={<SeverityGlyph severity={severity} />}>
       {humanize(severity)}
     </Badge>
   );

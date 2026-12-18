@@ -6,7 +6,7 @@ export function ErrorAlert({ error, onRetry, title = "Something went wrong" }: {
   const message = error instanceof ApiError ? error.describe() : "Unexpected error.";
   const correlation = error instanceof ApiError ? error.correlationId : null;
   return (
-    <Alert color="red" title={title} role="alert" variant="light" icon={<span aria-hidden="true">✕</span>} className="kv-error">
+    <Alert color="red" title={title} role="alert" variant="light" icon={<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" /></svg>} className="kv-error">
       <Stack gap="xs">
         <Text size="sm">{message}</Text>
         {correlation && (
@@ -24,7 +24,16 @@ export function ErrorAlert({ error, onRetry, title = "Something went wrong" }: {
   );
 }
 
-export function Loading({ label = "Loading…" }: { label?: string }) {
+export function Loading({ label = "Loading…", skeleton }: { label?: string; skeleton?: ReactNode }) {
+  // A page-specific skeleton keeps the final layout's footprint (no content jump on arrival).
+  if (skeleton) {
+    return (
+      <div role="status" aria-live="polite" aria-busy="true">
+        <Text size="sm" c="dimmed" mb="sm">{label}</Text>
+        <div aria-hidden="true">{skeleton}</div>
+      </div>
+    );
+  }
   return (
     <Center py="xl" role="status" aria-live="polite" className="kv-state">
       <Stack align="center" gap="xs" w="100%" maw={520}>
@@ -71,12 +80,14 @@ export function QueryState<T>({
   query,
   children,
   loadingLabel,
+  skeleton,
 }: {
   query: { isPending: boolean; isError: boolean; error: unknown; data: T | undefined; refetch: () => unknown };
   children: (data: T) => ReactNode;
   loadingLabel?: string;
+  skeleton?: ReactNode;
 }) {
-  if (query.isPending) return <Loading label={loadingLabel} />;
+  if (query.isPending) return <Loading label={loadingLabel} skeleton={skeleton} />;
   if (query.isError || query.data === undefined) return <ErrorAlert error={query.error} onRetry={() => void query.refetch()} />;
   return <>{children(query.data)}</>;
 }

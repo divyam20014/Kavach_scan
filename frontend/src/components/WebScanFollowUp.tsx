@@ -1,11 +1,13 @@
-import { Alert, Anchor, Card, Stack, Text, Title } from "@mantine/core";
+import { Alert, Anchor, Card, Group, Stack, Text, Title } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { useScanResult } from "../api/hooks";
-import type { ScanJob, WebScanChanges } from "../api/types";
-import { formatDateTime, humanize } from "../lib/format";
+import type { ScanJob, Severity, WebScanChanges } from "../api/types";
+import { formatDateTime } from "../lib/format";
 import { QueryState } from "./QueryState";
+import { StackedBar } from "./SeverityChart";
+import { SeverityLabel } from "./StatusLabel";
 
 /** New / still open / not seen again, against the previous scan of the same targets. */
 export function WebChangesTab({ scan }: { scan: ScanJob }) {
@@ -27,6 +29,18 @@ export function WebChangesTab({ scan }: { scan: ScanJob }) {
               </Anchor>
               .
             </Text>
+            <div className="kv-diff" role="status" aria-label="Comparison summary">
+              <div data-kind="new"><b>{data.new.length}</b><span>New</span></div>
+              <div data-kind="same"><b>{data.still_open.length}</b><span>Still open</span></div>
+              <div data-kind="fixed"><b>{data.not_seen.length}</b><span>Not seen</span></div>
+            </div>
+            <StackedBar
+              segments={[
+                { key: "new", label: "New", value: data.new.length, color: "var(--kv-sev-critical)" },
+                { key: "same", label: "Still open", value: data.still_open.length, color: "var(--kv-sev-informational)" },
+                { key: "fixed", label: "Not seen", value: data.not_seen.length, color: "#2f9e44" },
+              ]}
+            />
             {([
               ["New", data.new, "Found by this scan and not by the previous one."],
               ["Still open", data.still_open, "Found by both scans."],
@@ -37,10 +51,10 @@ export function WebChangesTab({ scan }: { scan: ScanJob }) {
                 <Text size="xs" c="dimmed" mb={rows.length ? "sm" : 0}>{hint}</Text>
                 <Stack gap={6}>
                   {rows.map((f) => (
-                    <Text key={f.finding_id} size="sm">
-                      {humanize(f.severity)} ·{" "}
-                      <Anchor component={Link} to={`/projects/${scan.project_id}/findings/${f.finding_id}`} size="sm">{f.title}</Anchor>
-                    </Text>
+                    <Group key={f.finding_id} gap="xs" wrap="nowrap" align="flex-start">
+                      <SeverityLabel severity={f.severity as Severity} />
+                      <Anchor component={Link} to={`/projects/${scan.project_id}/findings/${f.finding_id}`} size="sm" style={{ overflowWrap: "anywhere" }}>{f.title}</Anchor>
+                    </Group>
                   ))}
                 </Stack>
               </Card>

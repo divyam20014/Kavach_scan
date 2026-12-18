@@ -39,6 +39,12 @@ export function ScanFinishWatcher() {
       const ok = s.state === "completed";
       notifications.show({
         color: ok ? "green" : s.state === "completed_with_warnings" ? "yellow" : "red",
+        // Outcome is also an icon, not colour alone.
+        icon: (
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d={ok ? "m5 12.5 4.5 4.5L19 7.5" : s.state === "completed_with_warnings" ? "M12 6v8M12 18v.1" : "M6 6l12 12M18 6 6 18"} stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        ),
         title: `${scanLabel(s)}: ${humanize(s.state).toLowerCase()}`,
         message: (
           <Text size="sm">

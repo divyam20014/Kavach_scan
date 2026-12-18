@@ -1,4 +1,4 @@
-import { ActionIcon, AppShell, Burger, Divider, Group, NavLink, ScrollArea, Text, Title, Tooltip } from "@mantine/core";
+import { ActionIcon, AppShell, Burger, Divider, Group, NavLink, ScrollArea, Text, Title, Tooltip, useComputedColorScheme, useMantineColorScheme } from "@mantine/core";
 import { useDisclosure, useLocalStorage } from "@mantine/hooks";
 import type { ReactNode } from "react";
 import { NavLink as RouterNavLink, Outlet, useLocation } from "react-router-dom";
@@ -102,6 +102,36 @@ function NavBadge({ value, tone }: { value: number; tone: "red" | "blue" }) {
   );
 }
 
+/** Light/dark switch. Icon-only, so it carries its name and state in aria-label/aria-pressed. */
+function ThemeToggle() {
+  const { setColorScheme } = useMantineColorScheme();
+  const scheme = useComputedColorScheme("light", { getInitialValueInEffect: true });
+  const dark = scheme === "dark";
+  return (
+    <Tooltip label={dark ? "Switch to light mode" : "Switch to dark mode"}>
+      <ActionIcon
+        className="kv-theme-toggle"
+        variant="subtle"
+        size="lg"
+        aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
+        aria-pressed={dark}
+        onClick={() => setColorScheme(dark ? "light" : "dark")}
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          {dark ? (
+            <g stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+            </g>
+          ) : (
+            <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          )}
+        </svg>
+      </ActionIcon>
+    </Tooltip>
+  );
+}
+
 export function AppLayout() {
   const [opened, { toggle, close }] = useDisclosure();
   // Desktop-only icon-rail collapse; remembered per browser, purely a display convenience
@@ -167,6 +197,7 @@ export function AppLayout() {
           <Group gap="md" wrap="nowrap">
             <GlobalSearch />
             <KillSwitchControl />
+            <ThemeToggle />
             {/* Non-critical context, dropped first on narrow screens so it never crowds
                 or overlaps the safety-critical kill-switch control next to it. */}
             <Text size="xs" c="gray.4" visibleFrom="xs" style={{ whiteSpace: "nowrap" }}>

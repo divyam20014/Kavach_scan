@@ -27,10 +27,15 @@ _SEVERITY_ORDER = [
 
 _STYLE = """
 :root { color-scheme: light; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --bg:#f8fafc;
-  --crit:#c92a2a; --high:#e8590c; --med:#f08c00; --low:#1c7ed6; --info:#868e96; --ok:#2f9e44; }
+  --crit:#c92a2a; --high:#e8590c; --med:#f08c00; --low:#1c7ed6; --info:#868e96; --ok:#2f9e44;
+  /* Text-safe severity inks (>= 4.5:1 on their soft tint and on white). */
+  --crit-ink:#a61e1e; --high-ink:#b43c00; --med-ink:#7a4f00; --low-ink:#1864ab; --info-ink:#495057;
+  --crit-soft:#fff5f5; --high-soft:#fff4e6; --med-soft:#fff9db; --low-soft:#e7f5ff;
+  --info-soft:#f1f3f5; --ok-ink:#1b6b2f; }
 * { box-sizing: border-box; }
 body { font-family: -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; color: var(--ink);
-  margin: 0; line-height: 1.55; background: #fff; }
+  margin: 0; line-height: 1.55; background: #fff; overflow-wrap: break-word; }
+a { color: #1864ab; } a:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
 header.cover { padding: 3.5rem 2rem 2.5rem; background: #0f172a; color: #fff; }
 header.cover > * { max-width: 960px; margin-left: auto; margin-right: auto; }
 header.cover h1 { font-size: 2.1rem; margin: 0.75rem auto 0.25rem; letter-spacing: -0.01em; }
@@ -40,8 +45,14 @@ header.cover .muted { color: #94a3b8; }
   color: #fff !important; font-weight: 700; font-size: 0.75rem; letter-spacing: 0.08em;
   text-transform: uppercase; border-radius: 4px; }
 main { max-width: 960px; margin: 0 auto; padding: 1rem 2rem 4rem; }
+main p, main li { max-width: 75ch; }  /* readable line length */
+.skip { position: absolute; left: -999px; } .skip:focus { left: 1rem; top: 1rem; background: #fff;
+  padding: 0.4rem 0.8rem; z-index: 10; }
 section { margin: 2.5rem 0; }
 h2 { font-size: 1.35rem; border-bottom: 2px solid var(--ink); padding-bottom: 0.3rem; }
+h3.sevgroup { display: flex; align-items: center; gap: 0.5rem; margin: 2rem 0 0.25rem;
+  font-size: 1.05rem; border-bottom: 1px solid var(--line); padding-bottom: 0.25rem; }
+h3.sevgroup .count { color: var(--muted); font-weight: 500; font-size: 0.9rem; }
 h3 { font-size: 1.1rem; }
 h4 { margin: 0 0 0.35rem; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; }
 table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: 0.92rem; }
@@ -52,18 +63,25 @@ thead th { background: var(--bg); border-bottom: 2px solid var(--line); font-siz
 tbody th { font-weight: 600; width: 11rem; color: var(--muted); }
 thead { display: table-header-group; } /* repeats on each printed page */
 tr { page-break-inside: avoid; }
-.sev-critical { color: var(--crit); font-weight: 700; }
-.sev-high { color: var(--high); font-weight: 700; }
-.sev-medium { color: var(--med); font-weight: 700; }
-.sev-low { color: var(--low); font-weight: 600; }
-.sev-informational { color: var(--info); }
-.badge { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; color: #fff;
+.sev-critical { color: var(--crit-ink); font-weight: 700; }
+.sev-high { color: var(--high-ink); font-weight: 700; }
+.sev-medium { color: var(--med-ink); font-weight: 700; }
+.sev-low { color: var(--low-ink); font-weight: 600; }
+.sev-informational { color: var(--info-ink); }
+/* Severity is a shape + a word, never colour alone. */
+.sev-critical::before, .t-critical span::before { content: "\\25C6\\00a0"; }
+.sev-high::before, .t-high span::before { content: "\\25B2\\00a0"; }
+.sev-medium::before, .t-medium span::before { content: "\\25A0\\00a0"; }
+.sev-low::before, .t-low span::before { content: "\\25CF\\00a0"; }
+.sev-informational::before, .t-informational span::before { content: "\\25CB\\00a0"; }
+.badge { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px;
   font-size: 0.7rem; font-weight: 700; letter-spacing: 0.04em; vertical-align: middle; }
-.badge.sev-critical { background: var(--crit); color: #fff; }
-.badge.sev-high { background: var(--high); color: #fff; }
-.badge.sev-medium { background: var(--med); color: #fff; }
-.badge.sev-low { background: var(--low); color: #fff; }
-.badge.sev-informational { background: var(--info); color: #fff; }
+.badge { border: 1px solid currentColor; }
+.badge.sev-critical { background: var(--crit-soft); color: var(--crit-ink); }
+.badge.sev-high { background: var(--high-soft); color: var(--high-ink); }
+.badge.sev-medium { background: var(--med-soft); color: var(--med-ink); }
+.badge.sev-low { background: var(--low-soft); color: var(--low-ink); }
+.badge.sev-informational { background: var(--info-soft); color: var(--info-ink); }
 .sevbar { display: flex; height: 14px; border-radius: 7px; overflow: hidden;
   background: var(--line);
   margin: 0.75rem 0; }
@@ -79,6 +97,12 @@ tr { page-break-inside: avoid; }
   letter-spacing: 0.05em; }
 .tile.t-critical { border-top-color: var(--crit); } .tile.t-high { border-top-color: var(--high); }
 .tile.t-medium { border-top-color: var(--med); } .tile.t-low { border-top-color: var(--low); }
+.tile.t-critical b { color: var(--crit-ink); } .tile.t-high b { color: var(--high-ink); }
+.tile.t-medium b { color: var(--med-ink); } .tile.t-low b { color: var(--low-ink); }
+.summary-box { border: 1px solid var(--line); border-left: 5px solid var(--ink); border-radius: 8px;
+  padding: 0.8rem 1.1rem; background: var(--bg); margin: 1rem 0; }
+.summary-box p { margin: 0.25rem 0; } .summary-box ol { margin: 0.4rem 0 0; padding-left: 1.2rem; }
+.tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .finding { border: 1px solid var(--line); border-left: 5px solid var(--info); border-radius: 8px;
   padding: 1rem 1.25rem; margin: 1.25rem 0; }
 .finding.f-critical { border-left-color: var(--crit); }
@@ -93,7 +117,7 @@ tr { page-break-inside: avoid; }
 .blk-issue { border-left-color: var(--low); } .blk-issue h4 { color: var(--low); }
 .blk-evidence { border-left-color: #475569; } .blk-evidence h4 { color: #475569; }
 .blk-solution { border-left-color: var(--ok); background: #f0fdf4; }
-.blk-solution h4 { color: var(--ok); }
+.blk-solution h4 { color: var(--ok-ink); }
 .blk-ref { background: transparent; border-left-color: var(--line); font-size: 0.85rem; }
 .blk-ref h4 { color: var(--muted); }
 .muted { color: var(--muted); font-size: 0.9em; }
@@ -104,10 +128,20 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 0.88em; backgr
   padding: 0 0.25rem; border-radius: 3px; }
 .toc ol { columns: 2; padding-left: 1.2rem; } .toc a { color: var(--ink); }
 .idx td:first-child { white-space: nowrap; }
-footer.page-footer { text-align: center; color: #94a3b8; font-size: 0.8em; padding: 1.5rem;
+footer.page-footer { text-align: center; color: var(--muted); font-size: 0.8em; padding: 1.5rem;
   border-top: 1px solid var(--line); }
+@media (max-width: 640px) {
+  header.cover { padding: 2rem 1rem 1.5rem; } header.cover h1 { font-size: 1.6rem; }
+  main { padding: 0.5rem 1rem 3rem; } .toc ol { columns: 1; }
+  table { display: block; overflow-x: auto; }  /* wide tables scroll inside, not the page */
+  tbody th { width: auto; }
+}
 @media print {
   @page { margin: 2cm; }
+  .skip { display: none; }
+  .evidence, .code { background: #f1f5f9; color: #0f172a; border: 1px solid var(--line); }
+  h2 { break-after: avoid; } h3.sevgroup { break-after: avoid; }
+  thead th, .blk-solution, .blk { background: #fff; }
   header.cover { background: #fff; color: #000; border-bottom: 4px solid #000; }
   header.cover p { color: #333; }
   a { color: inherit; text-decoration: none; }
@@ -165,6 +199,50 @@ def _cover(data: ReportData) -> str:
 """
 
 
+def _priority_box(data: ReportData) -> str:
+    """Plain-language headline: how many critical/high, and the first few to read."""
+    urgent = [f for f in data.findings if f.severity in (Severity.CRITICAL, Severity.HIGH)]
+    if not urgent:
+        return (
+            '<div class="summary-box"><p><strong>No Critical or High findings</strong> were '
+            "reported by the checks that ran. Review the Medium and lower findings below.</p></div>"
+        )
+    crit = sum(1 for f in urgent if f.severity == Severity.CRITICAL)
+    items = "".join(
+        f'<li><span class="badge sev-{f.severity.value}">{_e(f.severity.value.upper())}</span> '
+        f'<a href="#finding-{_e(f.finding_id)}">{_e(f.title)}</a></li>'
+        for f in urgent[:5]
+    )
+    more = (
+        f'<p class="muted">…and {len(urgent) - 5} more in the sections below.</p>'
+        if len(urgent) > 5
+        else ""
+    )
+    return (
+        f'<div class="summary-box"><p><strong>{len(urgent)} finding(s) need attention '
+        "first</strong> "
+        f"({crit} Critical, {len(urgent) - crit} High). Fix these before anything else:</p>"
+        f"<ol>{items}</ol>{more}</div>"
+    )
+
+
+def _toc(data: ReportData) -> str:
+    entries = [("exec-h", "Executive summary")]
+    if data.findings:
+        entries.append(("index-h", "Findings at a glance"))
+    entries += [
+        ("scope-h", "Scope and authorization"),
+        ("method-h", "Methodology"),
+        ("coverage-h", "Scan coverage"),
+        ("findings-h", "Finding details"),
+    ]
+    if data.assets:
+        entries.append(("assets-h", "Attack surface inventory"))
+    entries += [("limits-h", "Scan health and limitations"), ("appendix-h", "Appendix")]
+    items = "".join(f'<li><a href="#{i}">{_e(t)}</a></li>' for i, t in entries)
+    return f'<nav class="toc" aria-label="Contents"><ol>{items}</ol></nav>'
+
+
 def _executive_summary(data: ReportData) -> str:
     total = len(data.findings)
     confirmed = data.status_counts.get("confirmed", 0)
@@ -179,6 +257,7 @@ def _executive_summary(data: ReportData) -> str:
   <p>This assessment identified <strong>{total}</strong> finding(s) meeting the selected
   criteria, of which <strong>{confirmed}</strong> are analyst-confirmed. The table below shows
   the distribution by severity, as reported by the checks that were actually executed.</p>
+  {_priority_box(data)}
   {sev_bar(data.severity_counts, [x.value for x in _SEVERITY_ORDER])}
   <table aria-label="Findings by severity">
     <thead><tr><th scope="col">Severity</th><th scope="col">Count</th></tr></thead>
@@ -374,7 +453,17 @@ def _findings_section(data: ReportData) -> str:
             "assessed system is secure — see Scan health and limitations.</p>"
         )
     else:
-        body = "".join(_finding_html(data, f) for f in data.findings)
+        parts: list[str] = []
+        for sev in _SEVERITY_ORDER:
+            group = [f for f in data.findings if f.severity == sev]
+            if not group:
+                continue
+            parts.append(
+                f'<h3 class="sevgroup sev-{sev.value}">{_e(sev.value.title())} '
+                f'<span class="count">({len(group)})</span></h3>'
+            )
+            parts.extend(_finding_html(data, f) for f in group)
+        body = "".join(parts)
     return f"""
 <section aria-labelledby="findings-h">
   <h2 id="findings-h">Finding details ({len(data.findings)})</h2>
@@ -464,8 +553,10 @@ def render_html(data: ReportData) -> str:
 <style>{_STYLE}</style>
 </head>
 <body>
+<a class="skip" href="#exec-h">Skip to the executive summary</a>
 {_cover(data)}
 <main>
+{_toc(data)}
 {sections}
 </main>
 <footer class="page-footer">{_e(data.filters.classification_label)} —

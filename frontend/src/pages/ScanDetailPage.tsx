@@ -110,6 +110,7 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
 
   const doRetry = () =>
     retry.mutate(undefined, {
+      onSettled: () => setConfirmRerun(false),
       onSuccess: (s) => {
         notifications.show({ color: "green", message: "New job queued" });
         navigate(`/projects/${s.project_id}/scans/${s.scan_id}`);
@@ -138,7 +139,7 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
               </Button>
             )}
             {!live && RERUNNABLE.has(scan.state) && (
-              <Button variant="light" onClick={() => setConfirmRerun(true)}>
+              <Button variant="light" onClick={() => setConfirmRerun(true)} disabled={retry.isPending} loading={retry.isPending}>
                 Re-run with same settings
               </Button>
             )}
@@ -150,14 +151,14 @@ function ScanDetailView({ detail }: { detail: ScanDetail }) {
           </>
         }
       />
-      <Modal opened={confirmRerun} onClose={() => setConfirmRerun(false)} title="Run this scan again?" centered>
+      <Modal opened={confirmRerun} onClose={() => { if (!retry.isPending) setConfirmRerun(false); }} title="Run this scan again?" centered closeOnEscape={!retry.isPending} closeOnClickOutside={!retry.isPending}>
         <Stack gap="sm">
           <Text size="sm">
             A new scan is started with the same type, targets and options. Scope and authorization are checked again first, and this scan's results are kept.
           </Text>
           <Group justify="flex-end">
-            <Button variant="default" onClick={() => setConfirmRerun(false)}>Cancel</Button>
-            <Button loading={retry.isPending} onClick={() => { setConfirmRerun(false); doRetry(); }}>Start scan</Button>
+            <Button variant="default" onClick={() => setConfirmRerun(false)} disabled={retry.isPending}>Cancel</Button>
+            <Button loading={retry.isPending} onClick={doRetry}>Start scan</Button>
           </Group>
         </Stack>
       </Modal>
