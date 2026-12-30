@@ -9,7 +9,7 @@ import functools
 from collections.abc import Callable, Sequence
 
 from app.advisory.model import AffectedRange, Event
-from app.advisory.versions import pep440, semver
+from app.advisory.versions import debian, maven, nuget, pep440, rpm, rubygems, semver
 
 
 class VersionError(ValueError):
@@ -24,6 +24,16 @@ COMPARATORS: dict[str, Callable[[str, str], int]] = {
     "hex": semver.compare,
     "pub": semver.compare,
     "pypi": pep440.compare,
+    "maven": maven.compare,
+    "rubygems": rubygems.compare,
+    "nuget": nuget.compare,
+    "debian": debian.compare,
+    "ubuntu": debian.compare,
+    "red hat": rpm.compare,
+    "rocky linux": rpm.compare,
+    "almalinux": rpm.compare,
+    "suse": rpm.compare,
+    "opensuse": rpm.compare,
 }
 
 
