@@ -117,3 +117,17 @@ def test_total_vector_count_meets_the_phase_gate() -> None:
         for f in ("semver.json", "pep440.json")
     )
     assert semver_pep + len(_cases()) >= 500
+
+
+def test_exact_versions_entry_matches_even_if_unparseable() -> None:
+    assert is_affected("PyPI", "2004d", [], versions=["2004d"]) is True
+    assert is_affected("PyPI", "2004e", [], versions=["2004d"]) is None
+
+
+def test_range_without_usable_events_is_unknown() -> None:
+    assert is_affected("npm", "1.0.0", [AffectedRange("SEMVER", ())]) is None
+
+
+def test_limit_star_means_no_upper_limit() -> None:
+    rng = AffectedRange("SEMVER", (Event("introduced", "0"), Event("limit", "*")))
+    assert is_affected("npm", "9.9.9", [rng]) is True

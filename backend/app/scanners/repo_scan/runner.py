@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from app.advisory.store import AdvisoryStore
 from app.core.redaction import redact
 from app.jobs.context import JobContext, JobStop, RunResult
 from app.models.project import Project, ScanPolicy
@@ -76,6 +77,7 @@ class RepoScanRunner:
     name: str = "repo_scan"
     git_availability: Callable[[], str] = field(default=lambda: "")
     cve_catalog: CveCatalog = field(default_factory=NoCveCatalog)
+    advisories: AdvisoryStore | None = None
 
     def check_targets(
         self, targets: list[str], policy: ScopePolicy
@@ -279,7 +281,7 @@ class RepoScanRunner:
         writer: RepoScanFindingWriter,
     ) -> tuple[int, list[str]]:
         findings, packages, warnings = scan_dependencies(
-            repo_path, self.cve_catalog, checkpoint=ctx.checkpoint
+            repo_path, self.cve_catalog, checkpoint=ctx.checkpoint, advisories=self.advisories
         )
         for f in findings:
             writer.write_dependency_cve(f)

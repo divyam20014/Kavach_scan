@@ -249,3 +249,19 @@ def test_load_trusted_keys_rejects_garbage(tmp_path: Path) -> None:
     keys.write_text("not base64 !!!\n", encoding="utf-8")
     with pytest.raises(SnapshotError, match="key"):
         load_trusted_keys(keys)
+
+
+def test_a_shard_is_read_and_verified_once_for_many_lookups(tmp_path: Path) -> None:
+    from tests.advisory_helpers import advisory, make_snapshot, pkg
+
+    snap, _ = make_snapshot(
+        tmp_path / "snap", [advisory(f"GHSA-{i}", pkg("PyPI", f"pkg-{i}")) for i in range(40)]
+    )
+    reader = SnapshotReader(snap)
+    reads: list[str] = []
+    real = reader._shard_bytes
+    reader._shard_bytes = lambda rel: (reads.append(rel), real(rel))[1]  # type: ignore[method-assign]
+    for _ in range(3):
+        for i in range(40):
+            assert len(reader.lookup("PyPI", f"pkg-{i}")) == 1
+    assert len(reads) == len(set(reads)) <= 40  # one read per shard, never per lookup

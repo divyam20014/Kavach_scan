@@ -170,6 +170,17 @@ class CodeGuardFindingWriter(RepoScanFindingWriter):
                     "dedup_history": (current.dedup_history + [DedupEvent(action="reobserved", note=f"scan {self.scan_id}")])[-500:],
                     "scan_id": self.scan_id,
                 }
+                if f.engine == "dependencies" and f.extra.get("snapshot"):
+                    # advisory data can change between scans (new fix, KEV, rescored): stay current
+                    update.update(
+                        summary=redact_text(f.message, max_chars=2000),
+                        technical_detail=redact_text(detail, max_chars=19_000),
+                        severity=SEV.get(f.severity, Severity.LOW),
+                        confidence=CONF.get(f.confidence, Confidence.POTENTIAL),
+                        cwe_ids=list(f.cwe[:20]),
+                        mappings=_cwe_mappings(f.cwe[:20], f"CodeGuard rule {f.rule_id}"),
+                        remediation=redact_text(f.remediation, max_chars=4000),
+                    )
                 if current.analyst_status == AnalystStatus.FIXED:
                     update["analyst_status"] = AnalystStatus.RETEST_NEEDED  # reopened: it is back after being fixed
                     update["dedup_history"] = (update["dedup_history"] + [DedupEvent(
@@ -301,7 +312,7 @@ class CodeGuardRunner(RepoScanRunner):
         stop: JobStop | None = None
         result: engine.ScanResult | None = None
         try:
-            result = engine.run_scan(repo_path, profile.engines, checkpoint=ctx.checkpoint, catalog=self.cve_catalog,
+            result = engine.run_scan(repo_path, profile.engines, checkpoint=ctx.checkpoint, catalog=self.cve_catalog, advisories=self.advisories,
                                      git_log=git_log, rules=rules, on_stage=on_stage, exclude=tuple(profile.exclude_paths),
                                      git_history_max_commits=profile.git_history_max_commits,
                                      data_policy=profile.data_policy or None, intelligence=profile.intelligence, sbom=profile.sbom)

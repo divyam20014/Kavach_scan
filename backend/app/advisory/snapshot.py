@@ -13,6 +13,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path, PurePosixPath
@@ -206,10 +208,17 @@ def read_manifest(root: Path) -> Manifest:
     return manifest
 
 
+SHARD_CACHE_BYTES = 64 * 1024 * 1024  # raw record text kept per reader (a scan reuses shards)
+
+
 class SnapshotReader:
     def __init__(self, root: Path) -> None:
         self._root = root
         self.manifest = read_manifest(root)
+        # shard -> package name -> raw record lines, least recently used first
+        self._cache: OrderedDict[str, dict[str, list[str]]] = OrderedDict()
+        self._cache_size: dict[str, int] = {}
+        self._cache_lock = threading.Lock()
 
     def _shard_bytes(self, rel: str) -> bytes:
         try:
@@ -224,6 +233,38 @@ class SnapshotReader:
             )
         return data
 
+    def _records(self, rel: str) -> dict[str, list[str]]:
+        """The shard's raw records grouped by package, verified and parsed once per reader."""
+        with self._cache_lock:
+            cached = self._cache.get(rel)
+            if cached is not None:
+                self._cache.move_to_end(rel)
+                return cached
+        data = self._shard_bytes(rel)
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise SnapshotError(f"shard {rel} is not valid UTF-8") from exc
+        grouped: dict[str, list[str]] = {}
+        for raw in text.split("\n"):  # not splitlines(): U+2028 and U+0085 are legal in JSON
+            if not raw:
+                continue
+            try:
+                name = json.loads(raw)["p"]
+            except (ValueError, KeyError, TypeError) as exc:
+                raise SnapshotError(f"shard {rel} holds an unreadable record") from exc
+            grouped.setdefault(name, []).append(raw)
+        with self._cache_lock:
+            self._cache[rel] = grouped
+            self._cache_size[rel] = len(data)
+            while (
+                sum(self._cache_size[k] for k in self._cache) > SHARD_CACHE_BYTES
+                and len(self._cache) > 1
+            ):
+                oldest, _ = self._cache.popitem(last=False)
+                del self._cache_size[oldest]
+        return grouped
+
     def verify_all(self) -> None:
         for rel in sorted(self.manifest.shards):
             self._shard_bytes(rel)
@@ -234,19 +275,8 @@ class SnapshotReader:
             return []
         wanted = normalize_name(ecosystem, name)
         merged: dict[str, Advisory] = {}
-        try:
-            text = self._shard_bytes(rel).decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise SnapshotError(f"shard {rel} is not valid UTF-8") from exc
-        for raw in text.split("\n"):  # not splitlines(): U+2028 and U+0085 are legal in JSON
-            if not raw:
-                continue
-            try:
-                line = json.loads(raw)
-            except ValueError as exc:
-                raise SnapshotError(f"shard {rel} holds an unreadable record") from exc
-            if line["p"] != wanted:
-                continue
+        for raw in self._records(rel).get(wanted, ()):
+            line = json.loads(raw)
             adv = _advisory_from(line["a"])
             if adv.withdrawn or adv.packages[0].ecosystem.lower() != ecosystem.lower():
                 continue

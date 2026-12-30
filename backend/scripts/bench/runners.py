@@ -208,9 +208,10 @@ def run_tool(
     rules_dir: Path | None = None,
     cache_dir: Path | None = None,
     catalog: Any = None,
+    advisory_data_dir: Path | None = None,
 ) -> RunResult:
     if tool == "kavach":
-        return _run_kavach(area, root, catalog)
+        return _run_kavach(area, root, catalog, advisory_data_dir)
     if not available(tool):
         return RunResult(tool, "unavailable", detail=f"{tool} is not installed")
     with tempfile.TemporaryDirectory() as td:
@@ -259,19 +260,34 @@ def run_tool(
         return RunResult(tool, "ok", found, seconds, version)
 
 
-def _run_kavach(area: Area, root: Path, catalog: Any) -> RunResult:
-    if area == "sca" and (catalog is None or not getattr(catalog, "available", False)):
+def _run_kavach(
+    area: Area, root: Path, catalog: Any, advisory_data_dir: Path | None = None
+) -> RunResult:
+    advisories: Any = None
+    if area == "sca" and advisory_data_dir is not None:
+        from app.advisory.store import AdvisoryStore  # lazy, like the engine import below
+
+        store = AdvisoryStore(advisory_data_dir)
+        advisories = store if store.status().installed else None
+    if (
+        area == "sca"
+        and advisories is None
+        and (catalog is None or not getattr(catalog, "available", False))
+    ):
         return RunResult(
             "kavach",
             "unavailable",
-            detail="no advisory catalog supplied; the dependency engine needs one",
+            detail="no advisory snapshot or catalog supplied; the dependency engine needs one "
+            "(--advisory-data-dir with an installed snapshot)",
         )
     engines = {"sast": SAST_ENGINES, "secrets": ["secrets"], "sca": ["dependencies"]}[area]
     start = time.monotonic()
     try:
         from app.codeguard import engine  # lazy: the harness is importable without the app
 
-        res = engine.run_scan(root, engines, sbom=False, git_log=lambda: None, catalog=catalog)
+        res = engine.run_scan(
+            root, engines, sbom=False, git_log=lambda: None, catalog=catalog, advisories=advisories
+        )
     except Exception as exc:  # noqa: BLE001  (any engine crash is a result, not a harness crash)
         return RunResult("kavach", "failed", seconds=time.monotonic() - start, detail=repr(exc))
     seconds = time.monotonic() - start

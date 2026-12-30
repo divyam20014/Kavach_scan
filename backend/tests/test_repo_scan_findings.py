@@ -125,3 +125,48 @@ def test_a_second_write_of_the_same_finding_reobserves_rather_than_duplicates(
     finding = repo.get_finding(pid, id1)
     assert finding.scan_id == second_scan_id
     assert len(finding.sources) == 2
+
+
+def _snapshot_finding(**over):  # type: ignore[no-untyped-def]
+    base = dict(
+        cve_id="CVE-2023-1", pkg_name="django", pkg_version="3.2.10", ecosystem="pypi",
+        source_file="requirements.txt", affected_range="fixed in 3.2.20", match_kind="exact",
+        catalog_id="advisory-snapshot", catalog_version="2026.12.30",
+        catalog_date="2026-12-30T00:00:00Z", advisory_id="GHSA-1", aliases=("CVE-2023-1",),
+        fixed_versions=("3.2.20",), severity_label="high",
+        cvss="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N", cwe_ids=("CWE-20", "CWE-bad"),
+        epss=0.42, kev=True, summary="Bad input handling", from_snapshot=True,
+    )
+    base.update(over)
+    return DependencyFinding(**base)
+
+
+def test_snapshot_finding_is_written_with_severity_fix_kev_and_cwe(
+    repo: StorageRepository,
+) -> None:
+    pid = _project(repo)
+    writer = RepoScanFindingWriter(repo, pid, new_id("scan"))
+    finding = repo.get_finding(pid, writer.write_dependency_cve(_snapshot_finding()))
+    assert finding.severity == Severity.HIGH and finding.confidence == Confidence.PROBABLE
+    assert finding.rule_id == "CVE-2023-1" and finding.component == "django@3.2.10"
+    assert "3.2.20" in finding.summary and "Known exploited" in finding.summary
+    assert "42" in finding.summary  # EPSS as a percentage
+    assert finding.cwe_ids == [20]  # the raw id is kept even without a curated title
+    assert "https://github.com/advisories/GHSA-1" in finding.references
+    assert "https://nvd.nist.gov/vuln/detail/CVE-2023-1" in finding.references
+
+
+def test_snapshot_finding_without_a_fix_says_so(repo: StorageRepository) -> None:
+    pid = _project(repo)
+    writer = RepoScanFindingWriter(repo, pid, new_id("scan"))
+    f = _snapshot_finding(fixed_versions=(), kev=False, epss=None, affected_range="no fix")
+    finding = repo.get_finding(pid, writer.write_dependency_cve(f))
+    assert "no fixed version" in finding.summary and "Known exploited" not in finding.summary
+
+
+def test_snapshot_findings_for_two_advisories_do_not_collide(repo: StorageRepository) -> None:
+    pid = _project(repo)
+    writer = RepoScanFindingWriter(repo, pid, new_id("scan"))
+    a = writer.write_dependency_cve(_snapshot_finding())
+    b = writer.write_dependency_cve(_snapshot_finding(advisory_id="GHSA-2"))
+    assert a != b

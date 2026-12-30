@@ -738,6 +738,7 @@ class JobManager:
 def default_runners(
     settings: RuntimeSettings, repo: StorageRepository | None = None
 ) -> dict[ScanModule, Runner]:
+    from app.advisory.store import AdvisoryStore
     from app.codeguard.runner import CodeGuardRunner
     from app.cve.matcher import StoredCveCatalog
     from app.jobs.selftest import SelfTestRunner
@@ -749,6 +750,7 @@ def default_runners(
     from app.scanners.webapp.runner import WebAppRunner
 
     cve_catalog = StoredCveCatalog(repo) if repo is not None else None
+    advisories = AdvisoryStore(repo.root) if repo is not None else None
 
     def git_availability() -> str:
         if repo is None:
@@ -762,10 +764,12 @@ def default_runners(
         ScanModule.REPO_SCAN: RepoScanRunner(
             git_availability=git_availability,
             cve_catalog=cve_catalog or NoCveCatalog(),
+            advisories=advisories,
         ),
         ScanModule.CODEGUARD: CodeGuardRunner(
             git_availability=git_availability,
             cve_catalog=cve_catalog or NoCveCatalog(),
+            advisories=advisories,
         ),
     }
     if settings.enable_selftest_jobs:

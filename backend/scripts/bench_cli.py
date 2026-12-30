@@ -43,6 +43,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--seed-secrets", action="store_true", help="add the generated secrets dataset")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--rules-dir", type=Path, help="local Semgrep rule files")
+    p.add_argument(
+        "--advisory-data-dir",
+        type=Path,
+        help="Kavach data directory with an installed advisory snapshot (used for the sca area)",
+    )
     p.add_argument("--trivy-cache", type=Path, help="Trivy cache dir holding db/trivy.db")
     p.add_argument("--out", type=Path, default=OUT)
     p.add_argument("--baseline", type=Path, default=BASELINE)
@@ -84,7 +89,14 @@ def _run_dataset(
     for tool in tools:
         area: Area = ds.area
         runs.append(
-            run_tool(tool, area, ds.root, rules_dir=args.rules_dir, cache_dir=args.trivy_cache)
+            run_tool(
+                tool,
+                area,
+                ds.root,
+                rules_dir=args.rules_dir,
+                cache_dir=args.trivy_cache,
+                advisory_data_dir=args.advisory_data_dir,
+            )
         )
     rows = [score(r.tool, ds.area, r.findings, ds.key, ds.kloc) for r in runs if r.status == "ok"]
     not_run = [

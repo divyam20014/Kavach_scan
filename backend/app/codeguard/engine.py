@@ -111,8 +111,9 @@ class ScanResult:
 class _Ctx:
     def __init__(self, inv: Inventory, checkpoint: Callable[[], None], rules: tuple[Rule, ...],
                  catalog: Any, git_log: Callable[[], str | None] | None,
-                 git_history_max_commits: int = gitlog.MAX_COMMITS) -> None:
+                 git_history_max_commits: int = gitlog.MAX_COMMITS, advisories: Any = None) -> None:
         self.inv = inv
+        self.advisories = advisories
         self.git_history_max_commits = git_history_max_commits
         self.checkpoint = checkpoint
         self.rules = rules
@@ -248,17 +249,27 @@ def _run_dependencies(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     from app.scanners.repo_scan.dependency_scanner import scan as scan_deps
 
     cat = ctx.catalog
-    if cat is None or not getattr(cat, "available", False):
+    snapshot = ctx.advisories is not None and ctx.advisories.status().installed
+    if snapshot:
+        if cat is None:
+            from app.scanners.webapp.components import NoCveCatalog
+
+            cat = NoCveCatalog()
+    elif cat is None or not getattr(cat, "available", False):
         st.status = "skipped"
         st.warnings.append("No advisory catalog is imported (Settings -> CVE catalog); dependency results would be meaningless, so the engine did not run.")
         return []
-    if getattr(cat, "stale", False):
+    if getattr(cat, "stale", False) and not snapshot:
         st.warnings.append(f"Advisory catalog is stale (last updated {getattr(cat, 'updated_at', 'unknown')}); results may miss recent advisories.")
-    fs, pkgs, warns = scan_deps(Path(ctx.inv.root), cat, checkpoint=ctx.checkpoint, extra_packages=_vendored_packages(ctx.inv))
+    fs, pkgs, warns = scan_deps(Path(ctx.inv.root), cat, checkpoint=ctx.checkpoint, extra_packages=_vendored_packages(ctx.inv),
+                        advisories=ctx.advisories)
     st.warnings.extend(warns[:20])
     st.files_analyzed = len({p.source_file for p in pkgs})
     out = []
     for d in fs:
+        if d.from_snapshot:
+            out.append(_snapshot_engine_finding(d))
+            continue
         out.append(EngineFinding(
             rule_id=d.cve_id, engine="dependencies", title=f"{d.cve_id}: {d.pkg_name} {d.pkg_version}",
             message=f"{d.cve_id} affects {d.pkg_name} {d.affected_range} ({d.match_kind} match); catalog {d.catalog_id} {d.catalog_version}, imported {d.catalog_date}.",
@@ -271,6 +282,26 @@ def _run_dependencies(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
             extra={"package": d.pkg_name, "version": d.pkg_version, "ecosystem": d.ecosystem, "catalog": f"{d.catalog_id} {d.catalog_version}",
                    "catalog_date": d.catalog_date}, anchor=f"{d.cve_id}|{d.pkg_name}|{d.pkg_version}|{d.source_file}"))
     return out
+
+
+def _snapshot_engine_finding(d: Any) -> EngineFinding:
+    ids = ", ".join([d.advisory_id, *d.aliases])
+    fixed = ", ".join(d.fixed_versions)
+    notes = (" " + d.exploit_notes) if d.exploit_notes else ""
+    return EngineFinding(
+        rule_id=d.cve_id, engine="dependencies", title=f"{d.cve_id}: {d.pkg_name} {d.pkg_version}",
+        message=f"{ids} affects {d.pkg_name} {d.pkg_version} ({d.fix_text}); advisory snapshot {d.catalog_version}.{notes}",
+        severity=d.severity.value, confidence=d.confidence.value, path=d.source_file, line=0,
+        cwe=d.cwe_numbers or [1395], owasp=["A06:2021-Vulnerable and Outdated Components"], category="dependencies",
+        code=f"{d.pkg_name}=={d.pkg_version}" + (" (bundled copy)" if d.source_file.endswith((".js", ".ts")) else ""),
+        remediation=(f"Upgrade {d.pkg_name} to a fixed version ({fixed}) or later in its release line." if fixed
+                     else f"No fixed version is published for {d.pkg_name}; replace it or apply the advisory's mitigation."),
+        impact="A known vulnerable version is declared; reachability of the vulnerable code is not assessed.",
+        explanation="Exact version compared with the advisory's ranges using the ecosystem's own ordering. Presence of a vulnerable version, not exploitation.",
+        extra={"package": d.pkg_name, "version": d.pkg_version, "ecosystem": d.ecosystem, "advisory": d.advisory_id,
+               "aliases": ", ".join(d.aliases), "fixed_versions": fixed, "cvss": d.cvss, "kev": "true" if d.kev else "false",
+               "epss": "" if d.epss is None else f"{d.epss:.4f}", "snapshot": d.catalog_version, "snapshot_built": d.catalog_date},
+        anchor=f"{d.advisory_id}|{d.pkg_name}|{d.pkg_version}|{d.source_file}")
 
 
 def _run_git(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
@@ -307,12 +338,13 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
              git_log: Callable[[], str | None] | None = None, rules: tuple[Rule, ...] = RULES,
              on_stage: Callable[[str], None] = lambda _s: None, exclude: tuple[str, ...] = (),
              git_history_max_commits: int = gitlog.MAX_COMMITS, data_policy: Any = None,
-             intelligence: bool = True, sbom: bool = True) -> ScanResult:
+             intelligence: bool = True, sbom: bool = True, advisories: Any = None) -> ScanResult:
     clear_shared_symbols()
     on_stage("inventory")
     inv = build_inventory(root, checkpoint=checkpoint, exclude=exclude)
     res = ScanResult(inventory=inv)
-    ctx = _Ctx(inv, checkpoint, tuple(r for r in rules if r.enabled), catalog, git_log, git_history_max_commits)
+    ctx = _Ctx(inv, checkpoint, tuple(r for r in rules if r.enabled), catalog, git_log, git_history_max_commits,
+               advisories=advisories)
     ctx.policy = build_policy(data_policy)
     res.data_policy = ctx.policy
     raw: list[EngineFinding] = []

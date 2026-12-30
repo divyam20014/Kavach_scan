@@ -501,7 +501,9 @@ def sbom_export(project_id: str, scan_id: str, repo: Repository,
     else:
         findings = _read(repo, project_id, scan_id, "codeguard_findings.json", required=False).get("findings", [])
         adv = [{"id": f.get("rule_id", ""), "package": (f.get("extra") or {}).get("package", ""), "version": (f.get("extra") or {}).get("version", ""),
-                "severity": f.get("severity", ""), "description": f.get("message", "")}
+                "severity": f.get("severity", ""), "description": f.get("message", ""),
+                **{k: (f.get("extra") or {}).get(k, "") for k in ("cvss", "fixed_versions", "kev", "epss")},
+                "source": ("Kavach advisory snapshot " + (f.get("extra") or {})["snapshot"]) if (f.get("extra") or {}).get("snapshot") else ""}
                for f in findings if f.get("engine") == "dependencies"]
         doc = sbom_mod.to_cyclonedx(comps, adv, subject=subject, scan_id=scan_id, tool_version=ENGINE_VERSION, created=created)
     return JSONResponse(doc, headers={"Content-Disposition": f'attachment; filename="sbom-{format}-{scan_id[-8:]}.json"',

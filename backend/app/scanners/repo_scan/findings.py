@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections.abc import Iterator
+from typing import Any
 
 from app.core.redaction import redact_text
 from app.models.common import Confidence, Severity, new_id
@@ -40,6 +41,15 @@ def _iter_findings(repo: StorageRepository, project_id: str) -> Iterator[Finding
         offset += PAGE
         if offset >= page.total:
             return
+
+
+def _advisory_url(advisory_id: str) -> str:
+    """A link to read about an advisory id. Only a string: nothing here fetches it."""
+    if advisory_id.startswith("GHSA-"):
+        return f"https://github.com/advisories/{advisory_id}"
+    if advisory_id.startswith("CVE-"):
+        return f"https://nvd.nist.gov/vuln/detail/{advisory_id}"
+    return f"https://osv.dev/vulnerability/{advisory_id}"
 
 
 def _cwe_mappings(cwe_ids: list[int], rationale: str) -> list[StandardMapping]:
@@ -93,21 +103,35 @@ class RepoScanFindingWriter:
         references: list[str],
         rule_id: str,
         remediation: str = "",
+        refresh: bool = False,
     ) -> str:
         existing_id = self._existing.get(fp)
         if existing_id is not None:
 
             def apply(current: Finding) -> Finding:
-                return current.model_copy(
-                    update={
-                        "sources": (current.sources + [source])[-200:],
-                        "dedup_history": (
-                            current.dedup_history
-                            + [DedupEvent(action="reobserved", note=f"scan {self.scan_id}")]
-                        )[-500:],
-                        "scan_id": self.scan_id,
-                    }
-                )
+                update: dict[str, Any] = {
+                    "sources": (current.sources + [source])[-200:],
+                    "dedup_history": (
+                        current.dedup_history
+                        + [DedupEvent(action="reobserved", note=f"scan {self.scan_id}")]
+                    )[-500:],
+                    "scan_id": self.scan_id,
+                }
+                if refresh:  # advisory data can change between scans: keep the record current
+                    update.update(
+                        title=title[:200] or rule_id,
+                        summary=redact_text(summary, max_chars=2000),
+                        technical_detail=redact_text(technical_detail, max_chars=19_000),
+                        severity=severity,
+                        confidence=confidence,
+                        cwe_ids=cwe_ids,
+                        mappings=mappings,
+                        remediation=redact_text(remediation, max_chars=4000),
+                        references=[r for r in references if r.startswith(("http://", "https://"))][
+                            :50
+                        ],
+                    )
+                return current.model_copy(update=update)
 
             try:
                 self.repo.update_finding(self.project_id, existing_id, apply)
@@ -197,6 +221,8 @@ class RepoScanFindingWriter:
         )
 
     def write_dependency_cve(self, f: DependencyFinding) -> str:
+        if f.from_snapshot:
+            return self._write_snapshot_dependency(f)
         raw = f"{self.project_id}|dependency-{f.fingerprint_key}"
         fp = hashlib.sha256(raw.encode("utf-8")).hexdigest()
         source = FindingSource(
@@ -227,4 +253,48 @@ class RepoScanFindingWriter:
             mappings=[],
             references=list(f.references),
             rule_id=f.cve_id,
+        )
+
+    def _write_snapshot_dependency(self, f: DependencyFinding) -> str:
+        raw = f"{self.project_id}|dependency-{f.fingerprint_key}"
+        fp = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        source = FindingSource(
+            tool=DEPENDENCIES_ENGINE, tool_version="", rule_id=f.cve_id, scan_id=self.scan_id
+        )
+        ids = ", ".join([f.advisory_id, *f.aliases])
+        summary = " ".join(
+            part
+            for part in (
+                f"{ids}: {f.summary or 'known vulnerability'}.",
+                f"{f.pkg_name} {f.pkg_version} is affected ({f.fix_text}).",
+                f.exploit_notes,
+                f"Advisory snapshot {f.catalog_version}, built {f.catalog_date}.",
+            )
+            if part
+        )
+        return self._write(
+            fp=fp,
+            source=source,
+            title=f"{f.cve_id}: {f.pkg_name} {f.pkg_version}",
+            summary=summary,
+            technical_detail=(
+                f"Package: {f.pkg_name} {f.pkg_version} ({f.ecosystem})\nFile: {f.source_file}\n"
+                f"Advisory: {ids}\nCVSS: {f.cvss or 'not provided'}\nFix: {f.fix_text}\n"
+                f"Snapshot: {f.catalog_version} (built {f.catalog_date})"
+            ),
+            category="repo_scan_dependency",
+            component=f"{f.pkg_name}@{f.pkg_version}",
+            severity=f.severity,
+            confidence=f.confidence,
+            cwe_ids=f.cwe_numbers,
+            mappings=_cwe_mappings(f.cwe_numbers, "Weakness category named by the advisory"),
+            references=[_advisory_url(i) for i in (f.advisory_id, *f.aliases)],
+            rule_id=f.cve_id,
+            remediation=(
+                f"Upgrade {f.pkg_name} to {', '.join(f.fixed_versions)} or later "
+                "in its release line."
+                if f.fixed_versions
+                else ""
+            ),
+            refresh=True,
         )
