@@ -111,8 +111,9 @@ class ScanResult:
 class _Ctx:
     def __init__(self, inv: Inventory, checkpoint: Callable[[], None], rules: tuple[Rule, ...],
                  catalog: Any, git_log: Callable[[], str | None] | None,
-                 git_history_max_commits: int = gitlog.MAX_COMMITS) -> None:
+                 git_history_max_commits: int = gitlog.MAX_COMMITS, advisories: Any = None) -> None:
         self.inv = inv
+        self.advisories = advisories
         self.git_history_max_commits = git_history_max_commits
         self.checkpoint = checkpoint
         self.rules = rules
@@ -248,13 +249,20 @@ def _run_dependencies(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     from app.scanners.repo_scan.dependency_scanner import scan as scan_deps
 
     cat = ctx.catalog
-    if cat is None or not getattr(cat, "available", False):
+    snapshot = ctx.advisories is not None and ctx.advisories.status().installed
+    if snapshot:
+        if cat is None:
+            from app.scanners.webapp.components import NoCveCatalog
+
+            cat = NoCveCatalog()
+    elif cat is None or not getattr(cat, "available", False):
         st.status = "skipped"
         st.warnings.append("No advisory catalog is imported (Settings -> CVE catalog); dependency results would be meaningless, so the engine did not run.")
         return []
-    if getattr(cat, "stale", False):
+    if getattr(cat, "stale", False) and not snapshot:
         st.warnings.append(f"Advisory catalog is stale (last updated {getattr(cat, 'updated_at', 'unknown')}); results may miss recent advisories.")
-    fs, pkgs, warns = scan_deps(Path(ctx.inv.root), cat, checkpoint=ctx.checkpoint, extra_packages=_vendored_packages(ctx.inv))
+    fs, pkgs, warns = scan_deps(Path(ctx.inv.root), cat, checkpoint=ctx.checkpoint, extra_packages=_vendored_packages(ctx.inv),
+                        advisories=ctx.advisories)
     st.warnings.extend(warns[:20])
     st.files_analyzed = len({p.source_file for p in pkgs})
     out = []
@@ -307,12 +315,13 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
              git_log: Callable[[], str | None] | None = None, rules: tuple[Rule, ...] = RULES,
              on_stage: Callable[[str], None] = lambda _s: None, exclude: tuple[str, ...] = (),
              git_history_max_commits: int = gitlog.MAX_COMMITS, data_policy: Any = None,
-             intelligence: bool = True, sbom: bool = True) -> ScanResult:
+             intelligence: bool = True, sbom: bool = True, advisories: Any = None) -> ScanResult:
     clear_shared_symbols()
     on_stage("inventory")
     inv = build_inventory(root, checkpoint=checkpoint, exclude=exclude)
     res = ScanResult(inventory=inv)
-    ctx = _Ctx(inv, checkpoint, tuple(r for r in rules if r.enabled), catalog, git_log, git_history_max_commits)
+    ctx = _Ctx(inv, checkpoint, tuple(r for r in rules if r.enabled), catalog, git_log, git_history_max_commits,
+               advisories=advisories)
     ctx.policy = build_policy(data_policy)
     res.data_policy = ctx.policy
     raw: list[EngineFinding] = []

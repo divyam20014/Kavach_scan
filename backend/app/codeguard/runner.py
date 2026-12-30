@@ -301,7 +301,7 @@ class CodeGuardRunner(RepoScanRunner):
         stop: JobStop | None = None
         result: engine.ScanResult | None = None
         try:
-            result = engine.run_scan(repo_path, profile.engines, checkpoint=ctx.checkpoint, catalog=self.cve_catalog,
+            result = engine.run_scan(repo_path, profile.engines, checkpoint=ctx.checkpoint, catalog=self.cve_catalog, advisories=self.advisories,
                                      git_log=git_log, rules=rules, on_stage=on_stage, exclude=tuple(profile.exclude_paths),
                                      git_history_max_commits=profile.git_history_max_commits,
                                      data_policy=profile.data_policy or None, intelligence=profile.intelligence, sbom=profile.sbom)

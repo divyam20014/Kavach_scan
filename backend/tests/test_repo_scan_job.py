@@ -467,3 +467,45 @@ def test_repo_scan_writes_the_askpass_helper_when_a_credential_alias_is_configur
         launcher = (work_dir / "git_askpass_helper.cmd").read_text("utf-8")
         assert "git_askpass_helper.py" in launcher
         assert "does-not-need-to-be-a-real-secret" not in launcher
+
+
+def test_repo_scan_job_reports_snapshot_findings_with_real_severity(
+    repo: StorageRepository, settings: RuntimeSettings, tmp_path: Path
+) -> None:
+    import dataclasses
+
+    from app.advisory.store import AdvisoryStore
+    from tests.advisory_helpers import advisory, make_snapshot, pkg, trust, zip_dir
+
+    repo_dir = tmp_path / "scanned"
+    repo_dir.mkdir()
+    (repo_dir / "requirements.txt").write_text("django==3.2.10\n")
+    adv = dataclasses.replace(
+        advisory("GHSA-django-1", pkg("PyPI", "django", "3.2", "3.2.20")),
+        severity="high",
+        cvss="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+    )
+    snap, public = make_snapshot(tmp_path / "snap", [adv])
+    keys = trust(tmp_path / "keys" / "trusted.txt", public)
+    store = AdvisoryStore(repo.root)
+    store.install(zip_dir(snap, tmp_path / "snap.zip"), keys)
+
+    jm = _manager(repo, settings, RepoScanRunner(advisories=store))
+    project = _repo_scan_project(repo, repo_dir)
+    scan, _ = jm.submit(
+        project.project_id,
+        StartScanRequest(
+            module=ScanModule.REPO_SCAN,
+            targets=["repo-scan"],
+            parameters={"engines": ["dependencies"]},
+            confirmed=True,
+        ),
+    )
+    jm.start()
+    try:
+        done = wait_for(repo, project.project_id, scan.scan_id, terminal, timeout=30)
+    finally:
+        jm.stop()
+    assert done.state == ScanState.COMPLETED, (done.state, done.errors)
+    (finding,) = repo.list_findings(project.project_id, limit=10).items
+    assert finding.rule_id == "CVE-2099-0001" and finding.severity.value == "high"
