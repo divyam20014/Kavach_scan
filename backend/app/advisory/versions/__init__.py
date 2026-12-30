@@ -82,7 +82,7 @@ def _in_range(cmp: Callable[[str, str], int], version: str, rng: AffectedRange) 
         elif ev.kind == "last_affected":
             if cmp(version, ev.value) > 0:
                 affected = False
-        elif ev.kind == "limit" and at_or_above(ev.value):
+        elif ev.kind == "limit" and ev.value != "*" and at_or_above(ev.value):
             return False
     return affected
 
@@ -94,6 +94,8 @@ def is_affected(
     versions: Sequence[str] = (),
 ) -> bool | None:
     """True/False, or None when the version, a bound or the ecosystem cannot be compared."""
+    if version in versions:  # an exact listing is a string match, no parsing needed
+        return True
     try:
         cmp = _comparator(ecosystem)
         cmp(version, version)  # validates the version itself
@@ -107,6 +109,9 @@ def is_affected(
             continue
     unknown = False
     for rng in ranges:
+        if not rng.events:
+            unknown = True  # nothing to evaluate
+            continue
         try:
             if _in_range(cmp, version, rng):
                 return True
