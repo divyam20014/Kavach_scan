@@ -17,8 +17,30 @@ from bench.model import AnswerItem, Area, BenchInputError
 
 _AREAS = ("sast", "sca", "secrets")
 _SOURCE_EXT = {
-    ".py", ".js", ".jsx", ".ts", ".tsx", ".java", ".kt", ".cs", ".go", ".rb", ".php", ".rs",
-    ".c", ".cc", ".cpp", ".h", ".hpp", ".swift", ".m", ".scala", ".yml", ".yaml", ".tf", ".env",
+    ".py",
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".java",
+    ".kt",
+    ".cs",
+    ".go",
+    ".rb",
+    ".php",
+    ".rs",
+    ".c",
+    ".cc",
+    ".cpp",
+    ".h",
+    ".hpp",
+    ".swift",
+    ".m",
+    ".scala",
+    ".yml",
+    ".yaml",
+    ".tf",
+    ".env",
 }
 _SKIP_DIRS = {"node_modules", ".git", "vendor"}
 
@@ -42,20 +64,33 @@ def _read_json(path: Path) -> Any:
 def load_key(path: Path, area: Area) -> list[AnswerItem]:
     items = _read_json(path).get("items", [])
     return [
-        AnswerItem(area=area, path=str(i["path"]), line=int(i.get("line", 0)),
-                   vuln_class=str(i.get("vuln_class", "")), package=str(i.get("package", "")),
-                   advisory=str(i.get("advisory", "")))
-        for i in items if i.get("area") == area]
+        AnswerItem(
+            area=area,
+            path=str(i["path"]),
+            line=int(i.get("line", 0)),
+            vuln_class=str(i.get("vuln_class", "")),
+            package=str(i.get("package", "")),
+            advisory=str(i.get("advisory", "")),
+        )
+        for i in items
+        if i.get("area") == area
+    ]
 
 
 def count_kloc(root: Path) -> float:
     """Non-blank source lines in thousands, skipping vendored directories."""
     lines = 0
     for p in root.rglob("*"):
-        if (p.is_file() and p.suffix.lower() in _SOURCE_EXT
-                and not _SKIP_DIRS.intersection(p.relative_to(root).parts)):
-            lines += sum(1 for ln in p.read_text(encoding="utf-8", errors="replace").splitlines()
-                         if ln.strip())
+        if (
+            p.is_file()
+            and p.suffix.lower() in _SOURCE_EXT
+            and not _SKIP_DIRS.intersection(p.relative_to(root).parts)
+        ):
+            lines += sum(
+                1
+                for ln in p.read_text(encoding="utf-8", errors="replace").splitlines()
+                if ln.strip()
+            )
     return lines / 1000
 
 
@@ -96,18 +131,29 @@ def _providers(rng: random.Random) -> list[tuple[str, str, str]]:
     return [
         ("aws/.env", "AWS_ACCESS_KEY_ID={s}", "AKIA" + _rnd(rng, _UPPER, 16)),
         ("ci/deploy.py", 'GITHUB_TOKEN = "{s}"', "ghp_" + _rnd(rng, _ALNUM, 36)),
-        ("config/chat.yml", "slack_token: {s}",
-         "xoxb-" + "-".join([_rnd(rng, string.digits, 12), _rnd(rng, string.digits, 12),
-                             _rnd(rng, _ALNUM, 24)])),
+        (
+            "config/chat.yml",
+            "slack_token: {s}",
+            "xoxb-"
+            + "-".join(
+                [_rnd(rng, string.digits, 12), _rnd(rng, string.digits, 12), _rnd(rng, _ALNUM, 24)]
+            ),
+        ),
         ("web/billing.js", 'const stripeKey = "{s}";', "sk_live_" + _rnd(rng, _ALNUM, 24)),
         ("web/maps.js", "var key = '{s}';", "AIza" + _rnd(rng, _URLSAFE, 35)),
-        ("svc/auth.py", 'SESSION_JWT = "{s}"',
-         f"eyJ{_b64(rng, 12)}.eyJ{_b64(rng, 24)}.{_b64(rng, 32)}"),
+        (
+            "svc/auth.py",
+            'SESSION_JWT = "{s}"',
+            f"eyJ{_b64(rng, 12)}.eyJ{_b64(rng, 24)}.{_b64(rng, 32)}",
+        ),
         ("keys/deploy.pem", "{s}", "-----BEGIN RSA PRIVATE KEY-----"),
         ("settings/db.env", "DB_PASSWORD={s}", _rnd(rng, _ALNUM + "!#%^*", 18)),
         ("svc/notify.py", 'TWILIO_KEY = "{s}"', "SK" + _rnd(rng, "0123456789abcdef", 32)),
-        ("svc/mail.rb", 'SENDGRID = "{s}"',
-         f"SG.{_rnd(rng, _URLSAFE, 22)}.{_rnd(rng, _URLSAFE, 43)}"),
+        (
+            "svc/mail.rb",
+            'SENDGRID = "{s}"',
+            f"SG.{_rnd(rng, _URLSAFE, 22)}.{_rnd(rng, _URLSAFE, 43)}",
+        ),
     ]
 
 
@@ -127,8 +173,10 @@ def seed_secrets_repo(dest: Path, seed: int = 1) -> list[AnswerItem]:
     rng = random.Random(seed)  # noqa: S311  (deterministic fake secrets, not cryptography)
     key: list[AnswerItem] = []
     for rel, template, secret in _providers(rng):
-        filler = [f"# {_rnd(rng, string.ascii_lowercase, 8)} {_rnd(rng, string.ascii_lowercase, 6)}"
-                  for _ in range(rng.randint(2, 6))]
+        filler = [
+            f"# {_rnd(rng, string.ascii_lowercase, 8)} {_rnd(rng, string.ascii_lowercase, 6)}"
+            for _ in range(rng.randint(2, 6))
+        ]
         planted = template.format(s=secret)
         lines = [*filler, planted]
         if secret.startswith("-----BEGIN"):

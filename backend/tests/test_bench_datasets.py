@@ -77,3 +77,14 @@ def test_seeded_repo_secrets_are_not_the_example_strings(tmp_path: Path) -> None
     key = seed_secrets_repo(tmp_path, seed=1)
     text = "".join((tmp_path / k.path).read_text(encoding="utf-8") for k in key)
     assert "AKIAIOSFODNN7EXAMPLE" not in text
+
+
+def test_shipped_manifest_and_juice_shop_key_load() -> None:
+    manifest = Path(__file__).parent / "codeguard_corpus" / "bench_datasets.json"
+    corpora = Path(__file__).parent / "_nowhere"
+    datasets, skipped = load_datasets(manifest, corpora)
+    assert datasets == [] and skipped == ["juice-shop"]
+    from bench.datasets import load_key
+
+    key = load_key(Path(__file__).parent / "codeguard_corpus" / "bench_keys" / "juice-shop.json", "sast")
+    assert len(key) == 15

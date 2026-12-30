@@ -18,7 +18,8 @@ def _load(text: str, tool: str) -> Any:
         return json.loads(text)
     except json.JSONDecodeError as exc:
         raise BenchInputError(
-            f"{tool}: output is not valid JSON ({exc.msg} at char {exc.pos})") from exc
+            f"{tool}: output is not valid JSON ({exc.msg} at char {exc.pos})"
+        ) from exc
 
 
 def _is_empty(data: Any) -> bool:
@@ -59,10 +60,16 @@ def load_semgrep(text: str, root: str = "") -> list[BenchFinding]:
         rule = str(r.get("check_id", ""))
         meta = (r.get("extra") or {}).get("metadata") or {}
         family = rule.split(".")[0] if "." in rule else rule
-        out.append(BenchFinding(
-            tool="semgrep", area="sast", path=normalize_path(str(r.get("path", "")), root),
-            line=_int((r.get("start") or {}).get("line")), rule=rule,
-            vuln_class=_cwe(meta.get("cwe")) or family or "unknown"))
+        out.append(
+            BenchFinding(
+                tool="semgrep",
+                area="sast",
+                path=normalize_path(str(r.get("path", "")), root),
+                line=_int((r.get("start") or {}).get("line")),
+                rule=rule,
+                vuln_class=_cwe(meta.get("cwe")) or family or "unknown",
+            )
+        )
     return out
 
 
@@ -74,11 +81,19 @@ def load_trivy(text: str, root: str = "") -> list[BenchFinding]:
     for block in _expect(data, dict, "trivy").get("Results") or []:
         target = normalize_path(str(block.get("Target", "")), root)
         for v in block.get("Vulnerabilities") or []:
-            out.append(BenchFinding(
-                tool="trivy", area="sca", path=target, line=0,
-                rule=str(v.get("VulnerabilityID", "")), vuln_class="dependency",
-                package=str(v.get("PkgName", "")), version=str(v.get("InstalledVersion", "")),
-                advisory=str(v.get("VulnerabilityID", ""))))
+            out.append(
+                BenchFinding(
+                    tool="trivy",
+                    area="sca",
+                    path=target,
+                    line=0,
+                    rule=str(v.get("VulnerabilityID", "")),
+                    vuln_class="dependency",
+                    package=str(v.get("PkgName", "")),
+                    version=str(v.get("InstalledVersion", "")),
+                    advisory=str(v.get("VulnerabilityID", "")),
+                )
+            )
     return out
 
 
@@ -88,10 +103,16 @@ def load_gitleaks(text: str, root: str = "") -> list[BenchFinding]:
         return []
     return [
         BenchFinding(
-            tool="gitleaks", area="secrets", path=normalize_path(str(r.get("File", "")), root),
-            line=_int(r.get("StartLine")), rule=str(r.get("RuleID", "")), vuln_class="secret",
-            secret_preview=redact(str(r.get("Secret", ""))))
-        for r in _expect(data, list, "gitleaks")]
+            tool="gitleaks",
+            area="secrets",
+            path=normalize_path(str(r.get("File", "")), root),
+            line=_int(r.get("StartLine")),
+            rule=str(r.get("RuleID", "")),
+            vuln_class="secret",
+            secret_preview=redact(str(r.get("Secret", ""))),
+        )
+        for r in _expect(data, list, "gitleaks")
+    ]
 
 
 _AREAS = ("sast", "sca", "secrets")
@@ -105,10 +126,18 @@ def load_kavach(text: str, root: str = "") -> list[BenchFinding]:
     out: list[BenchFinding] = []
     for r in _expect(data, dict, "kavach").get("findings", []):
         area: Area = r.get("area") if r.get("area") in _AREAS else "sast"
-        out.append(BenchFinding(
-            tool="kavach", area=area, path=normalize_path(str(r.get("path", "")), root),
-            line=_int(r.get("line")), rule=str(r.get("rule_id", "")),
-            vuln_class=str(r.get("vuln_class", "")).lower(), package=str(r.get("package", "")),
-            version=str(r.get("version", "")), advisory=str(r.get("advisory", "")),
-            secret_preview=redact(str(r.get("secret", "")))))
+        out.append(
+            BenchFinding(
+                tool="kavach",
+                area=area,
+                path=normalize_path(str(r.get("path", "")), root),
+                line=_int(r.get("line")),
+                rule=str(r.get("rule_id", "")),
+                vuln_class=str(r.get("vuln_class", "")).lower(),
+                package=str(r.get("package", "")),
+                version=str(r.get("version", "")),
+                advisory=str(r.get("advisory", "")),
+                secret_preview=redact(str(r.get("secret", ""))),
+            )
+        )
     return out

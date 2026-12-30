@@ -41,7 +41,7 @@ def normalize_path(path: str, root: str = "") -> str:
     p = path.replace("\\", "/")
     r = root.replace("\\", "/").rstrip("/")
     if r and (p == r or p.startswith(r + "/")):
-        p = p[len(r):].lstrip("/")
+        p = p[len(r) :].lstrip("/")
     while p.startswith("./"):
         p = p[2:]
     return p

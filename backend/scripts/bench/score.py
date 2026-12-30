@@ -44,17 +44,23 @@ class Score:
     per_kloc: float | None
 
 
-def score(tool: str, area: Area, found: list[BenchFinding], key: list[AnswerItem],
-          kloc: float) -> Score:
+def score(
+    tool: str, area: Area, found: list[BenchFinding], key: list[AnswerItem], kloc: float
+) -> Score:
     reported = [f for f in found if f.area == area]
     items = [a for a in key if a.area == area]
     met = sum(1 for a in items if any(matches(f, a) for f in reported))
     correct = sum(1 for f in reported if any(matches(f, a) for a in items))
     return Score(
-        tool=tool, area=area, true_positives=met, answer_total=len(items), reported=len(reported),
+        tool=tool,
+        area=area,
+        true_positives=met,
+        answer_total=len(items),
+        reported=len(reported),
         recall=met / len(items) if items else None,
         precision=correct / len(reported) if reported else None,
-        per_kloc=len(reported) / kloc if kloc > 0 else None)
+        per_kloc=len(reported) / kloc if kloc > 0 else None,
+    )
 
 
 def _same_location(a: BenchFinding, b: BenchFinding) -> bool:
@@ -65,8 +71,9 @@ def _same_location(a: BenchFinding, b: BenchFinding) -> bool:
     return abs(a.line - b.line) <= TOLERANCE
 
 
-def head_to_head(ours: list[BenchFinding],
-                 theirs: list[BenchFinding]) -> tuple[list[BenchFinding], list[BenchFinding]]:
+def head_to_head(
+    ours: list[BenchFinding], theirs: list[BenchFinding]
+) -> tuple[list[BenchFinding], list[BenchFinding]]:
     """`(only_ours, only_theirs)`: findings with no counterpart at the same place in the other."""
     only_ours = [f for f in ours if not any(_same_location(f, g) for g in theirs)]
     only_theirs = [g for g in theirs if not any(_same_location(f, g) for f in ours)]
