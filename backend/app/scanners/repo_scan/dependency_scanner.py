@@ -37,6 +37,13 @@ from app.scanners.repo_scan.manifest_parsers_ext import (
     parse_pom_xml,
     parse_yarn_lock,
 )
+from app.scanners.repo_scan.manifest_parsers_more import (
+    parse_cargo_lock,
+    parse_gemfile_lock,
+    parse_mix_lock,
+    parse_pubspec_lock,
+    parse_uv_lock,
+)
 from app.scanners.webapp.components import CveCatalog
 
 MAX_FILES_SCANNED = 5_000
@@ -50,6 +57,11 @@ ALL_PARSERS: dict[str, Callable[[Path, str], ParseResult]] = {
     "build.gradle": parse_gradle,
     "build.gradle.kts": parse_gradle,
     "packages.lock.json": parse_nuget_lock,
+    "Cargo.lock": parse_cargo_lock,
+    "Gemfile.lock": parse_gemfile_lock,
+    "uv.lock": parse_uv_lock,
+    "mix.lock": parse_mix_lock,
+    "pubspec.lock": parse_pubspec_lock,
 }
 SUFFIX_PARSERS: dict[str, Callable[[Path, str], ParseResult]] = {".csproj": parse_csproj}
 
