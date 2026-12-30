@@ -122,6 +122,31 @@ class DependencyFinding:
             return Severity.INFORMATIONAL
 
     @property
+    def cwe_numbers(self) -> list[int]:
+        """CWE ids as integers; anything that is not `CWE-<digits>` is dropped."""
+        out: list[int] = []
+        for cwe in self.cwe_ids:
+            prefix, _, number = cwe.partition("-")
+            if prefix.upper() == "CWE" and number.isdigit() and int(number) not in out:
+                out.append(int(number))
+        return out
+
+    @property
+    def fix_text(self) -> str:
+        if self.fixed_versions:
+            return "fixed in " + ", ".join(self.fixed_versions)
+        return "no fixed version published"
+
+    @property
+    def exploit_notes(self) -> str:
+        notes = []
+        if self.kev:
+            notes.append("Known exploited (CISA KEV).")
+        if self.epss is not None:
+            notes.append(f"EPSS {self.epss * 100:.1f}%.")
+        return " ".join(notes)
+
+    @property
     def confidence(self) -> Confidence:
         # An exact-pinned version match is still only "probable" -- a passive version
         # match is never "confirmed" (no exploitation was verified). A range match stays

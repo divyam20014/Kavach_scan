@@ -141,3 +141,28 @@ def test_sbom_is_scoped_to_its_project_and_can_be_switched_off(client: TestClien
     assert client.get(f"/api/projects/{p2.project_id}/scans/{s2.scan_id}/codeguard/sbom").status_code == 200
     assert client.get(f"/api/projects/{p1.project_id}/scans/{s2.scan_id}/codeguard/sbom").status_code == 404   # another project's scan id
     assert client.get(f"/api/projects/{p1.project_id}/scans/{s2.scan_id}/codeguard/sbom/export").status_code == 404
+
+
+def test_cyclonedx_carries_rating_fix_and_kev_for_snapshot_advisories(tmp_path: Path) -> None:
+    cs = comps(tmp_path)
+    adv = [{"id": "CVE-2024-0001", "package": "left-pad", "version": "1.3.0", "severity": "high",
+            "description": "bad", "cvss": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            "fixed_versions": "1.3.1, 2.0.0", "kev": "true", "epss": "0.4200",
+            "source": "Kavach advisory snapshot 2026.12.30"}]
+    doc = sbom.to_cyclonedx(cs, adv, subject="demo", scan_id="scn_x", tool_version="1.0.0", created=TS)
+    (v,) = doc["vulnerabilities"]
+    assert v["source"] == {"name": "Kavach advisory snapshot 2026.12.30"}
+    assert v["ratings"] == [{"score": 7.5, "severity": "high", "method": "CVSSv31",
+                             "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"}]
+    assert "1.3.1, 2.0.0" in v["recommendation"]
+    props = {p["name"]: p["value"] for p in v["properties"]}
+    assert props == {"kavach:kev": "true", "kavach:epss": "0.4200"}
+
+
+def test_cyclonedx_legacy_advisory_output_is_unchanged(tmp_path: Path) -> None:
+    cs = comps(tmp_path)
+    adv = [{"id": "CVE-2024-0001", "package": "left-pad", "version": "1.3.0", "severity": "High", "description": "bad"}]
+    (v,) = sbom.to_cyclonedx(cs, adv, subject="d", scan_id="s", tool_version="1", created=TS)["vulnerabilities"]
+    assert v["source"] == {"name": "Kavach imported advisory catalog"}
+    assert v["ratings"] == [{"severity": "high", "method": "other"}]
+    assert "recommendation" not in v and "properties" not in v

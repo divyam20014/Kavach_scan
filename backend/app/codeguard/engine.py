@@ -267,6 +267,9 @@ def _run_dependencies(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     st.files_analyzed = len({p.source_file for p in pkgs})
     out = []
     for d in fs:
+        if d.from_snapshot:
+            out.append(_snapshot_engine_finding(d))
+            continue
         out.append(EngineFinding(
             rule_id=d.cve_id, engine="dependencies", title=f"{d.cve_id}: {d.pkg_name} {d.pkg_version}",
             message=f"{d.cve_id} affects {d.pkg_name} {d.affected_range} ({d.match_kind} match); catalog {d.catalog_id} {d.catalog_version}, imported {d.catalog_date}.",
@@ -279,6 +282,26 @@ def _run_dependencies(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
             extra={"package": d.pkg_name, "version": d.pkg_version, "ecosystem": d.ecosystem, "catalog": f"{d.catalog_id} {d.catalog_version}",
                    "catalog_date": d.catalog_date}, anchor=f"{d.cve_id}|{d.pkg_name}|{d.pkg_version}|{d.source_file}"))
     return out
+
+
+def _snapshot_engine_finding(d: Any) -> EngineFinding:
+    ids = ", ".join([d.advisory_id, *d.aliases])
+    fixed = ", ".join(d.fixed_versions)
+    notes = (" " + d.exploit_notes) if d.exploit_notes else ""
+    return EngineFinding(
+        rule_id=d.cve_id, engine="dependencies", title=f"{d.cve_id}: {d.pkg_name} {d.pkg_version}",
+        message=f"{ids} affects {d.pkg_name} {d.pkg_version} ({d.fix_text}); advisory snapshot {d.catalog_version}.{notes}",
+        severity=d.severity.value, confidence=d.confidence.value, path=d.source_file, line=0,
+        cwe=d.cwe_numbers or [1395], owasp=["A06:2021-Vulnerable and Outdated Components"], category="dependencies",
+        code=f"{d.pkg_name}=={d.pkg_version}" + (" (bundled copy)" if d.source_file.endswith((".js", ".ts")) else ""),
+        remediation=(f"Upgrade {d.pkg_name} to a fixed version ({fixed}) or later in its release line." if fixed
+                     else f"No fixed version is published for {d.pkg_name}; replace it or apply the advisory's mitigation."),
+        impact="A known vulnerable version is declared; reachability of the vulnerable code is not assessed.",
+        explanation="Exact version compared with the advisory's ranges using the ecosystem's own ordering. Presence of a vulnerable version, not exploitation.",
+        extra={"package": d.pkg_name, "version": d.pkg_version, "ecosystem": d.ecosystem, "advisory": d.advisory_id,
+               "aliases": ", ".join(d.aliases), "fixed_versions": fixed, "cvss": d.cvss, "kev": "true" if d.kev else "false",
+               "epss": "" if d.epss is None else f"{d.epss:.4f}", "snapshot": d.catalog_version, "snapshot_built": d.catalog_date},
+        anchor=f"{d.advisory_id}|{d.pkg_name}|{d.pkg_version}|{d.source_file}")
 
 
 def _run_git(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:

@@ -42,6 +42,15 @@ def _iter_findings(repo: StorageRepository, project_id: str) -> Iterator[Finding
             return
 
 
+def _advisory_url(advisory_id: str) -> str:
+    """A link to read about an advisory id. Only a string: nothing here fetches it."""
+    if advisory_id.startswith("GHSA-"):
+        return f"https://github.com/advisories/{advisory_id}"
+    if advisory_id.startswith("CVE-"):
+        return f"https://nvd.nist.gov/vuln/detail/{advisory_id}"
+    return f"https://osv.dev/vulnerability/{advisory_id}"
+
+
 def _cwe_mappings(cwe_ids: list[int], rationale: str) -> list[StandardMapping]:
     mappings: list[StandardMapping] = []
     for cwe_id in cwe_ids:
@@ -197,6 +206,8 @@ class RepoScanFindingWriter:
         )
 
     def write_dependency_cve(self, f: DependencyFinding) -> str:
+        if f.from_snapshot:
+            return self._write_snapshot_dependency(f)
         raw = f"{self.project_id}|dependency-{f.fingerprint_key}"
         fp = hashlib.sha256(raw.encode("utf-8")).hexdigest()
         source = FindingSource(
@@ -226,5 +237,42 @@ class RepoScanFindingWriter:
             cwe_ids=[],
             mappings=[],
             references=list(f.references),
+            rule_id=f.cve_id,
+        )
+
+    def _write_snapshot_dependency(self, f: DependencyFinding) -> str:
+        raw = f"{self.project_id}|dependency-{f.fingerprint_key}"
+        fp = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        source = FindingSource(
+            tool=DEPENDENCIES_ENGINE, tool_version="", rule_id=f.cve_id, scan_id=self.scan_id
+        )
+        ids = ", ".join([f.advisory_id, *f.aliases])
+        summary = " ".join(
+            part
+            for part in (
+                f"{ids}: {f.summary or 'known vulnerability'}.",
+                f"{f.pkg_name} {f.pkg_version} is affected ({f.fix_text}).",
+                f.exploit_notes,
+                f"Advisory snapshot {f.catalog_version}, built {f.catalog_date}.",
+            )
+            if part
+        )
+        return self._write(
+            fp=fp,
+            source=source,
+            title=f"{f.cve_id}: {f.pkg_name} {f.pkg_version}",
+            summary=summary,
+            technical_detail=(
+                f"Package: {f.pkg_name} {f.pkg_version} ({f.ecosystem})\nFile: {f.source_file}\n"
+                f"Advisory: {ids}\nCVSS: {f.cvss or 'not provided'}\nFix: {f.fix_text}\n"
+                f"Snapshot: {f.catalog_version} (built {f.catalog_date})"
+            ),
+            category="repo_scan_dependency",
+            component=f"{f.pkg_name}@{f.pkg_version}",
+            severity=f.severity,
+            confidence=f.confidence,
+            cwe_ids=f.cwe_numbers,
+            mappings=_cwe_mappings(f.cwe_numbers, "Weakness category named by the advisory"),
+            references=[_advisory_url(i) for i in (f.advisory_id, *f.aliases)],
             rule_id=f.cve_id,
         )

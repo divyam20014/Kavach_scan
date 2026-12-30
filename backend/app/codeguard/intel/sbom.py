@@ -178,6 +178,28 @@ def _now(ts: datetime | None) -> str:
     return (ts or datetime.now(UTC)).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _vulnerability(a: dict[str, Any]) -> dict[str, Any]:
+    from app.advisory.cvss import base_score
+
+    severity = str(a.get("severity", "unknown")).lower()
+    vector = str(a.get("cvss", ""))
+    score = base_score(vector) if vector else None
+    if score:
+        rating: dict[str, Any] = {"score": score, "severity": severity,
+                                  "method": "CVSSv31" if vector.startswith("CVSS:3.1") else "CVSSv3", "vector": vector}
+    else:
+        rating = {"severity": severity, "method": "other"}
+    v: dict[str, Any] = {
+        "id": a["id"], "source": {"name": a.get("source") or "Kavach imported advisory catalog"},
+        "ratings": [rating], "description": str(a.get("description", ""))[:500], "affects": []}
+    if a.get("fixed_versions"):
+        v["recommendation"] = f"Upgrade to a fixed version: {a['fixed_versions']}."
+    props = [{"name": f"kavach:{k}", "value": str(a[k])} for k in ("kev", "epss") if a.get(k)]
+    if props:
+        v["properties"] = props
+    return v
+
+
 def to_cyclonedx(components: list[Component], advisories: list[dict[str, Any]], *, subject: str, scan_id: str,
                  tool_version: str, created: datetime | None = None) -> dict[str, Any]:
     """CycloneDX 1.5 JSON. `advisories`: dicts with id, package, version, severity, description."""
@@ -187,10 +209,9 @@ def to_cyclonedx(components: list[Component], advisories: list[dict[str, Any]], 
         ref = refs.get((a.get("package", ""), a.get("version", "")))
         if ref is None:
             continue  # an advisory is only exported against a component that is in the inventory
-        v = vulns.setdefault(a["id"], {
-            "id": a["id"], "source": {"name": "Kavach imported advisory catalog"},
-            "ratings": [{"severity": str(a.get("severity", "unknown")).lower(), "method": "other"}],
-            "description": str(a.get("description", ""))[:500], "affects": []})
+        v = vulns.get(a["id"])
+        if v is None:
+            v = vulns[a["id"]] = _vulnerability(a)
         if all(x["ref"] != ref for x in v["affects"]):
             v["affects"].append({"ref": ref})
     doc: dict[str, Any] = {
