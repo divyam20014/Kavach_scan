@@ -126,6 +126,10 @@ class SnapshotWriter:
         self._ids: set[str] = set()
         self._per_ecosystem: dict[str, int] = {}
 
+    @property
+    def advisory_count(self) -> int:
+        return len(self._ids)
+
     def add(self, advisory: Advisory) -> None:
         self._ids.add(advisory.id)
         for package in advisory.packages:

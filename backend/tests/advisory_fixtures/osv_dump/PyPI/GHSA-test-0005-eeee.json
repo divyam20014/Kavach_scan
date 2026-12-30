@@ -1,0 +1,5 @@
+{"id": "GHSA-test-0005-eeee", "modified": "2023-09-01T00:00:00Z", "aliases": ["CVE-2099-0003"],
+ "summary": "Flask exploited in the wild",
+ "affected": [{"package": {"ecosystem": "PyPI", "name": "Flask"},
+   "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "2.2.5"}]}]}],
+ "database_specific": {"severity": "CRITICAL", "cwe_ids": ["CWE-79"]}}
