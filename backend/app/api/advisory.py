@@ -6,12 +6,8 @@ publisher keys live in `<data dir>/advisory/trusted_keys.txt`.
 
 from __future__ import annotations
 
-import uuid
-
 from fastapi import APIRouter, UploadFile
-from starlette.concurrency import run_in_threadpool
 
-from app.advisory import store as store_module
 from app.advisory.snapshot import SnapshotError
 from app.advisory.store import AdvisoryStore, SnapshotStatus
 from app.api.deps import Repository
@@ -54,25 +50,10 @@ def get_advisory_snapshot(repo: Repository) -> AdvisorySnapshotStatus:
 @router.post("/advisory-snapshot/import", response_model=AdvisorySnapshotStatus, status_code=201)
 async def import_advisory_snapshot(repo: Repository, file: UploadFile) -> AdvisorySnapshotStatus:
     store = AdvisoryStore(repo.root)
-    folder = repo.root / "advisory"
-    folder.mkdir(parents=True, exist_ok=True)
-    upload = folder / f"upload-{uuid.uuid4().hex[:12]}.zip"
     try:
-        size = 0
-        with upload.open("wb") as out:
-            while chunk := await file.read(1024 * 1024):
-                size += len(chunk)
-                if size > store_module.MAX_SNAPSHOT_BYTES:
-                    raise ValidationFailedError(
-                        f"snapshot size exceeds the {store_module.MAX_SNAPSHOT_BYTES} byte limit"
-                    )
-                out.write(chunk)
-        try:
-            status = await run_in_threadpool(store.install, upload, store.trusted_keys_path)
-        except SnapshotError as exc:
-            raise ValidationFailedError(str(exc)) from exc
-    finally:
-        upload.unlink(missing_ok=True)
+        status = await store.install_upload(file.read, store.trusted_keys_path)
+    except SnapshotError as exc:
+        raise ValidationFailedError(str(exc)) from exc
     repo.audit.record(
         AuditAction.ADVISORY_SNAPSHOT_IMPORTED,
         metadata={

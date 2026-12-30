@@ -671,3 +671,6 @@ Operator-requested UX change, planned (text-only, no code) and confirmed via `As
 - Tests: new `tests/appMode.test.tsx` (8 tests). Three pre-existing test files (`dashboard`, `app`, `verification`) needed a one-line mode preset since they exercise VAPT-mode pages at `/`, which is now the chooser by default. Full frontend suite: 120 passed; `tsc`/`eslint` clean.
 - Full rationale in TBD-116, including a pre-existing, system-load-dependent test flake observed during verification (not caused by this change — see TBD-107's cross-referenced mechanism).
 
+## Roadmap Phase 1: offline advisory snapshot (2026-12-30, TBD-121 to TBD-124)
+
+Built: `backend/app/advisory/` (OSV model and parser, version comparison for npm/crates.io/Go/Packagist/Hex/Pub semver, PyPI PEP 440, Maven, RubyGems, NuGet, Debian/Ubuntu and RPM, sharded snapshot reader/writer, Ed25519 manifest signing, `AdvisoryStore`), the offline builder `backend/scripts/advisory_build.py`, and the routes `GET /api/advisory-snapshot`, `POST /api/advisory-snapshot/import`, `DELETE /api/advisory-snapshot`. Tests: `tests/test_advisory_*.py` (version vectors in `tests/advisory_vectors/`, slow performance gate in `tests/test_advisory_perf.py`). Not built yet: the repository scanner does not consume the store (Phase 2), and there is no UI for the import.

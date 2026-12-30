@@ -32,7 +32,9 @@ FILE_WRITE = re.compile(
     r"(?<![\w.])open\(|\.write_text\(|\.write_bytes\(|os\.replace\(|os\.rename\(|\bshutil\.|"
     r"\.unlink\(|\.mkdir\(|os\.makedirs\(|os\.remove\(|rmtree\(|os\.open\("
 )
-ALLOWED_WRITERS = {APP / "storage"}
+# app/advisory is the advisory-snapshot store: it owns its own `<data dir>/advisory/` tree, so it
+# is a sanctioned writer next to app/storage (routes still go through it, never write themselves).
+ALLOWED_WRITERS = {APP / "storage", APP / "advisory"}
 # process.py uses shutil.which() only (no file writes); it is checked separately below.
 READ_ONLY_SHUTIL = {APP / "integrations" / "process.py"}
 

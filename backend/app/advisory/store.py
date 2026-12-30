@@ -14,9 +14,12 @@ import shutil
 import stat
 import uuid
 import zipfile
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+
+from starlette.concurrency import run_in_threadpool
 
 from app.advisory.model import Advisory
 from app.advisory.signing import KEY_ID, load_trusted_keys, verify_snapshot
@@ -123,6 +126,26 @@ class AdvisoryStore:
     @property
     def trusted_keys_path(self) -> Path:
         return self._root / "trusted_keys.txt"
+
+    async def install_upload(
+        self, read: Callable[[int], Awaitable[bytes]], trusted_keys: Path
+    ) -> SnapshotStatus:
+        """Spool an uploaded archive (read in chunks, size-capped) to disk and install it."""
+        self._root.mkdir(parents=True, exist_ok=True)
+        upload = self._root / f"upload-{uuid.uuid4().hex[:12]}.zip"
+        try:
+            size = 0
+            with upload.open("wb") as out:
+                while chunk := await read(_CHUNK):
+                    size += len(chunk)
+                    if size > MAX_SNAPSHOT_BYTES:
+                        raise SnapshotError(
+                            f"archive size exceeds the {MAX_SNAPSHOT_BYTES} byte limit"
+                        )
+                    out.write(chunk)
+            return await run_in_threadpool(self.install, upload, trusted_keys)
+        finally:
+            upload.unlink(missing_ok=True)
 
     def install(self, archive: Path, trusted_keys: Path) -> SnapshotStatus:
         if not trusted_keys.is_file():
