@@ -338,4 +338,4 @@ def test_codeguard_dependency_engine_runs_on_a_snapshot_without_a_catalog(tmp_pa
     )
     (finding,) = [f for f in res.findings if f.engine == "dependencies"]
     assert finding.severity == "high" and finding.rule_id == "CVE-2023-0001"
-    assert [s.status for s in res.statuses if s.engine == "dependencies"] != ["skipped"]
+    assert [s.status for s in res.statuses if s.name == "dependencies"] != ["skipped"]
