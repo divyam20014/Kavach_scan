@@ -1,0 +1,104 @@
+"""Version comparison per package ecosystem and the OSV affected-range walk.
+
+A version, bound or ecosystem we cannot parse is *unknown* (`None`), never a guess.
+"""
+
+from __future__ import annotations
+
+import functools
+from collections.abc import Callable, Sequence
+
+from app.advisory.model import AffectedRange, Event
+from app.advisory.versions import pep440, semver
+
+
+class VersionError(ValueError):
+    """A version string is invalid for its ecosystem, or the ecosystem is unsupported."""
+
+
+COMPARATORS: dict[str, Callable[[str, str], int]] = {
+    "npm": semver.compare,
+    "crates.io": semver.compare,
+    "go": semver.compare,
+    "packagist": semver.compare,
+    "hex": semver.compare,
+    "pub": semver.compare,
+    "pypi": pep440.compare,
+}
+
+
+def _comparator(ecosystem: str) -> Callable[[str, str], int]:
+    # OSV names distro ecosystems with a release suffix ("Debian:12", "Alpine:v3.18")
+    key = ecosystem.split(":", 1)[0].strip().lower()
+    try:
+        return COMPARATORS[key]
+    except KeyError:
+        raise VersionError(f"unsupported ecosystem: {ecosystem!r}") from None
+
+
+def compare(ecosystem: str, a: str, b: str) -> int:
+    """-1, 0 or 1. Raises `VersionError` for an invalid version or an unsupported ecosystem."""
+    fn = _comparator(ecosystem)
+    try:
+        return fn(a, b)
+    except ValueError as exc:
+        raise VersionError(str(exc)) from exc
+
+
+_KIND_ORDER = {"introduced": 0, "last_affected": 1, "fixed": 2, "limit": 3}
+
+
+def _in_range(cmp: Callable[[str, str], int], version: str, rng: AffectedRange) -> bool:
+    """OSV semantics: walk the events in version order; `0` is the lowest possible version."""
+
+    def at_or_above(value: str) -> bool:
+        return value == "0" or cmp(version, value) >= 0
+
+    def by_version(x: Event, y: Event) -> int:
+        if x.value == y.value:  # an `introduced` goes before a `fixed` at the same version
+            return _KIND_ORDER[x.kind] - _KIND_ORDER[y.kind]
+        if x.value == "0" or y.value == "0":
+            return -1 if x.value == "0" else 1
+        return cmp(x.value, y.value)
+
+    affected = False
+    for ev in sorted(rng.events, key=functools.cmp_to_key(by_version)):
+        if ev.kind == "introduced":
+            affected = affected or at_or_above(ev.value)
+        elif ev.kind == "fixed":
+            if at_or_above(ev.value):
+                affected = False
+        elif ev.kind == "last_affected":
+            if cmp(version, ev.value) > 0:
+                affected = False
+        elif ev.kind == "limit" and at_or_above(ev.value):
+            return False
+    return affected
+
+
+def is_affected(
+    ecosystem: str,
+    version: str,
+    ranges: Sequence[AffectedRange],
+    versions: Sequence[str] = (),
+) -> bool | None:
+    """True/False, or None when the version, a bound or the ecosystem cannot be compared."""
+    try:
+        cmp = _comparator(ecosystem)
+        cmp(version, version)  # validates the version itself
+    except (VersionError, ValueError):
+        return None
+    for listed in versions:
+        try:
+            if cmp(version, listed) == 0:
+                return True
+        except ValueError:
+            continue
+    unknown = False
+    for rng in ranges:
+        try:
+            if _in_range(cmp, version, rng):
+                return True
+        except ValueError:
+            unknown = True
+    return None if unknown else False
