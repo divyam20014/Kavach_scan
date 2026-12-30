@@ -1,0 +1,259 @@
+"""Install, report on and query the active advisory snapshot. Everything is local files.
+
+Layout under the data directory:  advisory/active/ (the snapshot in use), advisory/staging-*
+(an install in progress, always cleaned up) and advisory/trusted_keys.txt (publisher keys).
+A failed install never changes `active/`.
+"""
+
+from __future__ import annotations
+
+import functools
+import os
+import re
+import shutil
+import stat
+import uuid
+import zipfile
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+
+from app.advisory.model import Advisory
+from app.advisory.signing import KEY_ID, load_trusted_keys, verify_snapshot
+from app.advisory.snapshot import SnapshotError, SnapshotReader, read_manifest
+from app.advisory.versions import VersionError, compare, is_affected
+
+MAX_SNAPSHOT_BYTES = 4 * 1024**3
+MAX_ENTRIES = 100_000
+_ALLOWED = re.compile(
+    r"^(manifest\.json|manifest\.sig|manifest\.keyid|shards/[a-z0-9._]+/[0-9a-f]{2}\.jsonl)$"
+)
+_DRIVE = re.compile(r"^[A-Za-z]:")
+_CHUNK = 1024 * 1024
+
+
+@dataclass(frozen=True)
+class AdvisoryMatch:
+    advisory_id: str
+    aliases: tuple[str, ...]
+    summary: str
+    severity: str
+    cvss: str
+    fixed_versions: tuple[str, ...]
+    epss: float | None
+    kev: bool
+    source: str
+    license: str
+
+
+@dataclass(frozen=True)
+class SnapshotStatus:
+    installed: bool
+    snapshot_version: str = ""
+    built_at: str = ""
+    key_id: str = ""
+    counts: dict[str, int] | None = None
+    licenses: tuple[str, ...] = ()
+    age_days: int | None = None
+    stale: bool = False
+
+
+def _unsafe(name: str) -> bool:
+    if not name or "\\" in name or name.startswith("/") or _DRIVE.match(name):
+        return True
+    return ".." in PurePosixPath(name).parts or "\x00" in name
+
+
+def _extract(archive: Path, dest: Path) -> None:
+    if archive.stat().st_size > MAX_SNAPSHOT_BYTES:
+        raise SnapshotError(f"archive size exceeds the {MAX_SNAPSHOT_BYTES} byte limit")
+    try:
+        zf = zipfile.ZipFile(archive)
+    except zipfile.BadZipFile:
+        raise SnapshotError("the file is not a valid zip archive") from None
+    with zf:
+        infos = [i for i in zf.infolist() if not i.is_dir()]
+        if len(infos) > MAX_ENTRIES:
+            raise SnapshotError(f"the archive holds more than {MAX_ENTRIES} files")
+        for info in infos:
+            if _unsafe(info.filename):
+                raise SnapshotError(f"unsafe path {info.filename!r} in the archive")
+            if stat.S_ISLNK(info.external_attr >> 16):
+                raise SnapshotError(f"{info.filename!r} is a link; links are not allowed")
+        if sum(i.file_size for i in infos) > MAX_SNAPSHOT_BYTES:
+            raise SnapshotError(
+                f"expanded snapshot size exceeds the {MAX_SNAPSHOT_BYTES} byte limit"
+            )
+        names = [i.filename for i in infos]
+        prefix = ""
+        if "manifest.json" not in names:
+            nested = [n for n in names if n.endswith("/manifest.json") and n.count("/") == 1]
+            if len(nested) == 1:
+                prefix = nested[0][: -len("manifest.json")]
+        wanted: list[tuple[zipfile.ZipInfo, str]] = []
+        for info in infos:
+            rel = (
+                info.filename[len(prefix) :] if info.filename.startswith(prefix) else info.filename
+            )
+            if not _ALLOWED.match(rel):
+                raise SnapshotError(f"unexpected file {info.filename!r} in the snapshot archive")
+            wanted.append((info, rel))
+        if not any(rel == "manifest.json" for _info, rel in wanted):
+            raise SnapshotError("the archive has no manifest.json")
+        for info, rel in wanted:
+            target = dest / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            written = 0
+            with zf.open(info) as src, target.open("wb") as out:
+                while chunk := src.read(_CHUNK):
+                    written += len(chunk)
+                    if written > info.file_size:
+                        raise SnapshotError(f"{info.filename!r} is larger than its header says")
+                    out.write(chunk)
+
+
+class AdvisoryStore:
+    def __init__(self, data_dir: Path, stale_after_days: int = 30) -> None:
+        self._root = data_dir / "advisory"
+        self._active = self._root / "active"
+        self._stale_after_days = stale_after_days
+        self._reader: SnapshotReader | None = None
+        self.last_unknown = 0
+
+    @property
+    def trusted_keys_path(self) -> Path:
+        return self._root / "trusted_keys.txt"
+
+    def install(self, archive: Path, trusted_keys: Path) -> SnapshotStatus:
+        if not trusted_keys.is_file():
+            raise SnapshotError(
+                "no trusted keys are configured: put the base64 public key of the snapshot "
+                f"publisher, one per line, in {trusted_keys}"
+            )
+        trusted = load_trusted_keys(trusted_keys)
+        if not trusted:
+            raise SnapshotError(f"the trusted keys file {trusted_keys.name} holds no keys")
+        self._root.mkdir(parents=True, exist_ok=True)
+        staging = self._root / f"staging-{uuid.uuid4().hex[:12]}"
+        try:
+            staging.mkdir()
+            _extract(archive, staging)
+            verify_snapshot(staging, trusted)
+            SnapshotReader(staging).verify_all()
+            self._swap(staging)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        self._reader = None
+        return self.status()
+
+    def _swap(self, staging: Path) -> None:
+        previous = self._root / "previous"
+        shutil.rmtree(previous, ignore_errors=True)
+        if self._active.exists():
+            os.replace(self._active, previous)
+        try:
+            os.replace(staging, self._active)
+        except OSError:
+            if previous.exists():
+                os.replace(previous, self._active)
+            raise
+        shutil.rmtree(previous, ignore_errors=True)
+
+    def remove(self) -> None:
+        shutil.rmtree(self._active, ignore_errors=True)
+        self._reader = None
+
+    def status(self) -> SnapshotStatus:
+        try:
+            manifest = read_manifest(self._active)
+        except SnapshotError:
+            return SnapshotStatus(installed=False, counts={})
+        try:
+            signer = (self._active / KEY_ID).read_text(encoding="ascii").strip()
+        except OSError:
+            signer = ""
+        age: int | None
+        try:
+            built = datetime.fromisoformat(manifest.meta.built_at.replace("Z", "+00:00"))
+            age = max(0, (datetime.now(UTC) - built).days)
+        except ValueError:
+            age = None
+        return SnapshotStatus(
+            installed=True,
+            snapshot_version=manifest.meta.snapshot_version,
+            built_at=manifest.meta.built_at,
+            key_id=signer,
+            counts=dict(manifest.counts),
+            licenses=manifest.meta.licenses,
+            age_days=age,
+            stale=age is None or age > self._stale_after_days,
+        )
+
+    def _get_reader(self) -> SnapshotReader | None:
+        if self._reader is None:
+            try:
+                self._reader = SnapshotReader(self._active)
+            except SnapshotError:
+                return None
+        return self._reader
+
+    def lookup(self, ecosystem: str, name: str, version: str) -> list[AdvisoryMatch] | None:
+        """Advisories affecting this exact version; `None` when no snapshot is installed.
+
+        An advisory whose ranges cannot be compared with the version is not reported as a match,
+        but is counted in `last_unknown` so a caller can say "could not tell" instead of "clean".
+        """
+        self.last_unknown = 0
+        reader = self._get_reader()
+        if reader is None:
+            return None
+        matches: list[AdvisoryMatch] = []
+        for adv in reader.lookup(ecosystem, name):
+            hit, unknown, fixed = False, False, []
+            for package in adv.packages:
+                verdict = is_affected(ecosystem, version, package.ranges, package.versions)
+                if verdict is None:
+                    unknown = True
+                elif verdict:
+                    hit = True
+                    for rng in package.ranges:
+                        if is_affected(ecosystem, version, [rng], ()) is True:
+                            fix = _next_fix(
+                                ecosystem,
+                                version,
+                                [e.value for e in rng.events if e.kind == "fixed"],
+                            )
+                            if fix and fix not in fixed:
+                                fixed.append(fix)
+            if hit:
+                matches.append(_match(adv, tuple(fixed)))
+            elif unknown:
+                self.last_unknown += 1
+        return matches
+
+
+def _next_fix(ecosystem: str, version: str, fixes: list[str]) -> str | None:
+    """The lowest fixed version above `version`, i.e. the fix of the interval it sits in."""
+    try:
+        above = [f for f in fixes if compare(ecosystem, f, version) > 0]
+        return min(
+            above, key=functools.cmp_to_key(lambda a, b: compare(ecosystem, a, b)), default=None
+        )
+    except VersionError:
+        return None
+
+
+def _match(adv: Advisory, fixed: tuple[str, ...]) -> AdvisoryMatch:
+    return AdvisoryMatch(
+        advisory_id=adv.id,
+        aliases=adv.aliases,
+        summary=adv.summary,
+        severity=adv.severity,
+        cvss=adv.cvss,
+        fixed_versions=fixed,
+        epss=adv.epss,
+        kev=adv.kev,
+        source=adv.source,
+        license=adv.license,
+    )

@@ -125,6 +125,9 @@ SYSTEM_ROUTES = {
     "/api/integrations/{tool_id}/selftest",
     "/api/cve-catalog",
     "/api/cve-catalog/import",
+    # Phase 1 (advisory snapshot)
+    "/api/advisory-snapshot",
+    "/api/advisory-snapshot/import",
 }
 
 # No lifespan: these endpoints must work without storage.
