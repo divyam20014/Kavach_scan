@@ -54,7 +54,7 @@ def test_unsupported_ecosystem_raises() -> None:
         compare("Nonexistent", "1", "2")
 
 
-@pytest.mark.parametrize("eco", ["npm", "crates.io", "Go", "Packagist", "Hex", "Pub"])
+@pytest.mark.parametrize("eco", ["npm", "crates.io", "Go", "Hex", "Pub"])
 def test_semver_family_is_routed_to_semver(eco: str) -> None:
     assert compare(eco, "1.0.0-rc.1", "1.0.0") == -1
 

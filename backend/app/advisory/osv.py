@@ -57,7 +57,17 @@ def _package(raw: Any) -> AffectedPackage | None:
 
 
 def parse_osv(text: str, source: str = "osv", license: str = "") -> Advisory | None:  # noqa: A002
-    """The advisory, or `None` when no affected package has a range or version list we can use."""
+    """The advisory, or `None` when no affected package has a range or version list we can use.
+
+    Any record whose shape is wrong (not just bad JSON) raises `AdvisoryParseError`.
+    """
+    try:
+        return _parse(text, source, license)
+    except (TypeError, AttributeError, KeyError, RecursionError) as exc:
+        raise AdvisoryParseError(f"unexpected record shape: {type(exc).__name__}") from exc
+
+
+def _parse(text: str, source: str, license: str) -> Advisory | None:  # noqa: A002
     try:
         data = json.loads(text)
     except json.JSONDecodeError as exc:

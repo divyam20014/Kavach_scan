@@ -110,6 +110,12 @@ def _build(argv: list[str]) -> int:
         return _fail(str(exc))
 
     built_at = args.built_at or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        datetime.fromisoformat(built_at.replace("Z", "+00:00"))
+    except ValueError:
+        return _fail(
+            f"--built-at {built_at!r} is not an ISO timestamp such as 2026-12-30T00:00:00Z"
+        )
     meta = SnapshotMeta(args.version, built_at, ("osv",), (args.license,) if args.license else ())
     writer = SnapshotWriter(args.out, meta)
     unreadable = unusable = 0
@@ -126,8 +132,11 @@ def _build(argv: list[str]) -> int:
                     continue
                 if adv is None:
                     unusable += 1
-                else:
+                    continue
+                try:
                     writer.add(apply_enrichment(adv, epss, kev))
+                except ValueError:  # e.g. a lone surrogate that cannot be written as UTF-8
+                    unreadable += 1
     except (OSError, ValueError, zipfile.BadZipFile) as exc:
         return _fail(str(exc))
     if not writer.advisory_count:

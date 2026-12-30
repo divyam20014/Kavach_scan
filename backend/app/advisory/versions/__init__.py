@@ -20,7 +20,6 @@ COMPARATORS: dict[str, Callable[[str, str], int]] = {
     "npm": semver.compare,
     "crates.io": semver.compare,
     "go": semver.compare,
-    "packagist": semver.compare,
     "hex": semver.compare,
     "pub": semver.compare,
     "pypi": pep440.compare,
@@ -55,7 +54,9 @@ def compare(ecosystem: str, a: str, b: str) -> int:
         raise VersionError(str(exc)) from exc
 
 
-_KIND_ORDER = {"introduced": 0, "last_affected": 1, "fixed": 2, "limit": 3}
+# At the same version a bound closes before an `introduced` reopens, so contiguous intervals
+# ([0, fixed 2.0] then [introduced 2.0, ...]) stay affected.
+_KIND_ORDER = {"fixed": 0, "last_affected": 0, "introduced": 1, "limit": 2}
 
 
 def _in_range(cmp: Callable[[str, str], int], version: str, rng: AffectedRange) -> bool:
@@ -65,11 +66,11 @@ def _in_range(cmp: Callable[[str, str], int], version: str, rng: AffectedRange) 
         return value == "0" or cmp(version, value) >= 0
 
     def by_version(x: Event, y: Event) -> int:
-        if x.value == y.value:  # an `introduced` goes before a `fixed` at the same version
-            return _KIND_ORDER[x.kind] - _KIND_ORDER[y.kind]
         if x.value == "0" or y.value == "0":
+            if x.value == y.value:
+                return _KIND_ORDER[x.kind] - _KIND_ORDER[y.kind]
             return -1 if x.value == "0" else 1
-        return cmp(x.value, y.value)
+        return cmp(x.value, y.value) or _KIND_ORDER[x.kind] - _KIND_ORDER[y.kind]
 
     affected = False
     for ev in sorted(rng.events, key=functools.cmp_to_key(by_version)):

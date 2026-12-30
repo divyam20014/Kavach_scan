@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from itertools import zip_longest
 
@@ -10,6 +11,8 @@ _ALIASES = {"ga": "", "final": "", "release": "", "cr": "rc"}
 _SHORT = {"a": "alpha", "b": "beta", "m": "milestone"}
 _RELEASE = str(_QUALIFIERS.index(""))
 _DIGITS = "0123456789"
+# A real version only: placeholders (`${v}`), ranges (`[1,2)`) and keywords (`LATEST`) are not.
+_VALID = re.compile(r"[0-9A-Za-z._+-]*[0-9][0-9A-Za-z._+-]*")
 
 
 @dataclass
@@ -99,8 +102,8 @@ def _item(is_digit: bool, text: str) -> _Int | _Str:
 
 
 def _parse(version: str) -> _List:
-    if not version.strip():
-        raise ValueError("empty Maven version")
+    if not _VALID.fullmatch(version):
+        raise ValueError(f"not a Maven version: {version!r}")
     v = version.lower()
     root = _List()
     current = root

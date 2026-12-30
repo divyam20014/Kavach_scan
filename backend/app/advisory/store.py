@@ -12,8 +12,10 @@ import os
 import re
 import shutil
 import stat
+import threading
 import uuid
 import zipfile
+import zlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -28,6 +30,9 @@ from app.advisory.versions import VersionError, compare, is_affected
 
 MAX_SNAPSHOT_BYTES = 4 * 1024**3
 MAX_ENTRIES = 100_000
+MAX_MANIFEST_BYTES = 64 * 1024**2
+MAX_SIGNATURE_BYTES = 4096
+_METADATA = {"manifest.json", "manifest.sig", "manifest.keyid"}
 _ALLOWED = re.compile(
     r"^(manifest\.json|manifest\.sig|manifest\.keyid|shards/[a-z0-9._]+/[0-9a-f]{2}\.jsonl)$"
 )
@@ -67,7 +72,30 @@ def _unsafe(name: str) -> bool:
     return ".." in PurePosixPath(name).parts or "\x00" in name
 
 
-def _extract(archive: Path, dest: Path) -> None:
+def _copy(zf: zipfile.ZipFile, info: zipfile.ZipInfo, target: Path, limit: int) -> None:
+    if info.file_size > limit:
+        raise SnapshotError(f"{info.filename!r}: size {info.file_size} exceeds the {limit} limit")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    written = 0
+    with zf.open(info) as src, target.open("wb") as out:
+        while chunk := src.read(_CHUNK):
+            written += len(chunk)
+            if written > info.file_size or written > limit:
+                raise SnapshotError(f"{info.filename!r} is larger than its header says")
+            out.write(chunk)
+
+
+def _extract(archive: Path, dest: Path, trusted: dict[str, bytes]) -> None:
+    """Unpack `archive` into `dest`, checking the signature BEFORE any shard is extracted."""
+    try:
+        _extract_checked(archive, dest, trusted)
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, zlib.error, EOFError) as exc:
+        raise SnapshotError(f"the snapshot archive is damaged or unsupported ({exc})") from exc
+    except OSError as exc:
+        raise SnapshotError(f"the snapshot cannot be written to disk: {exc}") from exc
+
+
+def _extract_checked(archive: Path, dest: Path, trusted: dict[str, bytes]) -> None:
     if archive.stat().st_size > MAX_SNAPSHOT_BYTES:
         raise SnapshotError(f"archive size exceeds the {MAX_SNAPSHOT_BYTES} byte limit")
     try:
@@ -83,36 +111,48 @@ def _extract(archive: Path, dest: Path) -> None:
                 raise SnapshotError(f"unsafe path {info.filename!r} in the archive")
             if stat.S_ISLNK(info.external_attr >> 16):
                 raise SnapshotError(f"{info.filename!r} is a link; links are not allowed")
+            if info.flag_bits & 0x1:
+                raise SnapshotError(f"{info.filename!r} is encrypted; encryption is not supported")
         if sum(i.file_size for i in infos) > MAX_SNAPSHOT_BYTES:
-            raise SnapshotError(
-                f"expanded snapshot size exceeds the {MAX_SNAPSHOT_BYTES} byte limit"
-            )
+            raise SnapshotError(f"expanded snapshot size exceeds the {MAX_SNAPSHOT_BYTES} limit")
         names = [i.filename for i in infos]
         prefix = ""
         if "manifest.json" not in names:
             nested = [n for n in names if n.endswith("/manifest.json") and n.count("/") == 1]
             if len(nested) == 1:
                 prefix = nested[0][: -len("manifest.json")]
-        wanted: list[tuple[zipfile.ZipInfo, str]] = []
+        wanted: dict[str, zipfile.ZipInfo] = {}
         for info in infos:
             rel = (
                 info.filename[len(prefix) :] if info.filename.startswith(prefix) else info.filename
             )
             if not _ALLOWED.match(rel):
                 raise SnapshotError(f"unexpected file {info.filename!r} in the snapshot archive")
-            wanted.append((info, rel))
-        if not any(rel == "manifest.json" for _info, rel in wanted):
+            wanted[rel] = info
+        if "manifest.json" not in wanted:
             raise SnapshotError("the archive has no manifest.json")
-        for info, rel in wanted:
-            target = dest / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            written = 0
-            with zf.open(info) as src, target.open("wb") as out:
-                while chunk := src.read(_CHUNK):
-                    written += len(chunk)
-                    if written > info.file_size:
-                        raise SnapshotError(f"{info.filename!r} is larger than its header says")
-                    out.write(chunk)
+        for rel in sorted(_METADATA & wanted.keys()):
+            cap = MAX_MANIFEST_BYTES if rel == "manifest.json" else MAX_SIGNATURE_BYTES
+            _copy(zf, wanted[rel], dest / rel, cap)
+        verify_snapshot(dest, trusted)  # nothing else is read until the signature holds
+        listed = read_manifest(dest).shards
+        for rel, info in wanted.items():
+            if rel not in _METADATA:
+                if rel not in listed:
+                    raise SnapshotError(
+                        f"unexpected file {info.filename!r}: it is not listed in the manifest"
+                    )
+                _copy(zf, info, dest / rel, MAX_SNAPSHOT_BYTES)
+
+
+_GUARD = threading.Lock()
+_LOCKS: dict[Path, threading.RLock] = {}  # type: ignore[valid-type]
+_LIVE: set[Path] = set()  # staging folders and uploads that belong to a running install
+
+
+def _lock_for(root: Path) -> threading.RLock:  # type: ignore[valid-type]
+    with _GUARD:
+        return _LOCKS.setdefault(root, threading.RLock())
 
 
 class AdvisoryStore:
@@ -121,6 +161,7 @@ class AdvisoryStore:
         self._active = self._root / "active"
         self._stale_after_days = stale_after_days
         self._reader: SnapshotReader | None = None
+        self._stamp: tuple[int, int] = (0, 0)
         self.last_unknown = 0
 
     @property
@@ -133,6 +174,7 @@ class AdvisoryStore:
         """Spool an uploaded archive (read in chunks, size-capped) to disk and install it."""
         self._root.mkdir(parents=True, exist_ok=True)
         upload = self._root / f"upload-{uuid.uuid4().hex[:12]}.zip"
+        _LIVE.add(upload)
         try:
             size = 0
             with upload.open("wb") as out:
@@ -146,6 +188,7 @@ class AdvisoryStore:
             return await run_in_threadpool(self.install, upload, trusted_keys)
         finally:
             upload.unlink(missing_ok=True)
+            _LIVE.discard(upload)
 
     def install(self, archive: Path, trusted_keys: Path) -> SnapshotStatus:
         if not trusted_keys.is_file():
@@ -157,18 +200,42 @@ class AdvisoryStore:
         if not trusted:
             raise SnapshotError(f"the trusted keys file {trusted_keys.name} holds no keys")
         self._root.mkdir(parents=True, exist_ok=True)
-        staging = self._root / f"staging-{uuid.uuid4().hex[:12]}"
-        try:
-            staging.mkdir()
-            _extract(archive, staging)
-            verify_snapshot(staging, trusted)
-            SnapshotReader(staging).verify_all()
-            self._swap(staging)
-        except BaseException:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise
-        self._reader = None
-        return self.status()
+        with self._lock:
+            self._recover()
+            self._sweep()
+            staging = self._root / f"staging-{uuid.uuid4().hex[:12]}"
+            _LIVE.add(staging)
+            try:
+                staging.mkdir()
+                _extract(archive, staging, trusted)
+                SnapshotReader(staging).verify_all()
+                self._swap(staging)
+            except BaseException:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
+            finally:
+                _LIVE.discard(staging)
+            return self.status()
+
+    @property
+    def _lock(self) -> threading.RLock:  # type: ignore[valid-type]
+        return _lock_for(self._root)
+
+    def _recover(self) -> None:
+        """A crash between the two renames of a swap leaves the good snapshot in `previous/`."""
+        previous = self._root / "previous"
+        with self._lock:
+            if previous.is_dir() and not self._active.exists():
+                os.replace(previous, self._active)
+
+    def _sweep(self) -> None:
+        """Remove staging folders and uploads that no running install owns (a crash left them)."""
+        for path in [*self._root.glob("staging-*"), *self._root.glob("upload-*")]:
+            if path not in _LIVE:
+                if path.is_dir():
+                    shutil.rmtree(path, ignore_errors=True)
+                else:
+                    path.unlink(missing_ok=True)
 
     def _swap(self, staging: Path) -> None:
         previous = self._root / "previous"
@@ -184,10 +251,14 @@ class AdvisoryStore:
         shutil.rmtree(previous, ignore_errors=True)
 
     def remove(self) -> None:
-        shutil.rmtree(self._active, ignore_errors=True)
+        with self._lock:
+            shutil.rmtree(self._active, ignore_errors=True)
+            shutil.rmtree(self._root / "previous", ignore_errors=True)
         self._reader = None
 
     def status(self) -> SnapshotStatus:
+        if not self._active.exists():
+            self._recover()
         try:
             manifest = read_manifest(self._active)
         except SnapshotError:
@@ -196,12 +267,10 @@ class AdvisoryStore:
             signer = (self._active / KEY_ID).read_text(encoding="ascii").strip()
         except OSError:
             signer = ""
-        age: int | None
-        try:
-            built = datetime.fromisoformat(manifest.meta.built_at.replace("Z", "+00:00"))
-            age = max(0, (datetime.now(UTC) - built).days)
-        except ValueError:
-            age = None
+        built = datetime.fromisoformat(manifest.meta.built_at.replace("Z", "+00:00"))
+        if built.tzinfo is None:  # a date without a zone is read as UTC
+            built = built.replace(tzinfo=UTC)
+        age = max(0, (datetime.now(UTC) - built).days)
         return SnapshotStatus(
             installed=True,
             snapshot_version=manifest.meta.snapshot_version,
@@ -210,15 +279,27 @@ class AdvisoryStore:
             counts=dict(manifest.counts),
             licenses=manifest.meta.licenses,
             age_days=age,
-            stale=age is None or age > self._stale_after_days,
+            stale=age > self._stale_after_days,
         )
 
     def _get_reader(self) -> SnapshotReader | None:
-        if self._reader is None:
+        """The reader for the snapshot on disk now: reinstalls and removals by any store
+        instance are noticed through the manifest file's identity."""
+        if not self._active.exists():
+            self._recover()
+        try:
+            info = (self._active / "manifest.json").stat()
+        except OSError:
+            self._reader = None
+            return None
+        stamp = (info.st_mtime_ns, info.st_size)
+        if self._reader is None or self._stamp != stamp:
             try:
                 self._reader = SnapshotReader(self._active)
             except SnapshotError:
+                self._reader = None
                 return None
+            self._stamp = stamp
         return self._reader
 
     def lookup(self, ecosystem: str, name: str, version: str) -> list[AdvisoryMatch] | None:

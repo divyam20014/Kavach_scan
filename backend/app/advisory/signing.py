@@ -64,7 +64,13 @@ def sign_manifest(snapshot_dir: Path, private_key: bytes) -> None:
 def load_trusted_keys(path: Path) -> dict[str, bytes]:
     """One base64 public key per line; `#` starts a comment. Keyed by key id."""
     keys: dict[str, bytes] = {}
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    try:
+        text = path.read_text(encoding="utf-8-sig")  # a BOM is common from Windows editors
+    except UnicodeDecodeError:
+        raise SnapshotError(
+            f"trusted keys file {path.name} must be plain text in UTF-8 (not UTF-16)"
+        ) from None
+    for number, line in enumerate(text.splitlines(), 1):
         text = line.split("#", 1)[0].strip()
         if not text:
             continue

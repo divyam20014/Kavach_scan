@@ -14,6 +14,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -131,10 +132,13 @@ class SnapshotWriter:
         return len(self._ids)
 
     def add(self, advisory: Advisory) -> None:
+        # build and check every record first so a bad one leaves the writer untouched
+        records = [(p, _record(advisory, p)) for p in advisory.packages]
+        for _package, line in records:
+            line.encode("utf-8")  # a lone surrogate raises UnicodeEncodeError (a ValueError)
         self._ids.add(advisory.id)
-        for package in advisory.packages:
+        for package, line in records:
             lines = self._shards.setdefault(shard_path(package.ecosystem, package.name), set())
-            line = _record(advisory, package)
             if line not in lines:
                 lines.add(line)
                 eco = package.ecosystem.lower()
@@ -189,6 +193,7 @@ def read_manifest(root: Path) -> Manifest:
             {str(k): int(v) for k, v in doc["counts"].items()},
             {str(k): str(v) for k, v in doc["shards"].items()},
         )
+        datetime.fromisoformat(meta["built_at"].replace("Z", "+00:00"))
     except OSError as exc:
         raise SnapshotError(f"cannot read {MANIFEST} in {root}: {exc}") from exc
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -229,10 +234,17 @@ class SnapshotReader:
             return []
         wanted = normalize_name(ecosystem, name)
         merged: dict[str, Advisory] = {}
-        for raw in self._shard_bytes(rel).decode("utf-8").splitlines():
+        try:
+            text = self._shard_bytes(rel).decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise SnapshotError(f"shard {rel} is not valid UTF-8") from exc
+        for raw in text.split("\n"):  # not splitlines(): U+2028 and U+0085 are legal in JSON
             if not raw:
                 continue
-            line = json.loads(raw)
+            try:
+                line = json.loads(raw)
+            except ValueError as exc:
+                raise SnapshotError(f"shard {rel} holds an unreadable record") from exc
             if line["p"] != wanted:
                 continue
             adv = _advisory_from(line["a"])
