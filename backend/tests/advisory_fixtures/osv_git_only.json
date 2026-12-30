@@ -1,0 +1,4 @@
+{"id": "OSV-test-0004", "modified": "2023-01-01T00:00:00Z", "summary": "Only git ranges",
+ "affected": [{"package": {"ecosystem": "Go", "name": "example.invalid/x/y"},
+   "ranges": [{"type": "GIT", "repo": "https://example.invalid/x/y.git",
+               "events": [{"introduced": "0"}, {"fixed": "abcdef0123456789"}]}]}]}

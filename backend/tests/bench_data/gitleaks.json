@@ -1,0 +1,4 @@
+[
+ {"RuleID": "aws-access-token", "File": "config\\.env", "StartLine": 3, "EndLine": 3, "Secret": "AKIAIOSFODNN7EXAMPLE", "Match": "AWS_KEY=AKIAIOSFODNN7EXAMPLE"},
+ {"RuleID": "generic-api-key", "File": "src/app.py", "StartLine": 9, "EndLine": 9, "Secret": "sk_live_ABCDEFGH12345678", "Match": "key = sk_live_ABCDEFGH12345678"}
+]

@@ -45,6 +45,8 @@ class AuditAction(StrEnum):
     FINDING_UNMERGED = "finding_unmerged"
     CVE_CATALOG_IMPORTED = "cve_catalog_imported"
     CVE_CATALOG_REMOVED = "cve_catalog_removed"
+    ADVISORY_SNAPSHOT_IMPORTED = "advisory_snapshot_imported"
+    ADVISORY_SNAPSHOT_REMOVED = "advisory_snapshot_removed"
     INTEGRATION_SELFTEST_RUN = "integration_selftest_run"
     SUPPORT_BUNDLE_EXPORTED = "support_bundle_exported"
     CODEGUARD_RULE_CHANGED = "codeguard_rule_changed"  # custom rule edits

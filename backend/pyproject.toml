@@ -12,6 +12,7 @@ dependencies = [
     "pypdf (>=5.0,<7.0)",
     "cvss (>=3,<4)",
     "fpdf2 (>=2,<3)",
+    "cryptography (>=50.0.2,<51)",  # Ed25519 verification of advisory snapshots
 ]
 
 [project.optional-dependencies]
@@ -26,7 +27,6 @@ httpx = ">=0.27,<1"   # required by fastapi.testclient
 ruff = ">=0.6"
 mypy = ">=1.11"
 hypothesis = ">=6.100,<7"
-cryptography = "^50.0.2"
 types-pyyaml = "^6.0.12.20260906"
 
 [build-system]
@@ -36,6 +36,7 @@ build-backend = "poetry.core.masonry.api"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = ["slow: long-running performance gates, run with `pytest -m slow`"]
 
 [tool.ruff]
 line-length = 100
@@ -56,7 +57,7 @@ ignore = ["UP046", "UP047"]
 "app/api/codeguard_intel.py" = ["E501"]
 "app/codeguard/intel/dataflow.py" = ["E501", "S101", "B023"]  # emit() closure is only called inside the loop iteration that defines it
 "app/reports/codeguard_report.py" = ["E501"]  # long report prose strings
-"tests/**" = ["S101", "S603", "S607", "S108", "E501"]  # long literal fixtures are clearer inline
+"tests/**" = ["S101", "S105", "S603", "S607", "S108", "E501"]  # long literal fixtures are clearer inline
 
 [tool.mypy]
 strict = true

@@ -23,7 +23,7 @@
 | API, IDOR and role checks in the web checklist | Only against URLs the operator enters | No endpoint or record ID is guessed. Access control is judged by comparing what two test accounts receive, so a leak that returns a *different* body is reported as Pending for manual review. | TBD-120 |
 | Rate-limit, login-lockout and upload tests | Checklist scans, each separately opt-in | They can affect the target. Bursts are capped, and the per-host rate limit is skipped only for these tests. The per-IP connection limit (point 49) is not tested from outside. | TBD-120 |
 | Mutating / destructive API writes | Never performed, even when "enabled" | The mass-assignment and write-safety checks always inventory the request schema; they never send a live mutating request. | Module 7.5 |
-| CVE data fetched automatically | Never | Only a locally-imported CVE catalog is used; nothing is fetched from the internet. | TBD-028, `docs/CVE_CATALOG.md` |
+| CVE data fetched automatically | Never | Only locally-imported data is used (the product-name CVE catalog, and the signed advisory snapshot that matches by ecosystem and package); nothing is fetched from the internet. The snapshot is not yet used by the repository scanner (planned for the dependency-scanner phase). | TBD-028, TBD-121, `docs/CVE_CATALOG.md`, `docs/ADVISORY_SNAPSHOT.md` |
 | An online CVE/threat-intel lookup service | Not implemented | A settings field (`online_lookup_credential_alias`) exists for a future opt-in source but is wired to no network call today. | TBD-068 |
 | ZAP / Burp Suite import formats | Not implemented | Covered instead by the generic CSV/JSON import adapters with a documented column/field map. | TBD-023 |
 | Active DAST (OWASP ZAP or equivalent) | Removed, not built in | No tool-driven or in-house active DAST engine exists; injection coverage is the passive indicators plus the bounded, opt-in active confirmation checks listed above. | — |
@@ -59,3 +59,7 @@ The findings list (`GET /api/findings`) scales linearly with the number of findi
 ## 8. Where to find more detail
 
 Every material "we chose X over Y, here's why" decision in this project — including everything in this document — is recorded with its rationale in `TBD_DECISIONS.md`. `docs/IMPLEMENTATION_STATUS.md` has the full module-by-module implemented/partial/not-started traceability against `MASTER_SPEC.md`.
+
+## 6. Dependency advisories: two sources, one not yet wired
+
+Dependency matching now has two separate data sources. The older product-name CVE catalog (section 5) still drives the web-component matching. The new signed advisory snapshot (`docs/ADVISORY_SNAPSHOT.md`) matches by ecosystem and exact package name and understands each ecosystem's version ordering, but the repository scanner does not use it yet; that is the next roadmap phase. Until an operator imports a snapshot, no package advisories exist at all, and a version that cannot be parsed is reported as unknown, never as clean or vulnerable.

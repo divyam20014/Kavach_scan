@@ -1,0 +1,13 @@
+{
+  "datasets": {
+    "seeded-secrets": {
+      "answer_total": 10,
+      "area": "secrets",
+      "per_kloc": 138.46153846153845,
+      "precision": 0.8888888888888888,
+      "recall": 0.8,
+      "reported": 9,
+      "seconds": 0.4776703999377787
+    }
+  }
+}

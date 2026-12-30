@@ -17,6 +17,7 @@ from starlette.middleware.gzip import GZipMiddleware
 
 from app import __version__
 from app.api import (
+    advisory,
     apisec,
     codeguard,
     codeguard_intel,
@@ -54,6 +55,7 @@ def _upload_path_limits() -> list[PathLimit]:
     request — each already enforces its own documented cap deeper in its own code; this just
     lets the outer request-size guard use that same, often larger, number instead of silently
     capping every route at the small JSON-sized default (Phase 12 verification)."""
+    from app.advisory.store import MAX_SNAPSHOT_BYTES
     from app.backup.safety import MAX_ARCHIVE_BYTES
     from app.cve.parser import MAX_CATALOG_BYTES
     from app.imports.safety import MAX_UPLOAD_BYTES
@@ -64,6 +66,10 @@ def _upload_path_limits() -> list[PathLimit]:
         (lambda m, p: m == "POST" and p.endswith("/imports"), MAX_UPLOAD_BYTES),
         (lambda m, p: m == "POST" and p.endswith("/api-specs"), MAX_SPEC_BYTES),
         (lambda m, p: m == "POST" and p == "/api/cve-catalog/import", MAX_CATALOG_BYTES),
+        (
+            lambda m, p: m == "POST" and p == "/api/advisory-snapshot/import",
+            MAX_SNAPSHOT_BYTES + 1024 * 1024,  # multipart framing
+        ),
         # multipart framing adds a little to the 100 MB archive itself
         (lambda m, p: m == "POST" and p.endswith("/sources"), MAX_SOURCE_BYTES + 1024 * 1024),
         (
@@ -137,6 +143,7 @@ def create_app(
     app.include_router(findings.router)
     app.include_router(reports.router)
     app.include_router(settings_api.router)
+    app.include_router(advisory.router)
     if serve_ui and not mount_ui(app):
         log.info("frontend build not found; serving the API only")
     # add_middleware prepends: the last added runs first (outermost).

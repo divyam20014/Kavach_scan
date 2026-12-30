@@ -1,0 +1,2 @@
+{"title": "CISA Catalog of Known Exploited Vulnerabilities", "catalogVersion": "2026.12.29",
+ "vulnerabilities": [{"cveID": "CVE-2099-0003", "vendorProject": "x"}, {"cveID": "cve-2099-0009"}, {"nope": 1}]}

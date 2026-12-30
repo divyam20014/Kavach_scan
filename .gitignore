@@ -104,3 +104,6 @@ node_modules/
 .idea/
 .DS_Store
 Thumbs.db
+
+# ---- Benchmark harness output (generated scoreboards and the seeded fake-secrets repo) ----
+/backend/tests/bench_data/out/

@@ -1,0 +1,6 @@
+{"items": [
+ {"area": "sast", "path": "app/db.py", "line": 12, "vuln_class": "cwe-89"},
+ {"area": "secrets", "path": "config/.env", "line": 3, "vuln_class": "secret"},
+ {"area": "sca", "path": "package-lock.json", "line": 0, "vuln_class": "dependency",
+  "package": "lodash", "advisory": "CVE-2021-23337"}
+]}

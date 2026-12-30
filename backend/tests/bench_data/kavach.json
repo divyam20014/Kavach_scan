@@ -1,0 +1,5 @@
+{"findings": [
+ {"rule_id": "CG-LX-SQLI", "path": "app/db.py", "line": 13, "area": "sast", "vuln_class": "cwe-89"},
+ {"rule_id": "CG-SECRET-001", "path": "config/.env", "line": 3, "area": "secrets", "vuln_class": "secret", "secret": "AKIAIOSFODNN7EXAMPLE"},
+ {"rule_id": "CG-DEP-001", "path": "package-lock.json", "line": 0, "area": "sca", "vuln_class": "dependency", "package": "lodash", "version": "4.17.20", "advisory": "CVE-2021-23337"}
+]}

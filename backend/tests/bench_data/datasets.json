@@ -1,0 +1,5 @@
+{"datasets": [
+ {"name": "mini-sast", "area": "sast", "path": "mini-sast", "key": "mini_key.json"},
+ {"name": "mini-secrets", "area": "secrets", "path": "mini-secrets", "key": "mini_key.json"},
+ {"name": "absent-sca", "area": "sca", "path": "not-there", "key": "mini_key.json"}
+]}

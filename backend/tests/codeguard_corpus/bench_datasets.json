@@ -1,0 +1,6 @@
+{
+ "_note": "Benchmark datasets (backend/scripts/bench_cli.py). `path` is a directory under --corpora; `key` is relative to this file. A dataset whose directory is absent is skipped and named in the scoreboard. SAST keys use CWE ids because that is what Kavach and Semgrep both report.",
+ "datasets": [
+  {"name": "juice-shop", "area": "sast", "path": "juice-shop", "key": "bench_keys/juice-shop.json"}
+ ]
+}

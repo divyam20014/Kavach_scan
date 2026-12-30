@@ -1,0 +1,17 @@
+{"items": [
+ {"area": "sast", "path": "routes/search.ts", "line": 23, "vuln_class": "cwe-89"},
+ {"area": "sast", "path": "routes/login.ts", "line": 34, "vuln_class": "cwe-89"},
+ {"area": "sast", "path": "routes/updateProductReviews.ts", "line": 18, "vuln_class": "cwe-943"},
+ {"area": "sast", "path": "routes/showProductReviews.ts", "line": 36, "vuln_class": "cwe-943"},
+ {"area": "sast", "path": "routes/trackOrder.ts", "line": 18, "vuln_class": "cwe-943"},
+ {"area": "sast", "path": "routes/b2bOrder.ts", "line": 23, "vuln_class": "cwe-94"},
+ {"area": "sast", "path": "routes/fileUpload.ts", "line": 34, "vuln_class": "cwe-22"},
+ {"area": "sast", "path": "lib/xml.ts", "line": 0, "vuln_class": "cwe-611"},
+ {"area": "sast", "path": "routes/redirect.ts", "line": 18, "vuln_class": "cwe-601"},
+ {"area": "sast", "path": "routes/keyServer.ts", "line": 14, "vuln_class": "cwe-22"},
+ {"area": "sast", "path": "routes/fileServer.ts", "line": 32, "vuln_class": "cwe-22"},
+ {"area": "sast", "path": "routes/logfileServer.ts", "line": 14, "vuln_class": "cwe-22"},
+ {"area": "sast", "path": "routes/quarantineServer.ts", "line": 14, "vuln_class": "cwe-22"},
+ {"area": "sast", "path": "routes/profileImageUrlUpload.ts", "line": 24, "vuln_class": "cwe-918"},
+ {"area": "sast", "path": "routes/dataErasure.ts", "line": 0, "vuln_class": "cwe-22"}
+]}

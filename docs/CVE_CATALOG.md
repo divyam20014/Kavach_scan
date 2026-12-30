@@ -44,3 +44,7 @@ Every match carries: the CVE ID, the catalog's own `affected_range` string exact
 ## 5. Never a confirmed vulnerability
 
 `components.py::cve_results` enforces the acceptance criterion directly: a `range` match keeps the rule's `needs_review` default confidence (an ambiguous candidate for analyst review); even an `exact` version-pin match on a strongly-detected component is only elevated to `probable` — `confirmed` is never used for a CVE match, because passive version detection never verifies actual exploitation. Combined with the existing Phase 09 guarantee that a `needs_review`-confidence finding can never reach the "critical" risk tier, an imported catalog can never cause this application to report a "confirmed critical vulnerability" from passive detection alone.
+
+## Related: the signed advisory snapshot
+
+Package-level advisories (OSV data, with EPSS and KEV enrichment) are imported separately as a signed snapshot, not through this catalog. See `docs/ADVISORY_SNAPSHOT.md` and TBD-121.
