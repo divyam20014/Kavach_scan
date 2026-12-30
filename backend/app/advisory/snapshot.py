@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 from collections import OrderedDict
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -217,6 +218,7 @@ class SnapshotReader:
         # shard -> package name -> raw record lines, least recently used first
         self._cache: OrderedDict[str, dict[str, list[str]]] = OrderedDict()
         self._cache_size: dict[str, int] = {}
+        self._cache_lock = threading.Lock()
 
     def _shard_bytes(self, rel: str) -> bytes:
         try:
@@ -233,10 +235,11 @@ class SnapshotReader:
 
     def _records(self, rel: str) -> dict[str, list[str]]:
         """The shard's raw records grouped by package, verified and parsed once per reader."""
-        cached = self._cache.get(rel)
-        if cached is not None:
-            self._cache.move_to_end(rel)
-            return cached
+        with self._cache_lock:
+            cached = self._cache.get(rel)
+            if cached is not None:
+                self._cache.move_to_end(rel)
+                return cached
         data = self._shard_bytes(rel)
         try:
             text = data.decode("utf-8")
@@ -251,14 +254,15 @@ class SnapshotReader:
             except (ValueError, KeyError, TypeError) as exc:
                 raise SnapshotError(f"shard {rel} holds an unreadable record") from exc
             grouped.setdefault(name, []).append(raw)
-        self._cache[rel] = grouped
-        self._cache_size[rel] = len(data)
-        while (
-            sum(self._cache_size[k] for k in self._cache) > SHARD_CACHE_BYTES
-            and len(self._cache) > 1
-        ):
-            oldest, _ = self._cache.popitem(last=False)
-            del self._cache_size[oldest]
+        with self._cache_lock:
+            self._cache[rel] = grouped
+            self._cache_size[rel] = len(data)
+            while (
+                sum(self._cache_size[k] for k in self._cache) > SHARD_CACHE_BYTES
+                and len(self._cache) > 1
+            ):
+                oldest, _ = self._cache.popitem(last=False)
+                del self._cache_size[oldest]
         return grouped
 
     def verify_all(self) -> None:

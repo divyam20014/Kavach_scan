@@ -57,6 +57,12 @@ class AdvisoryMatch:
 
 
 @dataclass(frozen=True)
+class LookupResult:
+    matches: list[AdvisoryMatch] | None  # None: no snapshot could be read
+    unknown: int  # advisories for the package that could not be compared with the version
+
+
+@dataclass(frozen=True)
 class SnapshotStatus:
     installed: bool
     snapshot_version: str = ""
@@ -307,13 +313,23 @@ class AdvisoryStore:
     def lookup(self, ecosystem: str, name: str, version: str) -> list[AdvisoryMatch] | None:
         """Advisories affecting this exact version; `None` when no snapshot is installed.
 
-        An advisory whose ranges cannot be compared with the version is not reported as a match,
-        but is counted in `last_unknown` so a caller can say "could not tell" instead of "clean".
+        Kept for single-threaded callers: the number of advisories that could not be compared is
+        left in `last_unknown`. Concurrent callers must use `lookup_checked`, which returns it.
         """
-        self.last_unknown = 0
+        result = self.lookup_checked(ecosystem, name, version)
+        self.last_unknown = result.unknown
+        return result.matches
+
+    def lookup_checked(self, ecosystem: str, name: str, version: str) -> LookupResult:
+        """Like `lookup`, but the "could not compare" count travels with the result.
+
+        An advisory whose ranges cannot be compared with the version is not reported as a match;
+        it is counted in `unknown` so a caller can say "could not tell" instead of "clean".
+        """
         reader = self._get_reader()
         if reader is None:
-            return None
+            return LookupResult(None, 0)
+        unknown_count = 0
         matches: list[AdvisoryMatch] = []
         for adv in reader.lookup(ecosystem, name):
             hit, unknown, fixed = False, False, []
@@ -335,8 +351,8 @@ class AdvisoryStore:
             if hit:
                 matches.append(_match(adv, tuple(fixed)))
             elif unknown:
-                self.last_unknown += 1
-        return matches
+                unknown_count += 1
+        return LookupResult(matches, unknown_count)
 
 
 def _next_fix(ecosystem: str, version: str, fixes: list[str]) -> str | None:

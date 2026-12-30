@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
+from app.advisory.snapshot import SnapshotError
 from app.advisory.store import AdvisoryMatch, AdvisoryStore
 from app.advisory.versions import COMPARATORS, VersionError, compare
 from app.scanners.repo_scan.manifest_parsers import ManifestPackage
@@ -53,6 +54,7 @@ class MatchResult:
     packages_checked: int = 0
     truncated: bool = False
     snapshot_missing: bool = False
+    warnings: list[str] = field(default_factory=list)
 
 
 def _group(matches: list[AdvisoryMatch]) -> list[list[AdvisoryMatch]]:
@@ -125,13 +127,19 @@ def match_packages(
     if not store.status().installed:
         result.snapshot_missing = True
         return result
-    cache: dict[tuple[str, str, str], tuple[list[list[AdvisoryMatch]], bool]] = {}
+    started = store.status()
+    cache: dict[tuple[str, str, str], tuple[list[list[AdvisoryMatch]], bool] | None] = {}
     unchecked: dict[str, set[str]] = {}
     checked: set[tuple[str, str, str]] = set()
+    seen: set[tuple[str, str, str, str]] = set()
     hits: list[SnapshotHit] = []
     for package in packages:
         if checkpoint is not None:
             checkpoint()
+        once = (package.ecosystem, package.name, package.version, package.source_file)
+        if once in seen:
+            continue  # a lockfile can list one package several times (platform variants)
+        seen.add(once)
         label = f"{package.name}@{package.version}"
         reason = _why_unchecked(package)
         if reason is not None and not reason.startswith("the version"):
@@ -139,9 +147,23 @@ def match_packages(
             continue
         key = (package.ecosystem, package.name, package.version)
         if key not in cache:
-            found = store.lookup(OSV_ECOSYSTEM[package.ecosystem], package.name, package.version)
-            cache[key] = (_group(found or []), store.last_unknown > 0)
-        groups, partial = cache[key]
+            try:
+                looked = store.lookup_checked(
+                    OSV_ECOSYSTEM[package.ecosystem], package.name, package.version
+                )
+            except SnapshotError:
+                cache[key] = None
+            else:
+                cache[key] = (
+                    None if looked.matches is None else (_group(looked.matches), looked.unknown > 0)
+                )
+        looked_up = cache[key]
+        if looked_up is None:
+            unchecked.setdefault(
+                "the advisory snapshot became unavailable during the scan", set()
+            ).add(label)
+            continue
+        groups, partial = looked_up
         if reason is not None:  # invalid version: only an exact `versions` listing can match it
             if not groups:
                 unchecked.setdefault(reason, set()).add(label)
@@ -156,6 +178,17 @@ def match_packages(
     if len(hits) > max_hits:
         hits, result.truncated = hits[:max_hits], True
     result.hits = hits
+    finished = store.status()
+    if not finished.installed and started.installed:
+        result.warnings.append("The advisory snapshot was removed during the scan.")
+    elif (finished.snapshot_version, finished.built_at) != (
+        started.snapshot_version,
+        started.built_at,
+    ):
+        result.warnings.append(
+            "The advisory snapshot changed during the scan; results may mix two snapshots. "
+            "Run the scan again."
+        )
     result.unchecked = {reason: sorted(labels) for reason, labels in sorted(unchecked.items())}
     result.packages_checked = len(checked)
     return result

@@ -216,13 +216,15 @@ def scan(
 
     packages.extend(extra_packages)  # libraries copied into a static folder, identified by banner
     if advisories is not None and advisories.status().installed:
-        findings = _snapshot_findings(packages, advisories, checkpoint, warnings)
+        scan_warnings: list[str] = []
+        findings = _snapshot_findings(packages, advisories, checkpoint, scan_warnings)
         if catalog.available:
-            warnings.append(
+            scan_warnings.append(
                 "An advisory snapshot is installed, so it was used and the imported CVE catalog "
                 "was not consulted (the two are never merged, to avoid double reporting)."
             )
-        return findings, packages, warnings
+        # scan-level warnings go first: callers cap the list, and these must not be cut off
+        return findings, packages, [*scan_warnings, *warnings]
     findings: list[DependencyFinding] = []
     if catalog.available:
         for pkg in packages:
@@ -282,6 +284,7 @@ def _snapshot_findings(
         shown = ", ".join(labels[:3]) + (", ..." if len(labels) > 3 else "")
         noun = "package was" if len(labels) == 1 else "packages were"
         warnings.append(f"{len(labels)} {noun} not checked: {reason} ({shown}).")
+    warnings.extend(result.warnings)
     if result.truncated:
         warnings.append(f"finding limit ({MAX_FINDINGS}) reached; scan stopped early")
     findings: list[DependencyFinding] = []

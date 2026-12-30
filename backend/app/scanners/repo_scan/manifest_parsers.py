@@ -65,7 +65,8 @@ def parse_poetry_lock(path: Path, rel: str) -> ParseResult:
     try:
         raw_text = path.read_text(encoding="utf-8", errors="replace")
         data = tomllib.loads(raw_text)
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+    # TOMLDecodeError is a ValueError; a huge integer is a plain ValueError
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         return [], [f"{rel}: could not parse ({exc})"]
     entries = data.get("package")
     if not isinstance(entries, list):

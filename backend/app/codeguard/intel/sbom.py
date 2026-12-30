@@ -102,6 +102,8 @@ def purl(ecosystem: str, name: str, version: str) -> str:
         return f"pkg:composer/{_q(vendor.lower())}/{_q(pkg.lower())}@{v}"
     if ecosystem == "nuget":
         return f"pkg:nuget/{_q(name)}@{v}"
+    if ecosystem in ("cargo", "gem", "hex", "pub"):
+        return f"pkg:{ecosystem}/{_q(name)}@{v}"
     return f"pkg:generic/{_q(name)}@{v}"
 
 
@@ -192,8 +194,6 @@ def _vulnerability(a: dict[str, Any]) -> dict[str, Any]:
     v: dict[str, Any] = {
         "id": a["id"], "source": {"name": a.get("source") or "Kavach imported advisory catalog"},
         "ratings": [rating], "description": str(a.get("description", ""))[:500], "affects": []}
-    if a.get("fixed_versions"):
-        v["recommendation"] = f"Upgrade to a fixed version: {a['fixed_versions']}."
     props = [{"name": f"kavach:{k}", "value": str(a[k])} for k in ("kev", "epss") if a.get(k)]
     if props:
         v["properties"] = props
@@ -205,6 +205,7 @@ def to_cyclonedx(components: list[Component], advisories: list[dict[str, Any]], 
     """CycloneDX 1.5 JSON. `advisories`: dicts with id, package, version, severity, description."""
     refs = {(c.name, c.version): c.purl for c in components}
     vulns: dict[str, dict[str, Any]] = {}
+    fixes: dict[str, list[str]] = {}
     for a in advisories:
         ref = refs.get((a.get("package", ""), a.get("version", "")))
         if ref is None:
@@ -214,6 +215,10 @@ def to_cyclonedx(components: list[Component], advisories: list[dict[str, Any]], 
             v = vulns[a["id"]] = _vulnerability(a)
         if all(x["ref"] != ref for x in v["affects"]):
             v["affects"].append({"ref": ref})
+            if a.get("fixed_versions"):  # one fix per affected component: its own release line
+                fixes.setdefault(a["id"], []).append(
+                    f"{a.get('package', '')} {a.get('version', '')}: upgrade to {a['fixed_versions']}"
+                )
     doc: dict[str, Any] = {
         "bomFormat": "CycloneDX", "specVersion": "1.5",
         "serialNumber": f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, 'kavach-sbom:' + scan_id)}", "version": 1,
@@ -232,6 +237,8 @@ def to_cyclonedx(components: list[Component], advisories: list[dict[str, Any]], 
         if c.licenses:
             comp["licenses"] = _cdx_licenses(c)
         doc["components"].append(comp)
+    for vid, lines in fixes.items():
+        vulns[vid]["recommendation"] = "; ".join(lines) + "."
     if vulns:
         doc["vulnerabilities"] = sorted(vulns.values(), key=lambda v: v["id"])
     return doc

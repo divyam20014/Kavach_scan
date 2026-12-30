@@ -142,13 +142,13 @@ def test_max_hits_truncates_and_flags(tmp_path: Path) -> None:
 def test_each_distinct_package_version_is_looked_up_once(tmp_path: Path) -> None:
     store = _store(tmp_path, [_adv("GHSA-1", pkg("PyPI", "django"))])
     calls: list[tuple[str, str, str]] = []
-    real = store.lookup
+    real = store.lookup_checked
 
     def spy(eco: str, name: str, version: str):  # type: ignore[no-untyped-def]
         calls.append((eco, name, version))
         return real(eco, name, version)
 
-    store.lookup = spy  # type: ignore[method-assign]
+    store.lookup_checked = spy  # type: ignore[method-assign]
     packages = [_p("pypi", "django", "3.2.10", f"{i}/requirements.txt") for i in range(100)]
     result = match_packages(packages, store)
     assert len(calls) == 1 and len(result.hits) == 100

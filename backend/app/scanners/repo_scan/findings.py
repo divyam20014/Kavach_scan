@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import logging
 from collections.abc import Iterator
+from typing import Any
 
 from app.core.redaction import redact_text
 from app.models.common import Confidence, Severity, new_id
@@ -102,21 +103,35 @@ class RepoScanFindingWriter:
         references: list[str],
         rule_id: str,
         remediation: str = "",
+        refresh: bool = False,
     ) -> str:
         existing_id = self._existing.get(fp)
         if existing_id is not None:
 
             def apply(current: Finding) -> Finding:
-                return current.model_copy(
-                    update={
-                        "sources": (current.sources + [source])[-200:],
-                        "dedup_history": (
-                            current.dedup_history
-                            + [DedupEvent(action="reobserved", note=f"scan {self.scan_id}")]
-                        )[-500:],
-                        "scan_id": self.scan_id,
-                    }
-                )
+                update: dict[str, Any] = {
+                    "sources": (current.sources + [source])[-200:],
+                    "dedup_history": (
+                        current.dedup_history
+                        + [DedupEvent(action="reobserved", note=f"scan {self.scan_id}")]
+                    )[-500:],
+                    "scan_id": self.scan_id,
+                }
+                if refresh:  # advisory data can change between scans: keep the record current
+                    update.update(
+                        title=title[:200] or rule_id,
+                        summary=redact_text(summary, max_chars=2000),
+                        technical_detail=redact_text(technical_detail, max_chars=19_000),
+                        severity=severity,
+                        confidence=confidence,
+                        cwe_ids=cwe_ids,
+                        mappings=mappings,
+                        remediation=redact_text(remediation, max_chars=4000),
+                        references=[r for r in references if r.startswith(("http://", "https://"))][
+                            :50
+                        ],
+                    )
+                return current.model_copy(update=update)
 
             try:
                 self.repo.update_finding(self.project_id, existing_id, apply)
@@ -275,4 +290,11 @@ class RepoScanFindingWriter:
             mappings=_cwe_mappings(f.cwe_numbers, "Weakness category named by the advisory"),
             references=[_advisory_url(i) for i in (f.advisory_id, *f.aliases)],
             rule_id=f.cve_id,
+            remediation=(
+                f"Upgrade {f.pkg_name} to {', '.join(f.fixed_versions)} or later "
+                "in its release line."
+                if f.fixed_versions
+                else ""
+            ),
+            refresh=True,
         )

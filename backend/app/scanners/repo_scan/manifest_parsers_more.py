@@ -23,7 +23,7 @@ def _toml_packages(path: Path, rel: str) -> tuple[list[dict[str, object]], list[
         return [], warnings
     try:
         data = tomllib.loads(text)
-    except tomllib.TOMLDecodeError as exc:
+    except (tomllib.TOMLDecodeError, ValueError, RecursionError) as exc:
         return [], [f"{rel}: could not parse ({exc})"]
     entries = data.get("package", [])
     if not isinstance(entries, list):
@@ -87,7 +87,9 @@ def parse_gemfile_lock(path: Path, rel: str) -> ParseResult:
             continue
         name, version = match.group(1), match.group(2).split("-", 1)[0]  # drop the platform
         if section == "GEM":
-            out.append(ManifestPackage("gem", name, version, rel))
+            package = ManifestPackage("gem", name, version, rel)
+            if package not in out:  # one gem per platform variant in multi-platform lockfiles
+                out.append(package)
         elif section in ("GIT", "PATH"):
             warnings.append(f"{rel}: {name} comes from a {section} source -- skipped")
     if not out and not warnings:
