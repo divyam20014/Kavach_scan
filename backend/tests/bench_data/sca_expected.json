@@ -1,0 +1,8 @@
+{"items": [
+ {"area": "sca", "path": "requirements.txt", "line": 0, "vuln_class": "dependency",
+  "package": "django", "advisory": "CVE-2023-0001"},
+ {"area": "sca", "path": "package-lock.json", "line": 0, "vuln_class": "dependency",
+  "package": "lodash", "advisory": "CVE-2023-0002"},
+ {"area": "sca", "path": "Cargo.lock", "line": 0, "vuln_class": "dependency",
+  "package": "time", "advisory": "CVE-2023-0003"}
+]}
