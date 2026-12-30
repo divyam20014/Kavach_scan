@@ -4,7 +4,7 @@
 
 ## 1. What it is
 
-A signed, read-only file of vulnerability advisories (OSV format) that the **operator** builds offline and imports. The product never downloads advisory data and never calls any service. Nothing is bundled with the project. The repository scanner does not consume the snapshot yet (Phase 2); today it is importable, verifiable and queryable (`AdvisoryStore.lookup`).
+A signed, read-only file of vulnerability advisories (OSV format) that the **operator** builds offline and imports. The product never downloads advisory data and never calls any service. Nothing is bundled with the project. The repository scanner and CodeGuard's dependency engine use it when one is installed (`docs/DEPENDENCY_SCANNING.md`).
 
 ## 2. Format
 

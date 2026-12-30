@@ -49,7 +49,7 @@ Matching rules: same area; the key path equals the end of the finding path; the 
 
 ## What is not measured yet
 
-- **SCA:** Kavach's dependency engine needs an imported advisory catalog, so its SCA column is `Not run` until Phase 1 and 2 of the roadmap. There are no SCA answer keys yet.
+- **SCA:** Kavach's dependency engine needs an installed advisory snapshot (or catalog): pass `--advisory-data-dir <Kavach data dir>`, otherwise its SCA column is `Not run`. The only SCA answer key is the small fixture `tests/bench_data/sca_expected.json`; a real corpus key (and a Trivy database for the head-to-head) is still to come.
 - **SAST:** only the Juice Shop key exists. More keys come with each corpus.
 - Kavach's secret findings carry no value (by design), so `secret_preview` is empty for them.
 
