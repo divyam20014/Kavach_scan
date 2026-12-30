@@ -1,0 +1,4 @@
+{"id": "GHSA-test-0003-cccc", "modified": "2023-08-01T00:00:00Z", "withdrawn": "2023-07-01T00:00:00Z",
+ "summary": "Withdrawn advisory",
+ "affected": [{"package": {"ecosystem": "PyPI", "name": "left_pad"},
+   "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}]}]}]}

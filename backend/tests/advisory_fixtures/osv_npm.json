@@ -1,0 +1,4 @@
+{"id": "GHSA-test-0002-bbbb", "modified": "2023-02-01T00:00:00Z", "aliases": [],
+ "summary": "Scoped package prototype pollution",
+ "affected": [{"package": {"ecosystem": "npm", "name": "@scope/pkg"},
+   "ranges": [{"type": "SEMVER", "events": [{"introduced": "0"}, {"last_affected": "1.4.2"}]}]}]}
