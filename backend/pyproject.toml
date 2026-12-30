@@ -56,7 +56,7 @@ ignore = ["UP046", "UP047"]
 "app/api/codeguard_intel.py" = ["E501"]
 "app/codeguard/intel/dataflow.py" = ["E501", "S101", "B023"]  # emit() closure is only called inside the loop iteration that defines it
 "app/reports/codeguard_report.py" = ["E501"]  # long report prose strings
-"tests/**" = ["S101", "S603", "S607", "S108", "E501"]  # long literal fixtures are clearer inline
+"tests/**" = ["S101", "S105", "S603", "S607", "S108", "E501"]  # long literal fixtures are clearer inline
 
 [tool.mypy]
 strict = true
