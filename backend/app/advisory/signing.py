@@ -39,7 +39,7 @@ def key_id(public_key: bytes) -> str:
 
 
 def canonical_manifest_bytes(manifest_path: Path) -> bytes:
-    """The manifest re-serialised with sorted keys and no whitespace, so formatting never matters."""
+    """The manifest re-serialised with sorted keys and no whitespace (formatting never matters)."""
     try:
         doc = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
