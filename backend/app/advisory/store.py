@@ -23,6 +23,7 @@ from pathlib import Path, PurePosixPath
 
 from starlette.concurrency import run_in_threadpool
 
+from app.advisory.cvss import advisory_severity
 from app.advisory.model import Advisory
 from app.advisory.signing import KEY_ID, load_trusted_keys, verify_snapshot
 from app.advisory.snapshot import SnapshotError, SnapshotReader, read_manifest
@@ -52,6 +53,7 @@ class AdvisoryMatch:
     kev: bool
     source: str
     license: str
+    cwe: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -353,8 +355,9 @@ def _match(adv: Advisory, fixed: tuple[str, ...]) -> AdvisoryMatch:
         advisory_id=adv.id,
         aliases=adv.aliases,
         summary=adv.summary,
-        severity=adv.severity,
+        severity=advisory_severity(adv),
         cvss=adv.cvss,
+        cwe=adv.cwe,
         fixed_versions=fixed,
         epss=adv.epss,
         kev=adv.kev,
