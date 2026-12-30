@@ -88,3 +88,18 @@ def test_shipped_manifest_and_juice_shop_key_load() -> None:
 
     key = load_key(Path(__file__).parent / "codeguard_corpus" / "bench_keys" / "juice-shop.json", "sast")
     assert len(key) == 15
+
+
+def test_key_vuln_class_is_lowercased_on_load(tmp_path: Path) -> None:
+    from bench.datasets import load_key
+
+    key_file = tmp_path / "k.json"
+    key_file.write_text('{"items": [{"area": "sast", "path": "a.py", "line": 1, "vuln_class": "CWE-89"}]}',
+                        encoding="utf-8")
+    assert load_key(key_file, "sast")[0].vuln_class == "cwe-89"
+
+
+def test_env_files_count_toward_kloc(tmp_path: Path) -> None:
+    (tmp_path / "aws").mkdir()
+    (tmp_path / "aws" / ".env").write_text("A=1\n" * 1000, encoding="utf-8")
+    assert count_kloc(tmp_path) == 1.0

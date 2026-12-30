@@ -7,8 +7,11 @@ operator already placed on disk.
 
 from __future__ import annotations
 
+import contextlib
+import os
 import shutil
-import subprocess  # noqa: S404  (argv lists only, shell=False, see run_tool)
+import signal
+import subprocess  # noqa: S404  (argv lists only, shell=False, see _execute)
 import tempfile
 import time
 from collections.abc import Callable
@@ -117,19 +120,72 @@ def build_argv(
     return None
 
 
+def _tool_env() -> dict[str, str]:
+    """Switch off every version check and telemetry call the reference tools know about."""
+    return {
+        "SEMGREP_ENABLE_VERSION_CHECK": "0",
+        "SEMGREP_SEND_METRICS": "off",
+        "TRIVY_SKIP_VERSION_CHECK": "true",
+    }
+
+
+def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
+    if os.name == "nt":
+        subprocess.run(  # noqa: S603  (fixed argv, shell=False)
+            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],  # noqa: S607
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+    else:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    with contextlib.suppress(OSError):
+        proc.kill()
+
+
+def _execute(
+    argv: list[str], timeout: int, env: dict[str, str] | None = None
+) -> tuple[int, str, str]:
+    """Run `argv` and return `(exit status, stdout, stderr)` decoded as UTF-8.
+
+    Output goes to files, not pipes, so a grandchild that outlives the tool cannot hold the
+    call open; on timeout the whole process tree is killed. Raises `subprocess.TimeoutExpired`
+    or `OSError`.
+    """
+    full_env = {**os.environ, **(env or {})}
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        out_path, err_path = Path(td) / "stdout", Path(td) / "stderr"
+        extra: dict[str, Any] = {} if os.name == "nt" else {"start_new_session": True}
+        with out_path.open("wb") as out, err_path.open("wb") as err:
+            proc = subprocess.Popen(  # noqa: S603  (argv list from build_argv, shell=False)
+                argv,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=err,
+                env=full_env,
+                shell=False,
+                **extra,
+            )
+            try:
+                code = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                _kill_tree(proc)
+                proc.wait()
+                raise
+        return (
+            code,
+            out_path.read_text(encoding="utf-8", errors="replace"),
+            err_path.read_text(encoding="utf-8", errors="replace"),
+        )
+
+
 def _version(tool: str) -> str:
     try:
-        p = subprocess.run(  # noqa: S603  (fixed argv, shell=False)
-            [tool, "--version"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            shell=False,
-            check=False,
-        )
+        _code, out, err = _execute([tool, "--version"], 30, _tool_env())
     except (OSError, subprocess.SubprocessError):
         return ""
-    lines = (p.stdout or p.stderr).strip().splitlines()
+    lines = (out or err).strip().splitlines()
     return lines[0] if lines else ""
 
 
@@ -165,14 +221,7 @@ def run_tool(
         version = _version(tool)
         start = time.monotonic()
         try:
-            proc = subprocess.run(  # noqa: S603  (argv list from build_argv, shell=False)
-                argv,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                shell=False,
-                check=False,
-            )
+            code, stdout, stderr = _execute(argv, timeout, _tool_env())
         except subprocess.TimeoutExpired:
             return RunResult(
                 tool,
@@ -187,7 +236,7 @@ def run_tool(
         text = (
             out_file.read_text(encoding="utf-8", errors="replace")
             if tool == "gitleaks" and out_file.exists()
-            else proc.stdout
+            else stdout
         )
         try:
             found = _LOADERS[tool](text, root=str(root))
@@ -197,15 +246,15 @@ def run_tool(
                 "failed",
                 seconds=seconds,
                 version=version,
-                detail=f"{exc} {proc.stderr.strip()[:300]}".strip(),
+                detail=f"{exc} {stderr.strip()[:300]}".strip(),
             )
-        if proc.returncode != 0 and not found:
+        if code != 0 and not found:
             return RunResult(
                 tool,
                 "failed",
                 seconds=seconds,
                 version=version,
-                detail=proc.stderr.strip()[:500] or f"exit status {proc.returncode}",
+                detail=stderr.strip()[:500] or f"exit status {code}",
             )
         return RunResult(tool, "ok", found, seconds, version)
 

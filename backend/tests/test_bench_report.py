@@ -96,3 +96,50 @@ def test_cli_rejects_unknown_tool(tmp_path: Path, capsys: pytest.CaptureFixture[
 
 def test_cli_requires_corpora_unless_seeding(capsys: pytest.CaptureFixture[str]) -> None:
     assert bench_cli.main(["--tools", "kavach"]) == 2
+
+
+def test_notes_render_as_warnings() -> None:
+    out = render_markdown("d", "sast", _rows()[:1], [], {}, None, ["kavach: failed engines: injection"])
+    assert "Warning: kavach: failed engines: injection" in out
+
+
+def _kavach_stub(detail: str = "", status: str = "ok"):  # type: ignore[no-untyped-def]
+    def fake(tool, area, root, *a, **kw):  # type: ignore[no-untyped-def]
+        if tool == "kavach":
+            return RunResult("kavach", status, [], 0.1, "", detail)  # type: ignore[arg-type]
+        return RunResult(tool, "unavailable", detail=f"{tool} is not installed")
+    return fake
+
+
+def test_update_baseline_merges_instead_of_replacing(tmp_path: Path) -> None:
+    base = tmp_path / "baseline.json"
+    base.write_text(json.dumps({"datasets": {"other": {"area": "sast", "recall": 0.5}}}), encoding="utf-8")
+    code = bench_cli.main(["--corpora", str(tmp_path), "--tools", "kavach", "--areas", "secrets",
+                           "--seed-secrets", "--out", str(tmp_path / "o"), "--baseline", str(base),
+                           "--update-baseline"])
+    assert code == 0
+    assert set(json.loads(base.read_text(encoding="utf-8"))["datasets"]) == {"other", "seeded-secrets"}
+
+
+def test_update_baseline_refuses_when_there_is_no_kavach_result(tmp_path: Path) -> None:
+    base = tmp_path / "baseline.json"
+    original = json.dumps({"datasets": {"seeded-secrets": {"area": "secrets", "recall": 0.8}}})
+    base.write_text(original, encoding="utf-8")
+    code = bench_cli.main(["--corpora", str(tmp_path), "--tools", "gitleaks", "--areas", "secrets",
+                           "--seed-secrets", "--out", str(tmp_path / "o"), "--baseline", str(base),
+                           "--update-baseline"])
+    assert code == 2
+    assert base.read_text(encoding="utf-8") == original
+
+
+def test_partial_kavach_run_is_flagged_and_never_recorded(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(bench_cli, "run_tool", _kavach_stub("failed engines: injection"))
+    base = tmp_path / "baseline.json"
+    out = tmp_path / "o"
+    code = bench_cli.main(["--corpora", str(tmp_path), "--tools", "kavach", "--areas", "secrets",
+                           "--seed-secrets", "--out", str(out), "--baseline", str(base),
+                           "--update-baseline"])
+    assert code == 2
+    assert not base.exists()
+    assert "Warning: kavach: failed engines: injection" in (out / "scoreboard.md").read_text(encoding="utf-8")

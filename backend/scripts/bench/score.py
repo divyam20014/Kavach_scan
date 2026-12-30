@@ -29,7 +29,7 @@ def matches(f: BenchFinding, a: AnswerItem, tolerance: int = TOLERANCE) -> bool:
         return _same_dependency(f, a) and (not a.advisory or f.advisory == a.advisory)
     if a.line and abs(f.line - a.line) > tolerance:
         return False
-    return f.vuln_class == a.vuln_class
+    return f.vuln_class.lower() == a.vuln_class.lower()
 
 
 @dataclass(frozen=True)
@@ -64,7 +64,7 @@ def score(
 
 
 def _same_location(a: BenchFinding, b: BenchFinding) -> bool:
-    if a.area != b.area or not (_path_matches(a.path, b.path) or _path_matches(b.path, a.path)):
+    if a.area != b.area or normalize_path(a.path) != normalize_path(b.path):
         return False
     if a.area == "sca":
         return _same_dependency(a, b)

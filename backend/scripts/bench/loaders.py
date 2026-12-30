@@ -35,6 +35,23 @@ def _expect(data: Any, kind: type, tool: str) -> Any:
     return data
 
 
+def _records(container: Any, key: str, tool: str) -> list[dict[str, Any]]:
+    """`container[key]` as a list of objects; null is an empty list, any other shape is an error."""
+    value = container.get(key)
+    if value is None:
+        return []
+    return _objects(value, tool, f"'{key}'")
+
+
+def _objects(value: Any, tool: str, what: str) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        raise BenchInputError(f"{tool}: {what} should be a list, got {type(value).__name__}")
+    for item in value:
+        if not isinstance(item, dict):
+            raise BenchInputError(f"{tool}: {what} should hold objects, got {type(item).__name__}")
+    return value
+
+
 def _int(value: Any) -> int:
     try:
         return int(value)
@@ -56,7 +73,7 @@ def load_semgrep(text: str, root: str = "") -> list[BenchFinding]:
     if data is None or data == []:
         return []
     out: list[BenchFinding] = []
-    for r in _expect(data, dict, "semgrep").get("results", []):
+    for r in _records(_expect(data, dict, "semgrep"), "results", "semgrep"):
         rule = str(r.get("check_id", ""))
         meta = (r.get("extra") or {}).get("metadata") or {}
         family = rule.split(".")[0] if "." in rule else rule
@@ -78,9 +95,9 @@ def load_trivy(text: str, root: str = "") -> list[BenchFinding]:
     if data is None or data == []:
         return []
     out: list[BenchFinding] = []
-    for block in _expect(data, dict, "trivy").get("Results") or []:
+    for block in _records(_expect(data, dict, "trivy"), "Results", "trivy"):
         target = normalize_path(str(block.get("Target", "")), root)
-        for v in block.get("Vulnerabilities") or []:
+        for v in _records(block, "Vulnerabilities", "trivy"):
             out.append(
                 BenchFinding(
                     tool="trivy",
@@ -111,7 +128,7 @@ def load_gitleaks(text: str, root: str = "") -> list[BenchFinding]:
             vuln_class="secret",
             secret_preview=redact(str(r.get("Secret", ""))),
         )
-        for r in _expect(data, list, "gitleaks")
+        for r in _objects(_expect(data, list, "gitleaks"), "gitleaks", "the report")
     ]
 
 
@@ -124,7 +141,7 @@ def load_kavach(text: str, root: str = "") -> list[BenchFinding]:
     if data is None or data == []:
         return []
     out: list[BenchFinding] = []
-    for r in _expect(data, dict, "kavach").get("findings", []):
+    for r in _records(_expect(data, dict, "kavach"), "findings", "kavach"):
         area: Area = r.get("area") if r.get("area") in _AREAS else "sast"
         out.append(
             BenchFinding(

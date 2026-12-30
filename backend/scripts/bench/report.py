@@ -27,6 +27,7 @@ def render_markdown(
     not_run: list[str],
     unique: dict[str, tuple[int, int]],
     seconds: dict[str, float] | None = None,
+    notes: list[str] | None = None,
 ) -> str:
     """One dataset section. `unique[tool] = (only Kavach, only that tool)`."""
     secs = seconds or {}
@@ -41,6 +42,8 @@ def render_markdown(
             f"| {r.tool} | {_pct(r.recall)} | {_pct(r.precision)} | {_num(r.per_kloc)} "
             f"| {_num(secs.get(r.tool))} |"
         )
+    if notes:
+        lines += ["", *[f"Warning: {n}" for n in notes]]
     if unique:
         lines.append("")
         lines += [

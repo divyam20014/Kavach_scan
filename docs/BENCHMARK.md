@@ -11,7 +11,9 @@ The harness makes no network calls and downloads nothing.
 - **Semgrep** runs only with local rule files you pass as `--rules-dir`. Registry packs such as `p/owasp-top-ten` are refused because they are fetched from the internet.
 - **Trivy** runs only against a vulnerability database already on disk (`--trivy-cache`, containing `db/trivy.db`), with `--skip-db-update --offline-scan`.
 - **Gitleaks** needs nothing but the binary.
+- Every reference-tool call runs with version checks and telemetry switched off (`SEMGREP_ENABLE_VERSION_CHECK=0`, `SEMGREP_SEND_METRICS=off`, `TRIVY_SKIP_VERSION_CHECK=true`), and a timeout kills the tool's whole process tree.
 - A tool that is missing, or lacks its local data, is shown as **Not run** with the reason. It is never scored as zero.
+- If a Kavach engine fails during a run, the scoreboard prints a `Warning:` line for that dataset and the scores are marked partial.
 
 ## Run it
 
@@ -53,13 +55,13 @@ Matching rules: same area; the key path equals the end of the finding path; the 
 
 ## Baseline
 
-Recorded with `--update-baseline` into `backend/tests/bench_baseline.json` (Kavach rows only).
+Recorded with `--update-baseline` into `backend/tests/bench_baseline.json` (Kavach rows only). The update merges by dataset, so a run that scores one dataset leaves the others untouched. It refuses (exit 2, file unchanged) when the run has no Kavach result or when a Kavach engine failed, because partial numbers must not become the reference.
 
 Recorded 2026-12-30 on one Windows machine, Kavach only (seed 1):
 
 | Dataset | Area | Recall | Precision | Findings/KLOC | Seconds |
 |---|---|---|---|---|---|
-| seeded-secrets | secrets | 80.0% (8 of 10 planted) | 88.9% (8 of 9 reported) | 152.5 | 0.8 |
+| seeded-secrets | secrets | 80.0% (8 of 10 planted) | 88.9% (8 of 9 reported) | 138.5 | 0.5 |
 
 What the baseline shows: Kavach missed the private-key block (`keys/deploy.pem`) and the random-looking `DB_PASSWORD` (`settings/db.env`), and reported the placeholder `AKIAXXXXXXXXXXXXXXXX` in `decoys.env` as a secret. These are the first concrete targets for the secrets work in Phase 3.
 

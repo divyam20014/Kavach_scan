@@ -94,3 +94,25 @@ def test_normalize_path_handles_windows_and_root() -> None:
 def test_redact_keeps_four_chars() -> None:
     assert redact("sk_live_ABCDEFGH") == "sk_l…"
     assert redact("") == ""
+
+
+@pytest.mark.parametrize(("loader", "text"), [
+    (load_semgrep, '{"results": ["x"]}'),
+    (load_trivy, '{"Results": ["x"]}'),
+    (load_trivy, '{"Results": [{"Target": "a", "Vulnerabilities": ["x"]}]}'),
+    (load_gitleaks, '["x"]'),
+    (load_kavach, '{"findings": ["x"]}'),
+    (load_semgrep, '{"results": "nope"}'),
+])
+def test_unexpected_inner_shapes_raise_named_error(loader, text: str) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(BenchInputError):
+        loader(text)
+
+
+@pytest.mark.parametrize(("loader", "text"), [
+    (load_semgrep, '{"results": null}'),
+    (load_kavach, '{"findings": null}'),
+    (load_trivy, '{"Results": null}'),
+])
+def test_null_result_lists_are_empty(loader, text: str) -> None:  # type: ignore[no-untyped-def]
+    assert loader(text) == []

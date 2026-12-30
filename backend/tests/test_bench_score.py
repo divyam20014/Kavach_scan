@@ -92,3 +92,20 @@ def test_per_kloc() -> None:
     found = [_f(line=i) for i in range(10)]
     assert score("t", "sast", found, [_a()], kloc=2.0).per_kloc == 5.0
     assert score("t", "sast", found, [_a()], kloc=0).per_kloc is None
+
+
+def test_head_to_head_does_not_merge_same_named_files_in_different_directories() -> None:
+    only_ours, only_theirs = head_to_head([_f(path="index.js", line=10)],
+                                          [_f(path="src/index.js", line=10)])
+    assert len(only_ours) == 1 and len(only_theirs) == 1
+
+
+def test_head_to_head_sca_requires_same_file() -> None:
+    a = _f(path="package.json", line=0, cls="dependency", area="sca", package="x", advisory="CVE-1")
+    b = _f(path="web/package.json", line=0, cls="dependency", area="sca", package="x", advisory="CVE-1")
+    only_ours, only_theirs = head_to_head([a], [b])
+    assert len(only_ours) == 1 and len(only_theirs) == 1
+
+
+def test_vuln_class_comparison_ignores_case() -> None:
+    assert matches(_f(cls="cwe-89"), _a(cls="CWE-89")) is True

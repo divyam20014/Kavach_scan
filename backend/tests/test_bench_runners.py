@@ -5,7 +5,6 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -18,23 +17,23 @@ DATA = Path(__file__).parent / "bench_data"
 
 
 def _fake_tool(monkeypatch: pytest.MonkeyPatch, *, returncode: int = 0, stdout: str = "",
-               stderr: str = "", report: str | None = None, raises: Exception | None = None) -> list[list[str]]:
-    """Pretend every reference tool is installed and `subprocess.run` returns the given result."""
-    calls: list[list[str]] = []
+               stderr: str = "", report: str | None = None,
+               raises: Exception | None = None) -> list[tuple[list[str], dict[str, str]]]:
+    """Pretend every reference tool is installed and `_execute` returns the given result."""
+    calls: list[tuple[list[str], dict[str, str]]] = []
     monkeypatch.setattr(runners.shutil, "which", lambda name: f"/fake/{name}")
 
-    def fake_run(argv, **kwargs):  # type: ignore[no-untyped-def]
-        calls.append(list(argv))
-        assert kwargs.get("shell", False) is False
+    def fake_execute(argv, timeout, env=None):  # type: ignore[no-untyped-def]
+        calls.append((list(argv), dict(env or {})))
         if argv[-1] == "--version":
-            return SimpleNamespace(returncode=0, stdout="9.9.9\n", stderr="")
+            return 0, "9.9.9\n", ""
         if raises:
             raise raises
         if report is not None and "--report-path" in argv:
             Path(argv[argv.index("--report-path") + 1]).write_text(report, encoding="utf-8")
-        return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
+        return returncode, stdout, stderr
 
-    monkeypatch.setattr(runners.subprocess, "run", fake_run)
+    monkeypatch.setattr(runners, "_execute", fake_execute)
     return calls
 
 
@@ -120,7 +119,7 @@ def test_trivy_without_local_database_is_unavailable_never_a_download(
     calls = _fake_tool(monkeypatch)
     r = runners.run_tool("trivy", "sca", tmp_path, cache_dir=tmp_path / "nocache")
     assert r.status == "unavailable"
-    assert not [c for c in calls if c[0] == "trivy" and c[-1] != "--version"]
+    assert not [c for c, _env in calls if c[0] == "trivy" and c[-1] != "--version"]
     argv = runners.build_argv("trivy", "sca", tmp_path, None, cache_dir=_with_db(tmp_path))
     assert argv is not None and "--skip-db-update" in argv and "--offline-scan" in argv
 
@@ -157,3 +156,36 @@ def test_kavach_sast_maps_cwe_to_vuln_class(tmp_path: Path) -> None:
     r = runners.run_tool("kavach", "sast", tmp_path)
     assert r.status == "ok"
     assert any(f.vuln_class == "cwe-89" for f in r.findings)
+
+
+def test_every_tool_call_disables_version_checks_and_telemetry(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    calls = _fake_tool(monkeypatch, stdout='{"results": []}')
+    runners.run_tool("semgrep", "sast", tmp_path, rules_dir=rules)
+    assert len(calls) == 2  # `--version` and the scan
+    for _argv, env in calls:
+        assert env["SEMGREP_ENABLE_VERSION_CHECK"] == "0"
+        assert env["SEMGREP_SEND_METRICS"] == "off"
+        assert env["TRIVY_SKIP_VERSION_CHECK"] == "true"
+
+
+def test_execute_decodes_utf8_and_survives_invalid_bytes() -> None:
+    code = "import sys; sys.stdout.buffer.write('é.py'.encode() + b' \\x81 ' + 'Á'.encode())"
+    rc, out, _err = runners._execute([sys.executable, "-c", code], 30, {})
+    assert rc == 0
+    assert "é.py" in out and "Á" in out
+
+
+def test_execute_timeout_is_enforced_even_when_a_grandchild_holds_the_output() -> None:
+    import time
+
+    code = (
+        "import subprocess, sys, time\n"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(25)'])\n"
+        "time.sleep(60)\n")
+    start = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        runners._execute([sys.executable, "-c", code], 2, {})
+    assert time.monotonic() - start < 10

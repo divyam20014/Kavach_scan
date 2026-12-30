@@ -42,6 +42,7 @@ _SOURCE_EXT = {
     ".tf",
     ".env",
 }
+_SOURCE_NAMES = {".env", "dockerfile"}
 _SKIP_DIRS = {"node_modules", ".git", "vendor"}
 
 
@@ -68,7 +69,7 @@ def load_key(path: Path, area: Area) -> list[AnswerItem]:
             area=area,
             path=str(i["path"]),
             line=int(i.get("line", 0)),
-            vuln_class=str(i.get("vuln_class", "")),
+            vuln_class=str(i.get("vuln_class", "")).lower(),
             package=str(i.get("package", "")),
             advisory=str(i.get("advisory", "")),
         )
@@ -83,7 +84,7 @@ def count_kloc(root: Path) -> float:
     for p in root.rglob("*"):
         if (
             p.is_file()
-            and p.suffix.lower() in _SOURCE_EXT
+            and (p.suffix.lower() in _SOURCE_EXT or p.name.lower() in _SOURCE_NAMES)
             and not _SKIP_DIRS.intersection(p.relative_to(root).parts)
         ):
             lines += sum(

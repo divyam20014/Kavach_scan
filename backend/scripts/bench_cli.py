@@ -101,6 +101,28 @@ def _run_dataset(
     return rows, runs, not_run, unique
 
 
+def _baseline_problem(baseline: dict[str, object], partial: bool) -> str:
+    if partial:
+        return "a Kavach engine failed, so the numbers are partial"
+    if not baseline:
+        return "this run produced no Kavach result to record"
+    return ""
+
+
+def _merge_baseline(path: Path, fresh: dict[str, object]) -> None:
+    """Update only the datasets this run scored; keep every other recorded dataset."""
+    existing: dict[str, object] = {}
+    if path.exists():
+        try:
+            existing = dict(json.loads(path.read_text(encoding="utf-8")).get("datasets", {}))
+        except (OSError, ValueError, AttributeError):
+            existing = {}
+    existing.update(fresh)
+    path.write_text(
+        json.dumps({"datasets": existing}, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     try:
@@ -120,9 +142,16 @@ def main(argv: list[str] | None = None) -> int:
     sections = ["# Benchmark scoreboard\n"]
     docs: list[dict[str, object]] = []
     baseline: dict[str, object] = {}
+    partial = False
     for ds in datasets:
         rows, runs, not_run, unique = _run_dataset(ds, tools, args)
         secs = {r.tool: r.seconds for r in runs if r.status == "ok"}
+        notes = [
+            f"{r.tool}: {r.detail} — scores are partial"
+            for r in runs
+            if r.status == "ok" and r.detail
+        ]
+        partial = partial or any(r.tool == "kavach" for r in runs if r.status == "ok" and r.detail)
         sections.append(
             render_markdown(
                 ds.name,
@@ -131,6 +160,7 @@ def main(argv: list[str] | None = None) -> int:
                 not_run,
                 {t: (len(a), len(b)) for t, (a, b) in unique.items()},
                 secs,
+                notes,
             )
         )
         docs.append(render_json(ds.name, ds.area, ds.kloc, rows, runs, unique))
@@ -153,9 +183,12 @@ def main(argv: list[str] | None = None) -> int:
         encoding="utf-8",
     )
     if args.update_baseline:
-        args.baseline.write_text(
-            json.dumps({"datasets": baseline}, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-        )
+        problem = _baseline_problem(baseline, partial)
+        if problem:
+            print(f"bench: baseline not updated: {problem}", file=sys.stderr)
+            print("\n".join(sections))
+            return 2
+        _merge_baseline(args.baseline, baseline)
     print("\n".join(sections))
     return 0
 
