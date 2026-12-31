@@ -85,7 +85,7 @@ def test_deeply_nested_function_is_skipped_without_error() -> None:
     nested = "def ok(a):\n    os.system(a)\n"
     lvl = 250
     nest = "def n(a):\n" + "".join(" " * (i + 1) + "if a:\n" for i in range(lvl))
-    nest += " " * (lvl + 1) + "pass\n"
+    nest += " " * (lvl + 1) + "os.system(a)\n"
     out = summaries(PY, deep + nested)
     assert "ok" in out
     assert "n" not in summaries(PY, nest + nested)

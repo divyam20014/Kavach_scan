@@ -348,3 +348,303 @@ def seed_rules_repo(dest: Path, seed: int = 1) -> list[AnswerItem]:
     for d in extra["decoys"]:
         write(d["path"], d["code"], "py" if d["path"].endswith(".py") else "js")
     return key
+
+
+# --- Phase 5: cross-function taint and dependency use ------------------------------------------
+CROSSFN_PLANTED = 20  # flows planted by seed_crossfn_repo (12 in one file, 8 across files)
+
+
+def seed_crossfn_repo(dest: Path, seed: int = 1) -> tuple[list[AnswerItem], int]:
+    """Plant taint flows that pass through a function (12 inside one file, 8 across files) and
+    decoys that must stay silent (sanitizing helpers, helpers that never sink, ambiguous names, a
+    call chain deeper than the analysis follows). Returns the answer key and the decoy count.
+    Names carry a seed-dependent suffix; the shapes are hand-written, not taken from the engine."""
+    rng = random.Random(seed)  # noqa: S311  (deterministic names, not cryptography)
+    key: list[AnswerItem] = []
+    decoys = 0
+
+    def sfx() -> str:
+        return _rnd(rng, string.ascii_lowercase, 5)
+
+    def put(rel: str, text: str) -> None:
+        p = dest / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(text.encode("utf-8"))
+
+    def plant(rel: str, text: str, marker: str, cwe: int = 78) -> None:
+        line = next(i for i, ln in enumerate(text.split("\n"), 1) if marker in ln)
+        key.append(AnswerItem("sast", rel, line, f"cwe-{cwe}"))
+
+    # ---- planted, same file (12) ----
+    for i in range(3):
+        s = sfx()
+        text = (
+            "import os\n\n"
+            f"def run_{s}(c):\n    os.system(c)\n\n"
+            f"def view_{s}(request):\n    run_{s}(request.args.get('c'))  # PLANT\n"
+        )
+        put(f"same/sink_{i}_{s}.py", text)
+        plant(f"same/sink_{i}_{s}.py", text, "PLANT")
+    s = sfx()
+    text = (
+        "import os\n\n"
+        f"def get_{s}():\n    return request.args.get('a')\n\n"
+        f"def view_{s}():\n    os.system(get_{s}())  # PLANT\n"
+    )
+    put(f"same/source_{s}.py", text)
+    plant(f"same/source_{s}.py", text, "PLANT")
+    s = sfx()
+    text = (
+        "import os\n\n"
+        f"def wrap_{s}(x):\n    return x.strip()\n\n"
+        f"def view_{s}(request):\n    os.system(wrap_{s}(request.args.get('a')))  # PLANT\n"
+    )
+    put(f"same/wrap_{s}.py", text)
+    plant(f"same/wrap_{s}.py", text, "PLANT")
+    s = sfx()
+    text = (
+        "import os\n\n"
+        f"def h0_{s}(c):\n    os.system(c)\n\n"
+        f"def h1_{s}(c):\n    h0_{s}(c)\n\n"
+        f"def h2_{s}(c):\n    h1_{s}(c)\n\n"
+        f"def view_{s}(request):\n    h2_{s}(request.args.get('c'))  # PLANT\n"
+    )
+    put(f"same/chain_{s}.py", text)
+    plant(f"same/chain_{s}.py", text, "PLANT")
+    s = sfx()
+    text = (
+        "import os\n\n"
+        f"def run_{s}(a, c):\n    os.system(c)\n\n"
+        f"def view_{s}(request):\n    run_{s}(c=request.args.get('c'), a=1)  # PLANT\n"
+    )
+    put(f"same/kw_{s}.py", text)
+    plant(f"same/kw_{s}.py", text, "PLANT")
+    s = sfx()
+    text = (
+        "import os\n\nclass Tool:\n"
+        f"    def run_{s}(self, c):\n        os.system(c)\n\n"
+        f"    def view_{s}(self, request):\n        self.run_{s}(request.args.get('c'))  # PLANT\n"
+    )
+    put(f"same/method_{s}.py", text)
+    plant(f"same/method_{s}.py", text, "PLANT")
+    for i in range(3):
+        s = sfx()
+        text = (
+            f"function run_{s}(c) {{\n  child_process.exec(c);\n}}\n\n"
+            f"function handler_{s}(req, res) {{\n  run_{s}(req.query.c); // PLANT\n}}\n"
+        )
+        put(f"same/sink_{i}_{s}.js", text)
+        plant(f"same/sink_{i}_{s}.js", text, "PLANT")
+    s = sfx()
+    text = (
+        f"const get_{s} = () => req.body.cmd;\n\n"
+        f"function handler_{s}() {{\n  execSync(get_{s}()); // PLANT\n}}\n"
+    )
+    put(f"same/source_{s}.js", text)
+    plant(f"same/source_{s}.js", text, "PLANT")
+
+    # ---- planted, across files (8) ----
+    for i in range(2):
+        s = sfx()
+        put(f"lib/helpers_{s}.py", f"import os\n\ndef run_{s}(cmd):\n    os.system(cmd)\n")
+        text = (
+            f"from lib.helpers_{s} import run_{s}\n\n"
+            f"def view(request):\n    run_{s}(request.args.get('c'))  # PLANT\n"
+        )
+        put(f"app/views_{i}_{s}.py", text)
+        plant(f"app/views_{i}_{s}.py", text, "PLANT")
+    s = sfx()
+    put(f"lib/alias_{s}.py", f"import os\n\ndef run_{s}(cmd):\n    os.system(cmd)\n")
+    text = (
+        f"import lib.alias_{s} as h\n\n"
+        f"def view(request):\n    h.run_{s}(request.args.get('c'))  # PLANT\n"
+    )
+    put(f"app/alias_{s}.py", text)
+    plant(f"app/alias_{s}.py", text, "PLANT")
+    s = sfx()
+    put(f"lib/src_{s}.py", f"def get_{s}():\n    return request.args.get('a')\n")
+    text = (
+        f"import os\nfrom lib.src_{s} import get_{s}\n\n"
+        f"def view():\n    os.system(get_{s}())  # PLANT\n"
+    )
+    put(f"app/src_{s}.py", text)
+    plant(f"app/src_{s}.py", text, "PLANT")
+    s = sfx()
+    put(f"lib/end_{s}.py", f"import os\n\ndef end_{s}(c):\n    os.system(c)\n")
+    put(f"lib/mid_{s}.py", f"from lib.end_{s} import end_{s}\n\ndef mid_{s}(c):\n    end_{s}(c)\n")
+    text = (
+        f"from lib.mid_{s} import mid_{s}\n\n"
+        f"def view(request):\n    mid_{s}(request.args.get('c'))  # PLANT\n"
+    )
+    put(f"app/chain_{s}.py", text)
+    plant(f"app/chain_{s}.py", text, "PLANT")
+    for i in range(2):
+        s = sfx()
+        put(
+            f"web/helpers_{s}.js",
+            f"function run_{s}(c) {{\n  child_process.exec(c);\n}}\n"
+            f"module.exports = {{ run_{s} }};\n",
+        )
+        text = (
+            f"const {{ run_{s} }} = require('./helpers_{s}');\n\n"
+            f"function handler(req, res) {{\n  run_{s}(req.query.c); // PLANT\n}}\n"
+        )
+        put(f"web/handler_{i}_{s}.js", text)
+        plant(f"web/handler_{i}_{s}.js", text, "PLANT")
+    s = sfx()
+    put(f"web/q_{s}.js", f"export function run_{s}(c) {{\n  child_process.exec(c);\n}}\n")
+    text = (
+        f"import * as h from './q_{s}';\n\n"
+        f"function handler(req) {{\n  h.run_{s}(req.query.c); // PLANT\n}}\n"
+    )
+    put(f"web/imp_{s}.js", text)
+    plant(f"web/imp_{s}.js", text, "PLANT")
+
+    # ---- decoys (12): no finding expected ----
+    def decoy(rel: str, text: str) -> None:
+        nonlocal decoys
+        put(rel, text)
+        decoys += 1
+
+    for i in range(2):  # a helper that sanitises
+        s = sfx()
+        decoy(
+            f"decoy/safe_{i}_{s}.py",
+            (
+                "import os, shlex\n\n"
+                f"def safe_{s}(x):\n    return shlex.quote(x)\n\n"
+                f"def view_{s}(request):\n    os.system(safe_{s}(request.args.get('c')))\n"
+            ),
+        )
+    s = sfx()
+    decoy(
+        f"decoy/quoted_{s}.py",
+        (
+            "import os, shlex\n\n"
+            f"def run_{s}(c):\n    os.system(shlex.quote(c))\n\n"
+            f"def view_{s}(request):\n    run_{s}(request.args.get('c'))\n"
+        ),
+    )
+    for i in range(2):  # a helper that never reaches a sink
+        s = sfx()
+        decoy(
+            f"decoy/log_{i}_{s}.py",
+            (
+                f"def log_{s}(x):\n    print(x)\n\n"
+                f"def view_{s}(request):\n    log_{s}(request.args.get('c'))\n"
+            ),
+        )
+    s = sfx()  # the tainted value goes to a parameter that does not sink
+    decoy(
+        f"decoy/other_param_{s}.py",
+        (
+            "import os\n\n"
+            f"def run_{s}(a, c):\n    os.system(c)\n\n"
+            f"def view_{s}(request):\n    run_{s}(request.args.get('c'), 'ls')\n"
+        ),
+    )
+    s = sfx()  # two functions with one name: never guessed
+    decoy(
+        f"decoy/ambiguous_{s}.py",
+        (
+            "import os\n\n"
+            f"def run_{s}(c):\n    os.system(c)\n\n"
+            f"def run_{s}(c):\n    pass\n\n"
+            f"def view_{s}(request):\n    run_{s}(request.args.get('c'))\n"
+        ),
+    )
+    s = sfx()  # a call chain deeper than the analysis follows
+    deep = "import os\n\n" + f"def h0_{s}(c):\n    os.system(c)\n\n"
+    deep += "".join(f"def h{k}_{s}(c):\n    h{k - 1}_{s}(c)\n\n" for k in range(1, 7))
+    deep += f"def view_{s}(request):\n    h6_{s}(request.args.get('c'))\n"
+    decoy(f"decoy/deep_{s}.py", deep)
+    s = sfx()  # imported from a module that is not in the scan
+    decoy(
+        f"decoy/missing_{s}.py",
+        (
+            f"from somewhere_else import run_{s}\n\n"
+            f"def view_{s}(request):\n    run_{s}(request.args.get('c'))\n"
+        ),
+    )
+    s = sfx()  # the same name exists in an unrelated file but is not imported
+    put(f"decoy/unrelated_{s}.py", f"import os\n\ndef run_{s}(c):\n    os.system(c)\n")
+    decoy(f"decoy/caller_{s}.py", f"def view_{s}(request):\n    run_{s}(request.args.get('c'))\n")
+    s = sfx()
+    decoy(
+        f"decoy/safe_{s}.js",
+        (
+            f"function clean_{s}(x) {{\n  return parseInt(x);\n}}\n\n"
+            f"function handler_{s}(req) {{\n  child_process.exec(clean_{s}(req.query.c));\n}}\n"
+        ),
+    )
+    s = sfx()
+    decoy(
+        f"decoy/log_{s}.js",
+        (
+            f"function log_{s}(x) {{\n  console.log(x);\n}}\n\n"
+            f"function handler_{s}(req) {{\n  log_{s}(req.query.c);\n}}\n"
+        ),
+    )
+    return key, decoys
+
+
+#: (OSV ecosystem, package, version, expected dependency-use state)
+DEPENDENCY_USE_CASES = [
+    ("PyPI", "PyYAML", "5.3", "imported"),
+    ("PyPI", "Pillow", "8.0.0", "imported"),
+    ("PyPI", "requests", "2.19.0", "imported"),
+    ("PyPI", "Jinja2", "2.10", "imported"),
+    ("PyPI", "beautifulsoup4", "4.5.0", "not_imported_in_scope"),
+    ("PyPI", "python-dateutil", "2.6.0", "not_imported_in_scope"),
+    ("PyPI", "PyJWT", "1.5.0", "not_imported_in_scope"),
+    ("PyPI", "urllib3", "1.24.0", "dev_only"),
+    ("PyPI", "tabulate", "0.8.0", "unknown"),
+    ("npm", "lodash", "4.17.10", "imported"),
+    ("npm", "express", "4.16.0", "imported"),
+    ("npm", "@aws-sdk/client-s3", "3.0.0", "imported"),
+    ("npm", "left-pad", "1.1.0", "not_imported_in_scope"),
+    ("npm", "moment", "2.19.0", "not_imported_in_scope"),
+    ("npm", "@scope/unused", "1.0.0", "not_imported_in_scope"),
+    ("npm", "qs", "6.5.0", "transitive"),
+    ("npm", "minimist", "1.2.0", "transitive"),
+    ("npm", "ms", "2.0.0", "transitive"),
+    ("npm", "jest", "26.0.0", "dev_only"),
+    ("npm", "mocha", "8.0.0", "dev_only"),
+    ("Go", "golang.org/x/text", "0.3.0", "unknown"),
+]
+
+
+def seed_dependency_use_repo(dest: Path, seed: int = 1) -> list[tuple[str, str, str, str]]:
+    """Write a small project that declares the packages of DEPENDENCY_USE_CASES and imports some
+    of them; returns the cases (ecosystem, package, version, expected state)."""
+    del seed  # the project is fixed: the cases are the point, not random filler
+    import json
+
+    def put(rel: str, text: str) -> None:
+        p = dest / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(text.encode("utf-8"))
+
+    py = [(n, v) for e, n, v, _ in DEPENDENCY_USE_CASES if e == "PyPI"]
+    put("requirements.txt", "".join(f"{n}=={v}\n" for n, v in py))
+    put("go.mod", "module example.com/app\n\ngo 1.20\n\nrequire golang.org/x/text v0.3.0\n")
+    put("app/main.py", "import yaml\nfrom PIL import Image\nimport requests\nimport jinja2\n")
+    put("tests/test_main.py", "import urllib3\n")  # imported only from a test: not a live import
+    direct = {"lodash": "4.17.10", "express": "4.16.0", "@aws-sdk/client-s3": "3.0.0",
+              "left-pad": "1.1.0", "moment": "2.19.0", "@scope/unused": "1.0.0"}  # fmt: skip
+    dev = {"jest": "26.0.0", "mocha": "8.0.0"}
+    put("package.json", json.dumps({"name": "app", "dependencies": direct, "devDependencies": dev}))
+    packages = {"": {}}
+    for e, n, v, _ in DEPENDENCY_USE_CASES:
+        if e == "npm":
+            packages[f"node_modules/{n}"] = {"version": v}
+    put("package-lock.json", json.dumps({"lockfileVersion": 2, "packages": packages}))
+    put(
+        "src/app.js",
+        (
+            "import merge from 'lodash/fp';\nconst express = require('express');\n"
+            "import { S3Client } from '@aws-sdk/client-s3';\n"
+        ),
+    )
+    put("src/app.test.js", "const jest = require('jest');\nconst mocha = require('mocha');\n")
+    return list(DEPENDENCY_USE_CASES)

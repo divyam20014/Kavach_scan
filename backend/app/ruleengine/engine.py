@@ -130,6 +130,82 @@ def _parse(sf: SourceFile, language: str) -> tuple[Any, bytes, TreeIndex]:
     return tree, source, TreeIndex(tree, Budget(max_nodes=3_000_000, max_seconds=PARSE_SECONDS))
 
 
+@lru_cache(maxsize=4096)
+def _literals(language: str, text: str) -> tuple[bytes, ...] | None:
+    from app.ruleengine.pattern import compile_pattern
+
+    try:
+        return compile_pattern(language, text).literals[:2]
+    except Exception:  # noqa: BLE001 - an unusable pattern cannot rule a file out
+        return None
+
+
+def _could_match(q: Any, language: str, src: bytes) -> bool:
+    """A cheap, parse-free test: false only when the file cannot contain a match for `q`."""
+    from app.ruleengine.rules import All, Either, Pat
+
+    if isinstance(q, Pat):
+        lits = _literals(language, q.text)
+        return lits is None or all(lit in src for lit in lits)
+    if isinstance(q, Either):
+        return any(_could_match(i, language, src) for i in q.items)
+    if isinstance(q, All):
+        first = next((i for i in q.items if isinstance(i, Pat | Either | All)), None)
+        return first is None or _could_match(first, language, src)
+    return True
+
+
+@dataclass
+class _Info:
+    sf: SourceFile
+    language: str
+    rules: list[Rule]
+    imports: dict[str, str]
+    sinks: set[str] = field(default_factory=set)
+    sources: set[str] = field(default_factory=set)
+
+
+def _relevant(
+    infos: dict[str, _Info], taint_rules: list[Rule]
+) -> tuple[dict[str, set[str]], dict[str, project.SummaryTable]]:
+    """Per taint rule, the files worth summarising, and empty tables that know every file.
+
+    A rule needs a source and a sink somewhere. Its relevant files are those that could hold a
+    source or sink, the files they import (a few levels: helpers), and the files that import them
+    (one level: relays). Every other file keeps only its imports, so calls into the relevant ones
+    still resolve."""
+    tables = {r.id: project.SummaryTable() for r in taint_rules}
+    for path, info in infos.items():
+        for r in info.rules:
+            tables[r.id].add(path, [], info.imports)
+    importers: dict[str, set[str]] = {}
+    edges: dict[str, set[str]] = {}
+    scratch = next(iter(tables.values()), None)
+    out: dict[str, set[str]] = {}
+    for r in taint_rules:
+        seeds = {p for p, i in infos.items() if r.id in i.sinks or r.id in i.sources}
+        if not (
+            any(r.id in i.sinks for i in infos.values())
+            and any(r.id in i.sources for i in infos.values())
+        ):
+            continue
+        table = tables[r.id]
+        for p in infos:
+            if p not in edges:
+                edges[p] = table.imported_files(p) if scratch is not None else set()
+                for q in edges[p]:
+                    importers.setdefault(q, set()).add(p)
+        rel = set(seeds)
+        frontier = set(seeds)
+        for _ in range(summary.MAX_CALL_DEPTH):
+            frontier = {q for p in frontier for q in edges.get(p, ())} - rel
+            rel |= frontier
+        for p in seeds:
+            rel |= importers.get(p, set())
+        out[r.id] = {p for p in rel if r in infos[p].rules}
+    return out, tables
+
+
 def _summaries(
     files: list[SourceFile],
     taint_rules: list[Rule],
@@ -140,7 +216,26 @@ def _summaries(
 
     Trees are released after each file. A file that cannot be summarised is still matched in pass
     2, just without help from other files, and is counted here."""
-    tables = {r.id: project.SummaryTable() for r in taint_rules}
+    infos: dict[str, _Info] = {}
+    for sf in files:
+        language = grammar.language_for(sf.path)
+        rules = [
+            r
+            for r in taint_rules
+            if language and r.applies_to(language) and r.applies_to_path(sf.path)
+        ]
+        if language is None or not rules or len(sf.text) > MAX_FILE_BYTES:
+            continue  # pass 2 reports an oversized file
+        checkpoint()
+        info = _Info(sf, language, rules, project.file_imports(language, sf.text))
+        src = prepare(sf.text)
+        for r in rules:
+            if any(_could_match(q, language, src) for q in r.taint.sinks):
+                info.sinks.add(r.id)
+            if any(_could_match(q, language, src) for q in r.taint.sources):
+                info.sources.add(r.id)
+        infos[sf.path] = info
+    relevant, tables = _relevant(infos, taint_rules)
     todo: dict[str, tuple[SourceFile, str, list[Rule]]] = {}
     failed: dict[str, int] = {}
     total = 0
@@ -149,25 +244,18 @@ def _summaries(
     def fail(reason: str) -> None:
         failed[reason] = failed.get(reason, 0) + 1
 
-    for sf in files:
-        language = grammar.language_for(sf.path)
-        rules = [
-            r
-            for r in taint_rules
-            if language and r.applies_to(language) and r.applies_to_path(sf.path)
-        ]
-        if language is None or not rules:
+    for path, info in infos.items():
+        rules = [r for r in info.rules if path in relevant.get(r.id, ())]
+        if not rules:
             continue
         checkpoint()
-        if len(sf.text) > MAX_FILE_BYTES:
-            continue  # pass 2 reports it
-        imports = project.file_imports(language, sf.text)
+        sf, language = info.sf, info.language
         try:
             tree, source, index = _parse(sf, language)
         except (grammar.GrammarUnavailable, grammar.ParseTimeout, BudgetExceeded):
             fail("file could not be parsed in time")
             continue
-        todo[sf.path] = (sf, language, rules)
+        todo[path] = (sf, language, rules)
         for r in rules:
             items: list[summary.Summary] = []
             if total >= MAX_SUMMARIES:
@@ -175,13 +263,13 @@ def _summaries(
             else:
                 budget = Budget(index=index, max_nodes=3_000_000, max_seconds=FILE_SECONDS)
                 try:
-                    items = summary.summarize_file(r.taint, language, tree, source, budget, sf.path)
+                    items = summary.summarize_file(r.taint, language, tree, source, budget, path)
                 except BudgetExceeded:
                     fail("summarising went over its limits")
                 except Exception:  # noqa: BLE001 - one file must not stop the pass
                     fail("summarising failed")
                 items = items[: MAX_SUMMARIES - total]
-            tables[r.id].add(sf.path, items, imports)
+            tables[r.id].add(path, items, info.imports)
             total += len(items)
     _refine(tables, todo, checkpoint)
     res.summaries = total

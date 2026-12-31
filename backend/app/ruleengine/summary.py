@@ -14,6 +14,7 @@ from typing import Any
 
 from app.ruleengine.match import Budget, Match
 from app.ruleengine.taint import (
+    CALLS,
     CONTAINERS,
     FUNC_TYPES,
     NestTooDeep,
@@ -165,7 +166,10 @@ def summarize(
     budget: Budget,
     path: str,
     summaries: dict[str, Summary] | None = None,
+    memo: dict[int, Summary] | None = None,
 ) -> list[Summary]:
+    """One summary per named function. `memo` (function start byte -> its last summary) lets a
+    later round reuse the result of a function that calls nothing whose summary says anything."""
     from app.ruleengine.rules import eval_query
 
     def collect(queries: tuple[Any, ...]) -> list[Match]:
@@ -191,6 +195,7 @@ def summarize(
         stack.extend(reversed(n.named_children))
 
     ctx = _Ctx(source, budget, san, summaries)
+    resolver = _Flow(source, budget, {}, set(), [], summaries) if summaries else None
     out: list[Summary] = []
     for fn in funcs:
         qn = _qualified_name(fn)
@@ -200,6 +205,17 @@ def summarize(
         qual, in_class = qn
         params = _params(fn, in_class)
         sinks = sinks_by_fn.get(fn.id, [])
+        has_return, calls = _scan(fn, body, budget)
+        prior = memo.get(fn.start_byte) if memo is not None else None
+        if prior is not None and not _uses_news(resolver, calls):
+            out.append(prior)  # nothing it calls says anything new
+            continue
+        if not sinks and not has_return and not _uses_news(resolver, calls):
+            s = Summary(qual, path, params, {}, None, frozenset())
+            if memo is not None:
+                memo[fn.start_byte] = s
+            out.append(s)  # no sink, nothing returned: a call to it does nothing
+            continue
 
         try:
             own = _analyse(ctx, fn, body, sinks, {}, srcs)
@@ -221,8 +237,40 @@ def summarize(
                     ret_params.add(i)
         except NestTooDeep:
             continue
-        out.append(Summary(qual, path, params, param_sinks, ret_source, frozenset(ret_params)))
+        s = Summary(qual, path, params, param_sinks, ret_source, frozenset(ret_params))
+        if memo is not None:
+            memo[fn.start_byte] = s
+        out.append(s)
     return out
+
+
+def _scan(fn: Any, body: Any, budget: Budget) -> tuple[bool, list[Any]]:
+    """Whether a function returns a value, and its call nodes (nested functions excluded)."""
+    has_return = body.type not in CONTAINERS
+    calls: list[Any] = []
+    stack = [body]
+    while stack:
+        n = stack.pop()
+        budget.tick()
+        if n.type in FUNC_TYPES and n is not fn:
+            continue
+        if n.type == "return_statement":
+            has_return = True
+        elif n.type in CALLS:
+            calls.append(n)
+        stack.extend(n.named_children)
+    return has_return, calls
+
+
+def _uses_news(resolver: _Flow | None, calls: list[Any]) -> bool:
+    """True when some call resolves to a summary that sinks or returns tainted data."""
+    if resolver is None:
+        return False
+    for c in calls:
+        s = resolver._callee(c)
+        if s is not None and (s.param_sinks or s.returns_params or s.returns_source is not None):
+            return True
+    return False
 
 
 def local_table(items: list[Summary]) -> dict[str, Summary]:
@@ -247,10 +295,11 @@ def summarize_file(
 
     Round k+1 applies the round-k summaries, so a chain of N helpers needs N rounds: the limit
     is MAX_CALL_DEPTH. It stops early once a round changes nothing (recursion settles there)."""
-    items = summarize(spec, language, tree, source, budget, path, outer)
+    memo: dict[int, Summary] = {}
+    items = summarize(spec, language, tree, source, budget, path, outer, memo)
     for _ in range(rounds - 1):
         table = {**(outer or {}), **local_table(items)}
-        nxt = summarize(spec, language, tree, source, budget, path, table)
+        nxt = summarize(spec, language, tree, source, budget, path, table, memo)
         if nxt == items:
             break
         items = nxt

@@ -7,7 +7,6 @@ bare name that merely exists in some other file, and a module outside the scan s
 
 from __future__ import annotations
 
-import ast
 import re
 
 from app.ruleengine.summary import Summary, local_table
@@ -22,23 +21,31 @@ def _norm(path: str) -> str:
 
 
 # --- import bindings --------------------------------------------------------------------------
+_PY_FROM = re.compile(r"^[ \t]*from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n]*)", re.M)
+_PY_IMPORT = re.compile(r"^[ \t]*import[ \t]+([^\n;#]+)", re.M)
+_PY_ALIAS = re.compile(r"([\w.]+)(?:[ \t]+as[ \t]+(\w+))?")
+
+
 def _python_imports(text: str) -> dict[str, str]:
+    """Import bindings by line pattern: much cheaper than parsing the file, and tolerant of files
+    that do not parse."""
     out: dict[str, str] = {}
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return out
-    for node in ast.walk(tree):
+    for m in _PY_FROM.finditer(text):
         if len(out) >= MAX_BINDINGS:
             break
-        if isinstance(node, ast.ImportFrom):
-            module = "." * node.level + (node.module or "")
-            for a in node.names:
-                if a.name != "*":
-                    out[a.asname or a.name] = f"{module}:{a.name}"
-        elif isinstance(node, ast.Import):
-            for a in node.names:
-                out[a.asname or a.name] = f"{a.name}:"
+        module = m.group(1)
+        names = re.sub(r"#[^\n]*", "", m.group(2)).replace("(", " ").replace(")", " ")
+        for item in names.split(","):
+            a = _PY_ALIAS.match(item.strip())
+            if a and a.group(1) != "*":
+                out[a.group(2) or a.group(1)] = f"{module}:{a.group(1)}"
+    for m in _PY_IMPORT.finditer(text):
+        if len(out) >= MAX_BINDINGS:
+            break
+        for item in m.group(1).split(","):
+            a = _PY_ALIAS.match(item.strip())
+            if a:
+                out[a.group(2) or a.group(1)] = f"{a.group(1)}:"
     return out
 
 
@@ -102,6 +109,22 @@ class SummaryTable:
         self._defined[path] = {s.qual for s in summaries}
         self._imports[path] = dict(imports)
         self._cache.clear()
+
+    def imported_files(self, path: str) -> set[str]:
+        """Files of the scan that `path` imports (functions, modules or submodules)."""
+        path = _norm(path)
+        out: set[str] = set()
+        for bound in self._imports.get(path, {}).values():
+            module, _, name = bound.rpartition(":")
+            file = self._locate(path, module)
+            if file is not None and file != path:
+                out.add(file)
+            if name and name != "default" and path.endswith(".py"):
+                sub = f"{module}{name}" if module.endswith(".") else f"{module}.{name}"
+                subfile = self._locate(path, sub)
+                if subfile is not None and subfile != path:
+                    out.add(subfile)
+        return out
 
     def items(self, path: str) -> list[Summary]:
         """The unambiguous summaries of one file (what `add` kept)."""

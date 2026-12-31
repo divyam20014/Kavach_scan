@@ -506,13 +506,18 @@ def run(
     san = {(m.start_byte, m.end_byte) for m in collect(spec.sanitizers)}
     flow = _Flow(source, budget, srcs, san, sinks, summaries)
     scopes: dict[int, Any] = {}
-    if summaries:  # a call to a summarised sink can sit in any function
+    if summaries:  # a call to a summarised sink can sit in any function: run those functions
         stack = [tree.root_node]
         while stack:
             n = stack.pop()
             budget.tick()
-            if n.type in FUNC_TYPES:
-                scopes[n.id] = n
+            if n.type in CALLS:
+                callee = flow._callee(n)
+                if callee is not None and callee.param_sinks:
+                    s = _enclosing_function(n)
+                    while s is not None:
+                        scopes[s.id] = s
+                        s = _enclosing_function(s)
             stack.extend(n.named_children)
     for m in flow.sinks:
         s = _enclosing_function(m.node)
