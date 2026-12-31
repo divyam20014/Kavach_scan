@@ -8,21 +8,24 @@ rules:
   - python
   mode: taint
   pattern-sources:
-  - pattern: request.args.get(...)
-  - pattern: request.args[...]
-  - pattern: request.form.get(...)
-  - pattern: request.form[...]
-  - pattern: request.values.get(...)
+  - pattern: request.args
+  - pattern: request.form
+  - pattern: request.values
   - pattern: request.get_json(...)
   - pattern: request.json
-  - pattern: request.GET.get(...)
-  - pattern: request.GET[...]
-  - pattern: request.POST.get(...)
-  - pattern: request.POST[...]
+  - pattern: request.GET
+  - pattern: request.POST
   - pattern: request.data
-  - pattern: request.headers.get(...)
-  - pattern: request.cookies.get(...)
+  - pattern: request.headers
+  - pattern: request.cookies
+  - pattern: request.files
   - pattern: input(...)
+  - &id001
+    patterns:
+    - pattern: $S.request.$A
+    - metavariable-regex:
+        metavariable: $A
+        regex: ^(args|form|values|GET|POST|json|data|headers|cookies|files)$
   pattern-sinks:
   - pattern: $C.execute($Q, ...)
   - pattern: $C.executescript($Q)
@@ -64,26 +67,24 @@ rules:
   - python
   mode: taint
   pattern-sources:
-  - pattern: request.args.get(...)
-  - pattern: request.args[...]
-  - pattern: request.form.get(...)
-  - pattern: request.form[...]
-  - pattern: request.values.get(...)
+  - pattern: request.args
+  - pattern: request.form
+  - pattern: request.values
   - pattern: request.get_json(...)
   - pattern: request.json
-  - pattern: request.GET.get(...)
-  - pattern: request.GET[...]
-  - pattern: request.POST.get(...)
-  - pattern: request.POST[...]
+  - pattern: request.GET
+  - pattern: request.POST
   - pattern: request.data
-  - pattern: request.headers.get(...)
-  - pattern: request.cookies.get(...)
+  - pattern: request.headers
+  - pattern: request.cookies
+  - pattern: request.files
   - pattern: input(...)
+  - *id001
   pattern-sinks:
   - pattern: os.system($C)
   - pattern: os.popen($C)
-  - pattern: subprocess.$F($C, ..., shell=True)
-  - pattern: subprocess.$F($C, shell=True)
+  - pattern: subprocess.$F($C, ..., shell=True, ...)
+  - pattern: subprocess.$F($C, shell=True, ...)
   pattern-sanitizers:
   - pattern: shlex.quote(...)
   - pattern: int(...)
@@ -120,21 +121,19 @@ rules:
   - python
   mode: taint
   pattern-sources:
-  - pattern: request.args.get(...)
-  - pattern: request.args[...]
-  - pattern: request.form.get(...)
-  - pattern: request.form[...]
-  - pattern: request.values.get(...)
+  - pattern: request.args
+  - pattern: request.form
+  - pattern: request.values
   - pattern: request.get_json(...)
   - pattern: request.json
-  - pattern: request.GET.get(...)
-  - pattern: request.GET[...]
-  - pattern: request.POST.get(...)
-  - pattern: request.POST[...]
+  - pattern: request.GET
+  - pattern: request.POST
   - pattern: request.data
-  - pattern: request.headers.get(...)
-  - pattern: request.cookies.get(...)
+  - pattern: request.headers
+  - pattern: request.cookies
+  - pattern: request.files
   - pattern: input(...)
+  - *id001
   pattern-sinks:
   - pattern: requests.get($U, ...)
   - pattern: requests.post($U, ...)
@@ -173,21 +172,19 @@ rules:
   - python
   mode: taint
   pattern-sources:
-  - pattern: request.args.get(...)
-  - pattern: request.args[...]
-  - pattern: request.form.get(...)
-  - pattern: request.form[...]
-  - pattern: request.values.get(...)
+  - pattern: request.args
+  - pattern: request.form
+  - pattern: request.values
   - pattern: request.get_json(...)
   - pattern: request.json
-  - pattern: request.GET.get(...)
-  - pattern: request.GET[...]
-  - pattern: request.POST.get(...)
-  - pattern: request.POST[...]
+  - pattern: request.GET
+  - pattern: request.POST
   - pattern: request.data
-  - pattern: request.headers.get(...)
-  - pattern: request.cookies.get(...)
+  - pattern: request.headers
+  - pattern: request.cookies
+  - pattern: request.files
   - pattern: input(...)
+  - *id001
   pattern-sinks:
   - pattern: open($P, ...)
   - pattern: send_file($P, ...)
@@ -230,21 +227,19 @@ rules:
   - python
   mode: taint
   pattern-sources:
-  - pattern: request.args.get(...)
-  - pattern: request.args[...]
-  - pattern: request.form.get(...)
-  - pattern: request.form[...]
-  - pattern: request.values.get(...)
+  - pattern: request.args
+  - pattern: request.form
+  - pattern: request.values
   - pattern: request.get_json(...)
   - pattern: request.json
-  - pattern: request.GET.get(...)
-  - pattern: request.GET[...]
-  - pattern: request.POST.get(...)
-  - pattern: request.POST[...]
+  - pattern: request.GET
+  - pattern: request.POST
   - pattern: request.data
-  - pattern: request.headers.get(...)
-  - pattern: request.cookies.get(...)
+  - pattern: request.headers
+  - pattern: request.cookies
+  - pattern: request.files
   - pattern: input(...)
+  - *id001
   pattern-sinks:
   - pattern: redirect($U, ...)
   - pattern: HttpResponseRedirect($U)
@@ -276,21 +271,19 @@ rules:
   - python
   mode: taint
   pattern-sources:
-  - pattern: request.args.get(...)
-  - pattern: request.args[...]
-  - pattern: request.form.get(...)
-  - pattern: request.form[...]
-  - pattern: request.values.get(...)
+  - pattern: request.args
+  - pattern: request.form
+  - pattern: request.values
   - pattern: request.get_json(...)
   - pattern: request.json
-  - pattern: request.GET.get(...)
-  - pattern: request.GET[...]
-  - pattern: request.POST.get(...)
-  - pattern: request.POST[...]
+  - pattern: request.GET
+  - pattern: request.POST
   - pattern: request.data
-  - pattern: request.headers.get(...)
-  - pattern: request.cookies.get(...)
+  - pattern: request.headers
+  - pattern: request.cookies
+  - pattern: request.files
   - pattern: input(...)
+  - *id001
   pattern-sinks:
   - pattern: Markup($X)
   - pattern: mark_safe($X)
@@ -470,7 +463,7 @@ rules:
     - |
       token = random.choice(chars)
     - |
-      password = random.randint(0, 99999)
+      password = random.randint(0, 99999)  # kavach:allow
     negative:
     - |
       x = random.choice(items)
@@ -559,14 +552,14 @@ rules:
   fixtures:
     positive:
     - |
-      psycopg2.connect(host=h, password='s3cr3tPassw0rd')
+      psycopg2.connect(host=h, password='s3cr3tPassw0rd')  # kavach:allow
     - |
-      r = Redis(password="hunter2hunter2")
+      r = Redis(password="hunter2hunter2")  # kavach:allow
     negative:
     - |
-      psycopg2.connect(password=os.environ['PW'])
+      psycopg2.connect(password=os.environ['PW'])  # kavach:allow
     - |
-      psycopg2.connect(password='changeme-example')
+      psycopg2.connect(password='changeme-example')  # kavach:allow
 - id: py-jwt-signature-not-verified
   message: JWT is decoded without checking its signature.
   severity: high

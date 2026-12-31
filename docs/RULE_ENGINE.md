@@ -42,7 +42,7 @@ A pattern is code in the rule's language.
 
 * `$NAME` matches any one expression or name and remembers its text. The same name twice must match the same text (`$X = $X`).
 * `...` matches any run of arguments, parameters, statements or properties, including none. `$...ARGS` does the same and remembers the text.
-* Whitespace, line breaks and comments do not matter. Operators do (`==` is not `!=`).
+* Whitespace, line breaks and comments do not matter, and neither does the quote style of a plain string (`"a"` matches `'a'`). Operators do (`==` is not `!=`).
 * A JavaScript object literal is written in parentheses, `({..., a: $X, ...})`; the parentheses are not part of the match.
 * A pattern must be exactly one statement or expression and must parse in the language.
 
@@ -60,21 +60,24 @@ A `metavariable-*` clause must name a metavariable that a positive pattern of th
 
 `mode: taint` with `pattern-sources`, `pattern-sinks` and optional `pattern-sanitizers`. The analysis is per function and once for the file's top level, forward, in statement order:
 
-* An assignment from an expression that contains a source or a tainted variable taints the target (names, `a.b` paths, destructuring, subscripted targets taint their base).
+* An assignment from an expression that contains a source or a tainted variable taints the target (names, `a.b` paths, destructuring, subscripted targets taint their base). A write to one key (`data['x'] = 1`) does not clear the rest of the container; the name after a dot or a keyword-argument name is not a variable.
 * Operators, string formatting, calls and method calls pass taint from their operands to their result.
 * A sanitizer match clears the expression it wraps; assigning an untainted value clears a variable.
-* `if`/`switch` branches merge by union; loops run twice.
-* A sink match is a finding when one of its bound metavariables (or, with none, any part of it) is tainted. A parametrised call such as `cursor.execute(sql, (user,))` is clean because only the first bound argument is checked.
+* `if`/`switch` branches merge by union; `try` merges the exception path (a handler may run after any statement of the body); loops run twice.
+* A function defined inside another starts with the variables that were tainted where it is defined, so a callback sees its caller's tainted values.
+* Code nested more than 200 blocks deep is not analysed for taint; the file is reported as skipped for that rule.
+* A sink match is a finding when one of its bound metavariables (or, with none, any part of it) is tainted, looking only at the call's arguments or the assigned value, never at the receiver. A parametrised call such as `cursor.execute(sql, (user,))` is clean because only the first bound argument is checked.
 * The finding's trace lists the source line, each assignment on the way and the sink.
 
 Not supported: flow between functions or files, propagator patterns, field-sensitive tracking, and `autofix`.
 
 ## Limits and safety
 
-* Each rule/file pair has 200,000 node-or-step budget and 0.5 s; a file as a whole gets 2 s of rule time. A file over 1 MiB is not parsed. Everything skipped is listed in the engine's warnings, never dropped silently.
-* The matcher and taint walk are iterative, so very deep or very wide code cannot overflow the stack.
+* Each rule/file pair has a budget of 1,000,000 steps and 2 s; a file as a whole gets 10 s of rule time and 5 s of parsing. A file over 1 MiB is not parsed. The syntax tree is indexed once per file, so a rule only visits nodes of its own pattern's type. Everything skipped is counted in the engine's warnings (with the reason) and listed in the run result, never dropped silently. An unexpected error in one rule loses only that rule's results for that file.
+* The matcher walks the tree iteratively, so very deep or very wide expressions cannot overflow the stack; the taint pass limits block nesting to 200 levels.
 * A file with syntax errors is still matched on the parts that parse. A BOM and CRLF line endings are handled.
-* A credential that appears in a matched line, anchor or trace is shown as `[REDACTED]`.
+* A credential that appears in a matched line, anchor or trace is shown as `[REDACTED]`; text is masked in full before it is shortened, and a line of 8,000 characters or more is not shown at all.
+* The fingerprint of a finding includes the enclosing function or class and a counter for identical statements inside it, so two different flaws with the same text stay separate findings.
 * Findings can be silenced with the existing `.kavach` suppressions file (applied after correlation). The inline `kavach:allow` marker belongs to the secrets engine and does not apply here.
 
 ## Adding a language
@@ -104,6 +107,7 @@ The pack lives in `backend/app/ruleengine/rules/*.yaml` and is checked against i
 | `js-cors-wildcard` | javascript | pattern | medium | CWE-942 | CORS allows every origin |
 | `js-hardcoded-credential-in-call` | javascript | pattern | high | CWE-798 | A literal password is passed to a connection call |
 | `js-postmessage-wildcard` | javascript | pattern | low | CWE-345 | postMessage to any origin can leak data to other windows |
+| `ts-insecure-random-secret` | typescript | pattern | medium | CWE-338 | Math.random is not cryptographically secure; do not use it for secrets |
 | `py-sql-injection` | python | taint | high | CWE-89 | SQL built from request data reaches a query call |
 | `py-command-injection` | python | taint | critical | CWE-78 | Request data reaches a shell command |
 | `py-ssrf` | python | taint | high | CWE-918 | Request data decides the URL of an outgoing request (SSRF) |

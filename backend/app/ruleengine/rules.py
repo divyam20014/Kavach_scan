@@ -55,6 +55,21 @@ _ID = re.compile(r"^[a-z0-9][a-z0-9._-]{2,80}$")
 _COMPARE = re.compile(r"^\s*\$(" + _NAME + r")\s*(==|!=)\s*([\"'])(.*)\3\s*$")
 
 
+class _SafeStrictLoader(yaml.SafeLoader):
+    """SafeLoader that refuses a mapping with the same key twice (PyYAML keeps the last one)."""
+
+    def construct_mapping(self, node: Any, deep: bool = False) -> dict[Any, Any]:
+        seen: set[Any] = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"duplicate key {key!r}", key_node.start_mark
+                )
+            seen.add(key)
+        return super().construct_mapping(node, deep)
+
+
 class RuleFileError(ValueError):
     """A rule file or rule is invalid; the message says where and why."""
 
@@ -291,9 +306,18 @@ def _fixtures(rule: dict[str, Any], languages: tuple[str, ...], src: str, rid: s
     return out[0], out[1]
 
 
+def _str_list(values: Any, src: str, rid: str, what: str) -> list[Any]:
+    """A YAML list (or nothing). A bare string is an error, not a list of characters."""
+    if values is None:
+        return []
+    if not isinstance(values, list):
+        raise _bad(src, rid, f"{what} must be a list")
+    return values
+
+
 def _cwe(values: Any, src: str, rid: str) -> tuple[int, ...]:
     out = []
-    for v in values or []:
+    for v in _str_list(values, src, rid, "cwe"):
         m = re.fullmatch(r"(?:CWE-)?(\d+)", str(v))
         if not m:
             raise _bad(src, rid, f"cwe {v!r} must be a number or CWE-<number>")
@@ -305,7 +329,9 @@ def _globs(paths: Any, src: str, rid: str) -> tuple[tuple[str, ...], tuple[str, 
     if paths is None:
         return (), ()
     _check_keys(paths, PATH_KEYS, src, rid, "paths")
-    return tuple(map(str, paths.get("include") or ())), tuple(map(str, paths.get("exclude") or ()))
+    inc = _str_list(paths.get("include"), src, rid, "paths.include")
+    exc = _str_list(paths.get("exclude"), src, rid, "paths.exclude")
+    return tuple(map(str, inc)), tuple(map(str, exc))
 
 
 def _taint(rule: dict[str, Any], src: str, rid: str) -> TaintSpec:
@@ -319,11 +345,15 @@ def _taint(rule: dict[str, Any], src: str, rid: str) -> TaintSpec:
             raise _bad(src, rid, f"{key} must be a non-empty list")
         return tuple(_parse_clause(i, src, rid, True) for i in raw)
 
-    return TaintSpec(
+    spec = TaintSpec(
         group("pattern-sources", True),
         group("pattern-sinks", True),
         group("pattern-sanitizers", False),
     )
+    for grp in (spec.sources, spec.sinks, spec.sanitizers):
+        for q in grp:
+            _check_names(q, _bound_names(q), src, rid)
+    return spec
 
 
 def _build(raw: Any, src: str) -> Rule:
@@ -372,12 +402,15 @@ def _build(raw: Any, src: str) -> Rule:
                 raise _bad(src, rid, f"pattern does not parse as {lang}: {exc}") from exc
     pos, neg = _fixtures(raw, languages, src, rid)
     inc, exc_ = _globs(raw.get("paths"), src, rid)
+    owasp = tuple(map(str, _str_list(meta.get("owasp"), src, rid, "owasp")))
+    category = _text(meta["category"], src, rid, "category") if "category" in meta else ""
+    fix = meta.get("remediation")
+    remediation = _text(fix, src, rid, "remediation") if "remediation" in meta else ""
     return Rule(
         id=rid, message=msg, severity=sev, confidence=conf, languages=languages,
-        cwe=_cwe(meta.get("cwe"), src, rid), owasp=tuple(map(str, meta.get("owasp") or ())),
-        category=str(meta.get("category", "")), remediation=str(meta.get("remediation", "")),
-        query=query, mode=mode, taint=taint, positive=pos, negative=neg,
-        paths_include=inc, paths_exclude=exc_, source=src,
+        cwe=_cwe(meta.get("cwe"), src, rid), owasp=owasp, category=category,
+        remediation=remediation, query=query, mode=mode, taint=taint, positive=pos,
+        negative=neg, paths_include=inc, paths_exclude=exc_, source=src,
     )  # fmt: skip
 
 
@@ -385,14 +418,19 @@ def load_rules(text: str, source: str = "<string>") -> list[Rule]:
     if len(text.encode("utf-8", "replace")) > MAX_FILE_BYTES:
         raise RuleFileError(f"{source}: rule file is larger than {MAX_FILE_BYTES} bytes")
     try:
-        doc = yaml.safe_load(text)
+        doc = yaml.load(text, Loader=_SafeStrictLoader)  # noqa: S506 - SafeLoader subclass
     except yaml.YAMLError as exc:
         raise RuleFileError(f"{source}: not valid YAML: {exc}") from exc
+    except RecursionError as exc:
+        raise RuleFileError(f"{source}: YAML is nested or aliased too deeply") from exc
     if not isinstance(doc, dict) or set(doc) != {"rules"} or not isinstance(doc["rules"], list):
         raise RuleFileError(f"{source}: the file must be a mapping with one key, rules (a list)")
     if len(doc["rules"]) > MAX_RULES:
         raise RuleFileError(f"{source}: more than {MAX_RULES} rules in one file")
-    rules = [_build(r, source) for r in doc["rules"]]
+    try:
+        rules = [_build(r, source) for r in doc["rules"]]
+    except RecursionError as exc:
+        raise RuleFileError(f"{source}: rules are nested too deeply") from exc
     seen: set[str] = set()
     for r in rules:
         if r.id in seen:

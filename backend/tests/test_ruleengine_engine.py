@@ -107,7 +107,7 @@ def test_credentials_on_the_matched_line_are_masked_everywhere() -> None:
 
 def test_over_budget_file_is_skipped_and_others_still_scan() -> None:
     hostile = "danger(" * 1 + "(" * 5000 + "1" + ")" * 5000 + ")\n"
-    big = "x = [" + ",".join(["1"] * 400_000) + "]\n"
+    big = "x = [" + ",".join(["1"] * 600_000) + "]\n"
     t0 = time.monotonic()
     res = run([sf("big.py", big), sf("hostile.py", hostile), sf("ok.py", "danger(1)\n")])
     assert time.monotonic() - t0 < 20

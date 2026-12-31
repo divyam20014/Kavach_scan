@@ -220,7 +220,7 @@ Claude Code must keep this file current. Do not silently decide consequential be
 | TBD-136 | Rule format and ids. | **DECIDED** (2026-12-31) | **YAML rules with Semgrep-like pattern syntax, ids `KV-R-<id>`, strict keys, required fixtures.** No Semgrep registry import (licence and a syntax promise we cannot keep). Confidence is `probable`/`potential` only. | `tests/test_ruleengine_rules.py`. | 11 | No |
 | TBD-137 | Taint scope. | **DECIDED** (2026-12-31) | **Per function and per file, forward, calls propagate taint, branches merge by union, loops run twice.** No cross-function or cross-file flow (Phase 5) and no propagator patterns. | `tests/test_ruleengine_taint.py`. | 11 | No |
 | TBD-138 | Rule engine runs beside the existing engines. | **DECIDED** (2026-12-31) | **A new engine `rules`; no existing rule, id or fingerprint changed.** Overlaps with `CG-*` findings are left to correlation. | `tests/test_ruleengine_engine.py`. | 11 | No |
-| TBD-139 | Rule engine budgets. | **DECIDED** (2026-12-31) | **200,000 nodes/steps and 0.5 s per rule and file, 2 s per file, files over 1 MiB are not parsed.** Anything over budget is reported as skipped. | `tests/test_ruleengine_gates.py`. | 11 | No |
+| TBD-139 | Rule engine budgets. | **DECIDED** (2026-12-31) | **1,000,000 steps and 2 s per rule and file, 10 s of rules and 5 s of parsing per file, files over 1 MiB are not parsed, block nesting over 200 levels is skipped for taint.** The syntax tree is indexed once per file. Anything over a limit is reported as skipped. | `tests/test_ruleengine_gates.py`. | 11 | No |
 
 ## TBD-032 evaluation (2026-10-20)
 

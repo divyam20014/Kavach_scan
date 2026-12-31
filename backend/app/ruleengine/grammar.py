@@ -7,6 +7,7 @@ cannot be loaded disables that language with a reason; nothing else is affected.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -25,6 +26,10 @@ LANGUAGES: dict[str, str] = {
 
 class GrammarUnavailable(Exception):
     """The grammar for a language could not be loaded; the message says why."""
+
+
+class ParseTimeout(Exception):
+    """Parsing one file took longer than its limit."""
 
 
 def _python() -> Any:
@@ -85,9 +90,33 @@ def _load(language: str) -> Language:
         return lang
 
 
-def parse(language: str, source: bytes) -> Tree:
-    """Parse `source`; syntax errors still give a tree (check `root_node.has_error`)."""
-    return Parser(_load(language)).parse(source)
+def parse(language: str, source: bytes, timeout: float | None = None) -> Tree:
+    """Parse `source`; syntax errors still give a tree (check `root_node.has_error`).
+
+    With `timeout` (seconds), parsing stops and `ParseTimeout` is raised when it takes longer.
+    """
+    parser = Parser(_load(language))
+    if timeout is None:
+        return parser.parse(source)
+    deadline = time.monotonic() + timeout
+
+    def read(
+        offset: int, _point: object
+    ) -> bytes:  # a callable source, so the callback is honoured
+        return source[offset:]
+
+    def stop(*_state: object) -> bool:
+        return time.monotonic() > deadline
+
+    try:
+        tree = parser.parse(read, progress_callback=stop)
+    except ValueError as exc:  # parsing was halted by the callback
+        if time.monotonic() > deadline:
+            raise ParseTimeout(f"parsing took longer than {timeout:g} s") from exc
+        raise
+    if tree is None:
+        raise ParseTimeout(f"parsing took longer than {timeout:g} s")
+    return tree
 
 
 def available() -> dict[str, str]:

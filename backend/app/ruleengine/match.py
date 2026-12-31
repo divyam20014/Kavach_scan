@@ -22,10 +22,26 @@ class BudgetExceeded(Exception):
     """The node, step or time budget for one file was used up."""
 
 
+class TreeIndex:
+    """Nodes of one parsed file grouped by type, in document order, built with one walk."""
+
+    def __init__(self, tree: Any, budget: Budget) -> None:
+        self.tree = tree
+        self.by_type: dict[str, list[Any]] = {}
+        stack = [tree.root_node]
+        while stack:
+            node = stack.pop()
+            budget.tick()
+            self.by_type.setdefault(node.type, []).append(node)
+            stack.extend(reversed(node.children))
+
+
 @dataclass
 class Budget:
-    max_nodes: int = 200_000
-    max_seconds: float = 0.5
+    max_nodes: int = 1_000_000
+    max_seconds: float = 2.0
+    #: shared index of the file being matched; built on first use when not supplied
+    index: TreeIndex | None = None
     _used: int = field(default=0, init=False, repr=False)
     _deadline: float = field(default=0.0, init=False, repr=False)
 
@@ -58,6 +74,29 @@ class Match:
 def prepare(text: str) -> bytes:
     """Source bytes for parsing: a leading BOM is dropped, everything else is kept as UTF-8."""
     return text.removeprefix("\ufeff").encode("utf-8", "replace")
+
+
+def index_for(tree: Any, budget: Budget) -> TreeIndex:
+    if budget.index is None or budget.index.tree is not tree:
+        budget.index = TreeIndex(tree, budget)
+    return budget.index
+
+
+def _string_value(node: Any) -> tuple[str, str] | None:
+    """(prefix, body) of a plain string literal, so quote style does not matter."""
+    if node.type != "string":
+        return None
+    text = node.text.decode("utf-8", "replace")
+    i = 0
+    while i < len(text) and text[i].isalpha():
+        i += 1
+    prefix, rest = text[:i].lower(), text[i:]
+    for q in ('"""', "'''", '"', "'"):
+        if rest.startswith(q) and rest.endswith(q) and len(rest) >= 2 * len(q):
+            if "f" in prefix:
+                return None  # interpolation: compare structurally
+            return prefix, rest[len(q) : -len(q)]
+    return None
 
 
 def _norm(text: str) -> str:
@@ -113,6 +152,10 @@ class _Unifier:
             return True
         if p.type != t.type:
             return False
+        if p.type == "string":
+            pv, tv = _string_value(p), _string_value(t)
+            if pv is not None and tv is not None:
+                return pv == tv
         ps, ts = _sig(p), _sig(t)
         if not ps:
             return bool(p.text == t.text)
@@ -152,24 +195,23 @@ class _Unifier:
 def find(pattern: Pattern, tree: Any, source: bytes, budget: Budget) -> list[Match]:
     uni = _Unifier(pattern.source, source, budget)
     out: list[Match] = []
-    want = pattern.root.type
-    stack = [tree.root_node]
-    while stack:
-        node = stack.pop()
+    lits = pattern.literals[:2]
+    for node in index_for(tree, budget).by_type.get(pattern.root.type, ()):
         budget.tick()
-        if node.type == want:
-            b: dict[str, str] = {}
-            if uni.unify(pattern.root, node, b):
-                out.append(
-                    Match(
-                        node.start_point[0] + 1,
-                        node.end_point[0] + 1,
-                        node.start_byte,
-                        node.end_byte,
-                        b,
-                        node,
-                    )
+        s, e = node.start_byte, node.end_byte
+        if lits and any(source.find(lit, s, e) < 0 for lit in lits):
+            continue  # a spelled-out name of the pattern is not in this node, so it cannot match
+        b: dict[str, str] = {}
+        if uni.unify(pattern.root, node, b):
+            out.append(
+                Match(
+                    node.start_point[0] + 1,
+                    node.end_point[0] + 1,
+                    node.start_byte,
+                    node.end_byte,
+                    b,
+                    node,
                 )
-        stack.extend(reversed(node.children))
+            )
     out.sort(key=lambda m: (m.start_byte, -m.end_byte))
     return out

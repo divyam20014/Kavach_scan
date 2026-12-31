@@ -13,13 +13,6 @@ rules:
   - pattern: req.params
   - pattern: req.headers
   - pattern: req.cookies
-  - pattern: location.hash
-  - pattern: location.search
-  - pattern: document.location
-  - pattern: window.location.hash
-  - pattern: window.location.search
-  - pattern: document.URL
-  - pattern: document.referrer
   pattern-sinks:
   - pattern: $DB.query($Q, ...)
   - pattern: $DB.execute($Q, ...)
@@ -64,17 +57,17 @@ rules:
   - pattern: req.params
   - pattern: req.headers
   - pattern: req.cookies
-  - pattern: location.hash
-  - pattern: location.search
-  - pattern: document.location
-  - pattern: window.location.hash
-  - pattern: window.location.search
-  - pattern: document.URL
-  - pattern: document.referrer
   pattern-sinks:
-  - pattern: child_process.exec($C, ...)
-  - pattern: $CP.exec($C, ...)
-  - pattern: $CP.execSync($C, ...)
+  - patterns:
+    - pattern: $CP.exec($C, ...)
+    - metavariable-regex:
+        metavariable: $CP
+        regex: ^(child_process|childProcess|cp|proc|shell)$
+  - patterns:
+    - pattern: $CP.execSync($C, ...)
+    - metavariable-regex:
+        metavariable: $CP
+        regex: ^(child_process|childProcess|cp|proc|shell)$
   - pattern: exec($C, ...)
   - pattern: execSync($C, ...)
   pattern-sanitizers:
@@ -174,13 +167,6 @@ rules:
   - pattern: req.params
   - pattern: req.headers
   - pattern: req.cookies
-  - pattern: location.hash
-  - pattern: location.search
-  - pattern: document.location
-  - pattern: window.location.hash
-  - pattern: window.location.search
-  - pattern: document.URL
-  - pattern: document.referrer
   pattern-sinks:
   - pattern: fetch($U, ...)
   - pattern: axios.get($U, ...)
@@ -225,13 +211,6 @@ rules:
   - pattern: req.params
   - pattern: req.headers
   - pattern: req.cookies
-  - pattern: location.hash
-  - pattern: location.search
-  - pattern: document.location
-  - pattern: window.location.hash
-  - pattern: window.location.search
-  - pattern: document.URL
-  - pattern: document.referrer
   pattern-sinks:
   - pattern: fs.readFile($P, ...)
   - pattern: fs.readFileSync($P, ...)
@@ -319,9 +298,11 @@ rules:
   - javascript
   mode: taint
   pattern-sources:
-  - pattern: req.body
   - pattern: req.query
+  - pattern: req.body
   - pattern: req.params
+  - pattern: req.headers
+  - pattern: req.cookies
   pattern-sinks:
   - pattern: $M.find($Q)
   - pattern: $M.findOne($Q)
@@ -513,8 +494,8 @@ rules:
     - |
       const token = Math.random().toString(36);
     - |
-      let password;
-      password = Math.random();
+      let password;  // kavach:allow
+      password = Math.random();  // kavach:allow
     negative:
     - |
       const x = Math.random();
@@ -601,12 +582,12 @@ rules:
   fixtures:
     positive:
     - |
-      mysql.createConnection({host: h, password: 's3cr3tPassw0rd'})
+      mysql.createConnection({host: h, password: 's3cr3tPassw0rd'})  // kavach:allow
     negative:
     - |
-      mysql.createConnection({password: process.env.PW})
+      mysql.createConnection({password: process.env.PW})  // kavach:allow
     - |
-      mysql.createConnection({password: 'changeme-example'})
+      mysql.createConnection({password: 'changeme-example'})  // kavach:allow
 - id: js-postmessage-wildcard
   message: postMessage to any origin can leak data to other windows.
   severity: low
@@ -630,3 +611,40 @@ rules:
     negative:
     - |
       win.postMessage(data, 'https://app.example.com');
+- id: ts-insecure-random-secret
+  message: Math.random is not cryptographically secure; do not use it for secrets.
+  severity: medium
+  confidence: potential
+  languages:
+  - typescript
+  patterns:
+  - pattern-either:
+    - pattern: 'const $T: $TY = $V'
+    - pattern: 'let $T: $TY = $V'
+    - pattern: 'var $T: $TY = $V'
+    - pattern: $T = $V
+  - metavariable-regex:
+      metavariable: $T
+      regex: (?i)(token|password|secret|otp|nonce|session|apikey|api_key)
+  - metavariable-regex:
+      metavariable: $V
+      regex: Math\.random\(
+  metadata:
+    cwe:
+    - 338
+    owasp:
+    - A02:2021-Cryptographic Failures
+    category: cryptography
+    remediation: Use crypto.randomBytes or crypto.randomUUID.
+  fixtures:
+    positive:
+    - |
+      const token: string = Math.random().toString(36);
+    - |
+      let password: string;  // kavach:allow
+      password = Math.random().toString();  // kavach:allow
+    negative:
+    - |
+      const x: number = Math.random();
+    - |
+      const token: string = crypto.randomUUID();

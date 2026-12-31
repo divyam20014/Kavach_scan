@@ -3,9 +3,10 @@
 The analysis is per function (and once for the module's top level), forward, over statements in
 order. A variable is tainted when it is assigned an expression that contains a source match or
 another tainted variable; a sanitizer match around an expression clears it; an assignment of an
-untainted expression clears the variable; branches merge by union and loops run twice. Calls and
-operators propagate taint from their operands to their result. There is no flow between functions
-or files, and no propagator patterns.
+untainted expression clears the variable (a write to one key of a container does not); branches
+merge by union, `try`/`except` merges the exception path, and loops run twice. Calls and operators
+propagate taint from their operands to their result. A nested function starts from the variables
+that were tainted where it is defined. There is no flow between files and no propagator patterns.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from bisect import bisect_left
 from dataclasses import dataclass
 from typing import Any
 
-from app.ruleengine.match import Budget, Match
+from app.ruleengine.match import Budget, BudgetExceeded, Match
 
 FUNC_TYPES = frozenset(
     {
@@ -26,10 +27,11 @@ FUNC_TYPES = frozenset(
 CONTAINERS = frozenset(
     {
         "module", "program", "block", "statement_block", "class_body", "class_definition",
-        "class_declaration", "else_clause", "try_statement", "except_clause", "finally_clause",
-        "catch_clause", "with_statement", "switch_body", "case_clause", "decorated_definition",
+        "class_declaration", "else_clause", "with_statement", "switch_body", "case_clause",
+        "switch_case", "switch_default", "decorated_definition", "finally_clause",
     }
 )  # fmt: skip
+HANDLERS = frozenset({"except_clause", "except_group_clause", "catch_clause"})
 LOOPS = frozenset({"for_statement", "while_statement", "for_in_statement", "do_statement"})
 BRANCHES = frozenset({"if_statement", "switch_statement", "match_statement"})
 PATTERN_TYPES = frozenset(
@@ -45,9 +47,14 @@ ASSIGN_TYPES = frozenset(
     }
 )  # fmt: skip
 NAME_TYPES = frozenset({"identifier", "attribute", "member_expression"})
+SUBSCRIPTS = frozenset({"subscript", "subscript_expression"})
+CALLS = frozenset({"call", "call_expression", "new_expression"})
 MAX_STEPS = 10
+MAX_NEST = 200
+SNIPPET_CAP = 4000
 
 Origin = tuple[tuple[int, str, str], ...]
+Env = dict[str, Origin]
 
 
 @dataclass(frozen=True)
@@ -57,8 +64,17 @@ class TaintSpec:
     sanitizers: tuple[Any, ...] = ()
 
 
-def _snippet(node: Any, limit: int = 60) -> str:
-    return " ".join(node.text.decode("utf-8", "replace").split())[:limit]
+def _snippet(node: Any, limit: int = SNIPPET_CAP) -> str:
+    """Whitespace-collapsed text of a node. Callers mask it before cutting it short."""
+    return " ".join(node.text[: limit * 2].decode("utf-8", "replace").split())[:limit]
+
+
+def _union(*envs: Env) -> Env:
+    merged: Env = {}
+    for e in envs:
+        for k, v in e.items():
+            merged.setdefault(k, v)
+    return merged
 
 
 class _Flow:
@@ -73,9 +89,11 @@ class _Flow:
         self.reported: set[int] = set()
         self.out: list[Match] = []
         self.depth = 0
+        self.nest = 0
+        self.closure: dict[int, Env] = {}
 
     # -- expressions -----------------------------------------------------------------------
-    def tainted(self, node: Any, env: dict[str, Origin]) -> Origin | None:
+    def tainted(self, node: Any, env: Env) -> Origin | None:
         stack = [node]
         while stack:
             n = stack.pop()
@@ -85,17 +103,29 @@ class _Flow:
                 continue
             if rng in self.src:
                 return self.src[rng]
-            if n.type in FUNC_TYPES:
+            t = n.type
+            if t in FUNC_TYPES:
                 continue
-            if n.type in NAME_TYPES:
+            if t in NAME_TYPES:
                 hit = env.get(n.text.decode("utf-8", "replace"))
                 if hit is not None:
                     return hit
+            if t in ("attribute", "member_expression"):
+                # the attribute name is not a variable; only the object can carry taint
+                obj = n.child_by_field_name("object")
+                if obj is not None:
+                    stack.append(obj)
+                continue
+            if t in ("keyword_argument", "pair"):
+                value = n.child_by_field_name("value")
+                if value is not None:
+                    stack.append(value)
+                continue
             stack.extend(n.named_children)
         return None
 
     # -- sinks -----------------------------------------------------------------------------
-    def check(self, node: Any, env: dict[str, Origin], scope: int) -> None:
+    def check(self, node: Any, env: Env, scope: int) -> None:
         i = bisect_left(self.starts, node.start_byte)
         while i < len(self.sinks) and self.sinks[i].start_byte < node.end_byte:
             m = self.sinks[i]
@@ -120,9 +150,19 @@ class _Flow:
                     )
                 )
 
-    def _sink_origin(self, m: Match, env: dict[str, Origin]) -> Origin | None:
+    @staticmethod
+    def _argument_region(node: Any) -> Any:
+        """Where a sink carries its arguments: a call's argument list, an assignment's value."""
+        if node.type in CALLS:
+            return node.child_by_field_name("arguments") or node
+        if node.type in ("assignment", "assignment_expression", "augmented_assignment"):
+            return node.child_by_field_name("right") or node
+        return node
+
+    def _sink_origin(self, m: Match, env: Env) -> Origin | None:
         wanted = {v.encode("utf-8") for v in m.bindings.values()}
-        stack = list(reversed(m.node.named_children))
+        region = self._argument_region(m.node)
+        stack = [region]
         while stack:
             n = stack.pop()
             self.budget.tick()
@@ -142,7 +182,7 @@ class _Flow:
         t = node.type
         if t in NAME_TYPES:
             return [node.text.decode("utf-8", "replace")]
-        if t in ("subscript", "subscript_expression"):
+        if t in SUBSCRIPTS:
             return self.keys(
                 node.child_by_field_name("value") or node.child_by_field_name("object")
             )
@@ -158,35 +198,35 @@ class _Flow:
             return out
         return []
 
-    def assign(self, node: Any, env: dict[str, Origin]) -> None:
+    def assign(self, node: Any, env: Env) -> None:
         t = node.type
         if t in ("assignment", "augmented_assignment", "assignment_expression",
                  "augmented_assignment_expression"):  # fmt: skip
             target, value = node.child_by_field_name("left"), node.child_by_field_name("right")
             augmented = t.startswith("augmented")
-        elif t == "named_expression":
-            target, value = node.child_by_field_name("name"), node.child_by_field_name("value")
-            augmented = False
-        else:  # variable_declarator
-            target, value = node.child_by_field_name("name"), node.child_by_field_name("value")
+        else:  # named_expression, variable_declarator
+            target = node.child_by_field_name("name")
+            value = node.child_by_field_name("value")
             augmented = False
         if value is None or target is None:
             return
+        weak = augmented or target.type in SUBSCRIPTS  # a write to one key keeps the rest
         origin = self.tainted(value, env)
         for key in self.keys(target):
             if origin is not None:
-                step = (node.start_point[0] + 1, "propagation", f"{key} = {_snippet(value, 40)}")
+                step = (node.start_point[0] + 1, "propagation", f"{key} = {_snippet(value)}")
                 env[key] = (origin + (step,))[-MAX_STEPS:]
-            elif not augmented:
+            elif not weak:
                 env.pop(key, None)
 
-    def effects(self, node: Any, env: dict[str, Origin]) -> None:
+    def effects(self, node: Any, env: Env) -> None:
         stack = [node]
         found: list[Any] = []
         while stack:
             n = stack.pop()
             self.budget.tick()
             if n.type in FUNC_TYPES and n is not node:
+                self.closure.setdefault(n.id, dict(env))  # a callback sees what is tainted here
                 continue
             if n.type in ASSIGN_TYPES:
                 found.append(n)
@@ -194,19 +234,31 @@ class _Flow:
         for n in found:
             self.assign(n, env)
 
-    def leaf(self, node: Any, env: dict[str, Origin], scope: int) -> None:
+    def leaf(self, node: Any, env: Env, scope: int) -> None:
         self.check(node, env, scope)
         self.effects(node, env)
 
-    def run(self, node: Any, env: dict[str, Origin], scope: int) -> dict[str, Origin]:
+    def run(self, node: Any, env: Env, scope: int) -> Env:
+        self.nest += 1
+        try:
+            if self.nest > MAX_NEST:
+                raise BudgetExceeded(f"code nested more than {MAX_NEST} levels deep")
+            return self._run(node, env, scope)
+        finally:
+            self.nest -= 1
+
+    def _run(self, node: Any, env: Env, scope: int) -> Env:
         self.budget.tick()
         t = node.type
         if t in FUNC_TYPES:
+            self.closure[node.id] = dict(env)  # what a closure can see where it is defined
             return env
         if t in CONTAINERS:
             for child in node.named_children:
                 env = self.run(child, env, scope)
             return env
+        if t == "try_statement":
+            return self._try(node, env, scope)
         if t in BRANCHES:
             cond = node.child_by_field_name("condition") or node.child_by_field_name("value")
             if cond is not None:
@@ -214,11 +266,7 @@ class _Flow:
             bodies = [c for c in node.named_children if cond is None or c.id != cond.id]
             has_else = any(c.type == "else_clause" for c in bodies)
             results = [self.run(b, dict(env), scope) for b in bodies]
-            merged: dict[str, Origin] = {} if has_else else dict(env)
-            for r in results:
-                for k, v in r.items():
-                    merged.setdefault(k, v)
-            return merged
+            return _union(*results) if has_else else _union(env, *results)
         if t == "elif_clause":
             cond = node.child_by_field_name("condition")
             if cond is not None:
@@ -227,12 +275,40 @@ class _Flow:
                 if cond is None or c.id != cond.id:
                     env = self.run(c, env, scope)
             return env
+        if t in HANDLERS:
+            for c in node.named_children:
+                env = self.run(c, env, scope)
+            return env
         if t in LOOPS:
             return self._loop(node, env, scope)
         self.leaf(node, env, scope)
         return env
 
-    def _loop(self, node: Any, env: dict[str, Origin], scope: int) -> dict[str, Origin]:
+    def _try(self, node: Any, env: Env, scope: int) -> Env:
+        body = None
+        handlers: list[Any] = []
+        other: list[Any] = []
+        for c in node.named_children:
+            if c.type in HANDLERS:
+                handlers.append(c)
+            elif body is None and c.type in ("block", "statement_block"):
+                body = c
+            else:
+                other.append(c)
+        before = dict(env)
+        after = self.run(body, dict(env), scope) if body is not None else env
+        handler_in = _union(before, after)  # the exception may come before or after any statement
+        results = [self.run(h, dict(handler_in), scope) for h in handlers]
+        for c in other:
+            if c.type == "else_clause":
+                after = self.run(c, after, scope)
+        merged = _union(after, *results) if handlers else after
+        for c in other:
+            if c.type in ("finally_clause",):
+                merged = self.run(c, merged, scope)
+        return merged
+
+    def _loop(self, node: Any, env: Env, scope: int) -> Env:
         body = node.child_by_field_name("body")
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
         headers = [c for c in node.named_children if body is None or c.id != body.id]
@@ -261,7 +337,7 @@ class _Flow:
             self.depth -= 1
 
 
-def _scope(node: Any) -> Any:
+def _enclosing_function(node: Any) -> Any:
     p = node.parent
     while p is not None and p.type not in FUNC_TYPES:
         p = p.parent
@@ -278,24 +354,22 @@ def run(spec: TaintSpec, language: str, tree: Any, source: bytes, budget: Budget
     sinks = collect(spec.sinks)
     if not sinks:
         return []
-    srcs = {}
+    srcs: dict[tuple[int, int], Origin] = {}
     for m in collect(spec.sources):
-        srcs.setdefault(
-            (m.start_byte, m.end_byte),
-            ((m.start_line, "source", _snippet(m.node)),),
-        )
+        srcs.setdefault((m.start_byte, m.end_byte), ((m.start_line, "source", _snippet(m.node)),))
     san = {(m.start_byte, m.end_byte) for m in collect(spec.sanitizers)}
     flow = _Flow(source, budget, srcs, san, sinks)
     scopes: dict[int, Any] = {}
     for m in flow.sinks:
-        s = _scope(m.node)
+        s = _enclosing_function(m.node)
         flow.scope_of[id(m)] = -1 if s is None else s.id
-        if s is not None:
+        while s is not None:  # run the enclosing functions too, so closures see their variables
             scopes[s.id] = s
+            s = _enclosing_function(s)
     flow.run(tree.root_node, {}, -1)
-    for s in scopes.values():
+    for s in sorted(scopes.values(), key=lambda n: n.start_byte):  # parents before children
         body = s.child_by_field_name("body")
         if body is not None:
-            flow.run(body, {}, s.id)
+            flow.run(body, dict(flow.closure.get(s.id, {})), s.id)
     flow.out.sort(key=lambda m: (m.start_byte, m.end_byte))
     return flow.out
