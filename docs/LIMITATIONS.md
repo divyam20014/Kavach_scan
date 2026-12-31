@@ -71,3 +71,7 @@ The pattern-rule engine (`docs/RULE_ENGINE.md`) covers Python, JavaScript and Ty
 ## 8. Correlation and reachability (Phase 5)
 
 Merged findings keep one rule id and name the others in `also_reported_as`; two engines reporting different flaws of one CWE within two lines can be joined. Dependency use (`imported`, `not_imported_in_scope`, `transitive`, `dev_only`, `unknown`) is based on import statements only: it does not say whether the vulnerable function is called, it never changes severity, imports built at run time make a project's answers `unknown`, and Python distributions missing from the alias table are `unknown` rather than `not_imported_in_scope`. See `docs/REACHABILITY.md`.
+
+## 9. Triage (Phase 6)
+
+Triage is rule-based: it ranks by severity, confidence, reachability, taint trace length and dependency use. It is not an exploit-likelihood estimate and uses no exploit-in-the-wild data. Path rules hide findings in folders named like tests, docs, examples or build output; secrets and findings reached from a route are never hidden. Hidden findings are listed, not deleted, and need a rescan with triage off to be restored in full. Findings imported from other tools are not triaged by this stage.

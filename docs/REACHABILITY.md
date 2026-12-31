@@ -37,4 +37,4 @@ See `docs/RULE_ENGINE.md` (section "Cross-function taint"). In short: summaries 
 
 ## Not done
 
-Reachability from routes to vulnerable library symbols, severity changes from reachability (Phase 6 triage), other languages, resolving transitive dependencies to the direct dependency that pulls them in, reflection and dynamic dispatch.
+Reachability from routes to vulnerable library symbols, severity changes from reachability (Phase 6 triage ranks and hides, but never changes severity: see TRIAGE.md), other languages, resolving transitive dependencies to the direct dependency that pulls them in, reflection and dynamic dispatch.
