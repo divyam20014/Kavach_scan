@@ -67,7 +67,7 @@ def test_compare_scans_new_and_fixed_and_isolation(client: TestClient, repo: Sto
     (tmp_path / "k.py").write_text('aws_access_key_id = "AKIA' + 'IOSFODNN7EXAMPLQ"\n', encoding="utf-8")
     s2 = run_job(repo, settings, project, {"engines": ["injection", "secrets"]})
     cmp = client.get(f"/api/projects/{project.project_id}/codeguard/compare", params={"base": s1.scan_id, "head": s2.scan_id}).json()
-    assert cmp["summary"] == {"new": 1, "fixed": 1, "unchanged": 0}
+    assert cmp["summary"] == {"new": 1, "fixed": 1, "unchanged": 0, "hidden_by_triage": 0}
     assert cmp["new"][0]["rule_id"] == "CG-SEC-001" and cmp["fixed"][0]["rule_id"] == "CG-PY-CMDI"
 
     # a second project cannot read the first project's scans through the compare endpoint

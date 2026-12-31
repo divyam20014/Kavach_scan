@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.codeguard.correlate import FIXTURE_PATH, Suppressed, is_secret_finding
+from app.codeguard.correlate import FIXTURE_PATH, SECRET_ENGINES, Suppressed, is_secret_finding
 from app.codeguard.model import EngineFinding
 
 VERDICTS = ("act_now", "review", "low_priority")
@@ -51,9 +51,16 @@ RULES: tuple[Rule, ...] = (
     Rule("TRI-L5", "rank", "secret in a test path"),
 )
 
-_GENERATED_PATH = re.compile(r"(?:^|/)(?:dist|build|out|\.next|node_modules|__generated__)(?:/|$)")
-_GENERATED_HEADER = re.compile(r"@generated|Code generated|DO NOT EDIT")
-_DOCS_PATH = re.compile(r"(?i)(?:^|/)(?:docs?|examples?|samples?)/|\.md$")
+# Folders are anchored at the repository root: `app/docs/`, `com/example/` and `app/build/` are source.
+_GENERATED_PATH = re.compile(
+    r"^(?:dist|build|out)/|(?:^|/)(?:\.next|node_modules|__generated__)(?:/|$)"
+)
+# The marker must sit in a comment line, not in a string of ordinary code.
+_GENERATED_HEADER = re.compile(
+    r"^[ \t]*(?:#|//|/\*|\*|--)[^\n]{0,200}(?:@generated|Code generated|DO NOT EDIT)", re.M
+)
+_DOCS_PATH = re.compile(r"(?i)^(?:docs?|examples?|samples?)/|\.md$")
+_CREDENTIAL_CWES = frozenset({256, 259, 312, 321, 798})
 _HIGH = ("critical", "high")
 _WEAK = ("potential", "needs_review")
 _LOW_SEV = ("low", "informational")
@@ -80,12 +87,20 @@ def _suppression(f: EngineFinding, files: dict[str, str]) -> tuple[str, str] | N
     return None
 
 
+def _is_secret(f: EngineFinding) -> bool:
+    """A secret finding, even when another engine won the merge or the engine is not a secret one."""
+    if is_secret_finding(f):
+        return True
+    merged = set(f.extra.get("merged_engines", "").split(","))
+    return bool(merged & SECRET_ENGINES) or bool(_CREDENTIAL_CWES & set(f.cwe))
+
+
 def _protection(f: EngineFinding, secret: bool) -> str | None:
     if secret:
         return "TRI-P1"
     if f.extra.get("reachability") == "confirmed_reachable":
         return "TRI-P2"
-    if f.severity == "critical" and f.confidence == "confirmed":
+    if f.severity == "critical" and f.confidence in ("confirmed", "probable"):
         return "TRI-P3"
     return None
 
@@ -131,31 +146,29 @@ def apply(
     tally = dict.fromkeys(VERDICTS, 0)
     ordered = sorted(findings, key=lambda f: (f.path, f.line, f.rule_id, f.fingerprint))
     for f in ordered:
-        secret = is_secret_finding(f)
+        secret = _is_secret(f)
         protected = _protection(f, secret)
         rules: list[str] = [protected] if protected else []
-        kept_by_operator = False
-        if protected is None:
+        kept_by_operator = keep is not None and keep(f)
+        if kept_by_operator:
+            rules.append("TRI-K1")
+        if protected is None and not kept_by_operator:
             hit = _suppression(f, files)
             if hit is not None:
-                if keep is not None and keep(f):
-                    kept_by_operator = True
-                    rules.append("TRI-K1")
-                else:
-                    rid, why = hit
-                    res.suppressed.append(
-                        Suppressed(
-                            f.rule_id,
-                            f.path,
-                            f.line,
-                            f"triage {rid}: {why}",
-                            source="triage",
-                            rule=rid,
-                            fingerprint=f.fingerprint,
-                        )
+                rid, why = hit
+                res.suppressed.append(
+                    Suppressed(
+                        f.rule_id,
+                        f.path,
+                        f.line,
+                        f"triage {rid}: {why}",
+                        source="triage",
+                        rule=rid,
+                        fingerprint=f.fingerprint,
                     )
-                    by_rule[rid] = by_rule.get(rid, 0) + 1
-                    continue
+                )
+                by_rule[rid] = by_rule.get(rid, 0) + 1
+                continue
         verdict, ranked = _rank(f, secret)
         if kept_by_operator and verdict == "low_priority":
             verdict = "review"  # an operator asked for it to stay: at least review

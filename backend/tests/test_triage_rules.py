@@ -86,7 +86,7 @@ def test_generated_code_is_hidden_by_tri_03() -> None:
 
 
 def test_docs_and_examples_are_hidden_by_tri_04() -> None:
-    for p in ("docs/a.py", "examples/b.js", "pkg/samples/c.py", "README.md"):
+    for p in ("docs/a.py", "examples/b.js", "samples/c.py", "README.md"):
         assert "TRI-04" in (hidden(mk(p)) or ""), p
 
 

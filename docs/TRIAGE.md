@@ -26,11 +26,11 @@ decided it. The scan summary has `triage` counts (`act_now`, `review`, `low_prio
 |---|---|---|
 | `TRI-01` | hide | finding in a test or fixture path (not for secrets) |
 | `TRI-02` | hide | vulnerable dependency whose use state is `not_imported_in_scope` |
-| `TRI-03` | hide | generated code or build output: `dist/`, `build/`, `out/`, `.next/`, `node_modules/`, `__generated__/`, or a header with `@generated`, `Code generated` or `DO NOT EDIT` in the first 2,000 characters |
-| `TRI-04` | hide | documentation or example source: `docs/`, `examples/`, `samples/`, `*.md` (not for secrets) |
-| `TRI-P1` | protect | any secret finding (engines `secrets`, `git_history`, `sensitive_data`, rule `CG-CRYPTO-010`) |
+| `TRI-03` | hide | generated code or build output: root-level `dist/`, `build/`, `out/`, or `.next/`, `node_modules/`, `__generated__/` anywhere, or a comment line with `@generated`, `Code generated` or `DO NOT EDIT` in the first 2,000 characters |
+| `TRI-04` | hide | documentation or example source: root-level `docs/`, `examples/`, `samples/`, and `*.md` (not for secrets). Nested folders such as `app/docs/` or Java's `com/example/` are source and are not hidden |
+| `TRI-P1` | protect | any secret finding: engines `secrets`, `git_history`, `sensitive_data`, rule `CG-CRYPTO-010`, a finding merged with one of those engines, or a credential CWE (256, 259, 312, 321, 798) |
 | `TRI-P2` | protect | reachability `confirmed_reachable` |
-| `TRI-P3` | protect | severity critical with confirmed confidence |
+| `TRI-P3` | protect | severity critical with confirmed or probable confidence |
 | `TRI-K1` | protect | kept by a `triage_keep` entry |
 | `TRI-R1` | act_now | high or critical, confirmed or probable, reached from a route |
 | `TRI-R2` | act_now | same severity and confidence, taint trace of 3 or more steps |
@@ -56,7 +56,7 @@ A fingerprint needs at least 12 hex characters; a rule needs specific paths (no 
 ## What hidden means
 
 Hidden findings are not deleted. They are in the scan summary's `suppressed` list and on the result page under
-"Hidden or suppressed". They do not count towards the CI `fail_on` gate, diffs or baselines. Getting one back
+"Hidden or suppressed". They do not count towards the CI `fail_on` gate, diffs or baselines; the CI summary says how many were hidden (`--no-triage` turns triage off), and the scan comparison reports them as `hidden_by_triage`, not as fixed. Getting one back
 in full means scanning again with `triage: false`.
 
 ## Limits
@@ -64,4 +64,5 @@ in full means scanning again with `triage: false`.
 - Ranks come from rules over signals the scan already has. They are not an exploit-likelihood estimate.
 - Without the intelligence pass there is no reachability: `TRI-R1`, `TRI-L4` and `TRI-P2` do not apply, and the scan says so.
 - A path rule can hide a real finding in a folder that is named like a test or an example. Secrets and routed findings are exempt; use `triage_keep` for the rest.
+- A `triage_keep` entry also lifts a visible `low_priority` finding to `review`.
 - Findings imported from other tools are not triaged here (the workbench risk score still applies to them).
