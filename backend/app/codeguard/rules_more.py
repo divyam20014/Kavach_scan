@@ -85,7 +85,7 @@ MORE_RULES: tuple[Rule, ...] = (
          "A secret key committed to the repository lets anyone forge sessions or signed tokens.",
          "configuration", "high", "probable", ("python",), "regex", (798, 321), _A02,
          "Load the key from the environment or a secret manager and rotate the committed one.",
-         (_fx("settings.py", "SECRET_KEY = 'k3y-that-is-committed-to-git-1234'\n", True),
+         (_fx("settings.py", "SECRET_KEY = 'k3y-that-is-committed-to-git-1234'\n", True),  # kavach:allow
           _fx("app.py", "app.config['SECRET_KEY'] = 'super-secret-value-here'\n", True),
           _fx("settings.py", "SECRET_KEY = os.environ['SECRET_KEY']\n", False),
           _fx("settings.py", "SECRET_KEY = 'changeme'  # replaced in deployment\n", False)),
@@ -95,10 +95,10 @@ MORE_RULES: tuple[Rule, ...] = (
          "A URL of the form scheme://user:password@host with a literal password puts the credential in source control.",
          "authentication", "high", "probable", _ALL + ("config",), "regex", (798, 259), _A07,
          "Keep credentials out of the URL: read them from the environment or a secret manager.",
-         (_fx("a.py", "DB = 'postgresql://app:Sup3rS3cret@db.internal:5432/app'\n", True),
-          _fx("a.js", "mongoose.connect('mongodb://admin:hunter22@10.0.0.5/app');\n", True),
+         (_fx("a.py", "DB = 'postgresql://app:Sup3rS3cret@db.internal:5432/app'\n", True),  # kavach:allow
+          _fx("a.js", "mongoose.connect('mongodb://admin:hunter22@10.0.0.5/app');\n", True),  # kavach:allow
           _fx("a.py", "DB = os.environ['DATABASE_URL']\n", False),
-          _fx("a.py", "DB = f'postgresql://{user}:{password}@{host}/app'\n", False),
+          _fx("a.py", "DB = f'postgresql://{user}:{password}@{host}/app'\n", False),  # kavach:allow
           _fx("a.py", "DB = 'postgresql://user:password@localhost/app'  # example\n", False)),
          pattern=r"\b(mongodb(\+srv)?|postgres(ql)?|mysql|mariadb|redis|rediss|amqps?|mssql)://[^:/\s'\"{}$<]+:[^@\s'\"{}$<]{4,}@",
          unless=r"(?i)user:pass(word)?@|example|<password>|your[-_]?password|\*\*\*"),

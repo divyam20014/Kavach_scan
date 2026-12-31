@@ -117,7 +117,7 @@ def _validate_credential_alias(value: str) -> str:
         return value
     if not _CREDENTIAL_ALIAS_RE.fullmatch(value):
         raise ValueError(
-            "credential must be a reference, not a raw secret: 'env:NAME' or 'keychain:NAME'"
+            "credential must be a reference, not a raw secret: 'env:NAME' or 'keychain:NAME'"  # kavach:allow
         )
     return value
 

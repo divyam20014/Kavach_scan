@@ -33,7 +33,7 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
             r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)",
             re.DOTALL,
         ),
-        "-----BEGIN PRIVATE KEY-----" + REDACTED,
+        "-----BEGIN PRIVATE KEY-----" + REDACTED,  # kavach:allow
     ),
     # Credential-bearing headers anywhere in a line (raw HTTP text or log prose):
     # everything after the header name up to the end of the line is dropped.
