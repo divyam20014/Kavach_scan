@@ -26,8 +26,8 @@ MAX_FILE_BYTES = 1024 * 1024
 MAX_RULES = 2000
 FIXTURE_SECONDS = 1.0
 
-SEVERITIES = ("critical", "high", "medium", "low", "info")
-CONFIDENCES = ("certain", "probable", "potential")
+SEVERITIES = ("critical", "high", "medium", "low", "informational")
+CONFIDENCES = ("probable", "potential")  # never "confirmed": static analysis only
 RULE_LANGUAGES = ("python", "javascript", "typescript")
 #: a rule for a language also runs on files of the languages that extend it
 APPLIES_TO = {
@@ -138,9 +138,13 @@ class Rule:
         return any(language in APPLIES_TO[lang] for lang in self.languages)
 
     def applies_to_path(self, path: str) -> bool:
-        if self.paths_include and not any(fnmatch.fnmatch(path, g) for g in self.paths_include):
+        def hit(globs: tuple[str, ...]) -> bool:
+            # `**/dir/**` should also match a path that starts with `dir/`
+            return any(fnmatch.fnmatch(path, g) or fnmatch.fnmatch("/" + path, g) for g in globs)
+
+        if self.paths_include and not hit(self.paths_include):
             return False
-        return not any(fnmatch.fnmatch(path, g) for g in self.paths_exclude)
+        return not hit(self.paths_exclude)
 
 
 # ---- loading ----------------------------------------------------------------------------

@@ -41,13 +41,15 @@ from app.codeguard.intel.symbols import clear_shared_symbols
 from app.codeguard.inventory import Inventory, build_inventory
 from app.codeguard.model import Endpoint, EngineFinding, EngineStatus, SourceFile
 from app.codeguard.rules import CATALOG_VERSION, RULES, Rule, run_rules
+from app.ruleengine import engine as ruleengine
 from app.secretscan.ignore import IgnoreSet
 from app.secretscan.mask import mask_secrets
 
 log = logging.getLogger("app.codeguard")
 
 ALL_ENGINES = ("injection", "sast", "authentication", "authorization", "api_security", "secrets",
-               "configuration", "dependencies", "git_history", "sensitive_data", "iac", "container", "contract", "business_logic")
+               "configuration", "dependencies", "git_history", "sensitive_data", "iac", "container", "contract", "business_logic",
+               "rules")
 DEFAULT_ENGINES = ALL_ENGINES
 
 ENGINE_DESCRIPTIONS = {
@@ -64,6 +66,7 @@ ENGINE_DESCRIPTIONS = {
     "container": "Dockerfile and Compose definitions read structurally: final-stage user, secrets in ENV/ARG/RUN, credential files copied, build context, end-of-life bases, host namespaces, capabilities, sensitive mounts (no image is built or scanned)",
     "contract": "OpenAPI/Swagger documents read on their own (unauthenticated operations, weak schemes, cleartext servers, privileged or sensitive properties) and compared with the routes found in code (undocumented routes, stale operations, authentication mismatches)",
     "business_logic": "Business-logic leads per function: prices and totals taken from the request, quantities and amounts with no minimum check, balance/stock checked then updated without a lock, workflow status set from the request, payments marked paid without provider verification, coupons without single-use tracking, abuse-prone flows without rate limiting, money in floating point",
+    "rules": "Pattern rules written as code (metavariables, ellipsis, inside/not, taint sources and sinks) matched on tree-sitter syntax trees for Python, JavaScript and TypeScript; rule packs are data with their own fixtures",
     "sensitive_data": "Sensitive-data flow analysis: passwords, tokens, card/identity/financial/personal data and keys traced to logs, responses, storage and outbound calls (configurable classification policy)",
 }
 RULE_ENGINE = {"cryptography": "sast", "injection": "sast", "deserialization": "sast", "xss": "sast",
@@ -219,6 +222,13 @@ def _run_secrets(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     return found
 
 
+def _run_rules(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
+    res = ruleengine.analyze(ctx.all_files(), None, ctx.checkpoint)
+    st.files_analyzed = res.files_analyzed
+    st.warnings.extend(res.warnings[:10])
+    return res.findings
+
+
 def _run_sensitive(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     endpoints, _ = ctx.api_result()
     res = dataflow.analyze(ctx.inv.files, endpoints, ctx.policy, ctx.checkpoint)
@@ -355,6 +365,7 @@ RUNNERS: dict[str, Callable[[_Ctx, EngineStatus], list[EngineFinding]]] = {
     "container": _run_container,
     "contract": _run_contract,
     "business_logic": _run_logic,
+    "rules": _run_rules,
 }
 
 
