@@ -1,5 +1,7 @@
 # CodeGuard in CI/CD (`python -m app codeguard-ci`)
 
+> Since Phase 7 the shorter `kavach scan` command (see `docs/CLI.md`) runs this same gate, reads a `.kavach.json`, and can scan dependencies from an offline advisory snapshot (`--advisory-data-dir`).
+
 A headless run of the CodeGuard engines for pipelines and pull requests. It needs no server, no data directory and no
 network access, reads no tokens, and does **not** call GitHub, GitLab or any other Git host. It scans a checkout,
 optionally compares the result with a baseline file, and produces:
@@ -83,7 +85,7 @@ code fails the job. Posting the Markdown as a merge-request note needs a token a
   metadata. The commit and branch recorded come from `--commit/--branch` or well-known CI variables (GitHub, GitLab,
   Azure DevOps, Jenkins) after format validation, and are labels only.
 * No changed-files scoping: the whole checkout is scanned (cross-file analysis needs it) and the baseline decides what is new.
-* The `dependencies` engine needs the advisory catalog imported into the workbench, so it is skipped in CI.
+* The `dependencies` engine needs an advisory snapshot: it is skipped here, and `kavach scan --advisory-data-dir` runs it.
 * Custom rules saved in the workbench and the project's disabled-rule list are not applied; CI uses the built-in rule set.
 * Scan time is that of the engines (about two minutes measured on this backend's `app` directory with `app/scanners` excluded); there is no incremental mode.
 * SARIF omits code snippets by design; `baselineState` is `new` or `unchanged`, fixed findings are not emitted as `absent`.

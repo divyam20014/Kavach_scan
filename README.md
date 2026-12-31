@@ -39,6 +39,10 @@ Everything above this line is the original build-pack content (TBD-033) and is l
 
 **This is not a claim of comprehensive vulnerability detection or production SaaS readiness.** Read `docs/LIMITATIONS.md` before relying on anything this tool reports.
 
+**Command-line scanner.** After `poetry install`, `poetry run kavach init` writes a starter `.kavach.json`, 
+`poetry run kavach scan <path>` runs the CodeGuard gate (add `--advisory-data-dir <data dir>` for dependency scanning, 
+`--staged` for a pre-commit hook), and `kavach rules` / `kavach doctor` list rules and check the install. See `docs/CLI.md`.
+
 ```bash
 # Backend
 cd backend

@@ -75,3 +75,7 @@ Merged findings keep one rule id and name the others in `also_reported_as`; two 
 ## 9. Triage (Phase 6)
 
 Triage is rule-based: it ranks by severity, confidence, reachability, taint trace length and dependency use. It is not an exploit-likelihood estimate and uses no exploit-in-the-wild data. Path rules hide findings in folders named like tests, docs, examples or build output; secrets and findings reached from a route are never hidden. Hidden findings are listed, not deleted, and need a rescan with triage off to be restored in full. Findings imported from other tools are not triaged by this stage.
+
+## 10. The `kavach` command (Phase 7)
+
+Changed-file scans (`--staged`, `--changed-since`) analyse the whole repository and then limit the findings, so they are not faster than a full scan. The package still installs the web server dependencies (FastAPI, uvicorn) because the command shares the project. The offline bundle must be built from a wheelhouse that matches the target Python version and platform, and it is not signed. The CI and pre-commit templates were written, not run in a real pipeline. There is no IDE integration and no package-index publishing.

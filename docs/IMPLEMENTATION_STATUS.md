@@ -694,3 +694,7 @@ Implemented: cross-engine merge of duplicate findings (`correlate.merge_engines`
 ## Roadmap Phase 6: deterministic triage (2026-12-31)
 
 Implemented: `codeguard/triage.py` (verdict and rule ids on every finding, certain noise moved to the suppressed list, severity unchanged), `triage_keep` in `.codeguard-suppressions.json`, the `triage` scan parameter, triage counts in the scan summary, and the "Hidden or suppressed" list on the CodeGuard result page. Gates (`tests/test_phase6_gates.py`): no planted real finding is hidden, at least 90% of planted noise is hidden, `act_now` precision and recall at least 0.9, identical verdicts for shuffled input, triage off reproduces the earlier result, no network. Details: `docs/TRIAGE.md`.
+
+## Roadmap Phase 7: adoption kit (2027-01-01)
+
+Implemented: the `kavach` console script (`app/kavach_cli.py`: `scan`, `init`, `rules`, `doctor`), the `.kavach.json` config (`app/kavach/config.py`), changed-file discovery for hooks (`app/kavach/changed.py`), CI and pre-commit templates (`app/kavach/templates.py`), `ci.run(advisories=, only_paths=)`, and `scripts/build_offline_bundle.py` (offline install bundle with an offline dependency check). Gates (`tests/test_phase7_gates.py`): the command agrees with `codeguard-ci` on the seeded repos, dependency findings come from a snapshot, no command uses the network. Details: `docs/CLI.md`.
