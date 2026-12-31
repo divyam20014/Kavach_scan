@@ -98,3 +98,37 @@ public class C {
 }
 """
     assert scan("src/Client.java", text) == []
+
+
+# --- Phase 3 / Task 1: close the seeded-benchmark gaps -------------------------------------------------
+
+def test_inventory_reads_key_and_certificate_files(tmp_path) -> None:
+    from app.codeguard.inventory import build_inventory
+
+    (tmp_path / "keys").mkdir()
+    (tmp_path / "keys" / "deploy.pem").write_text("-----BEGIN RSA PRIVATE KEY-----\nMIIB\n", encoding="utf-8")
+    (tmp_path / "keys" / "server.key").write_text("-----BEGIN PRIVATE KEY-----\nMIIB\n", encoding="utf-8")
+    (tmp_path / "keys" / "ca.crt").write_text("-----BEGIN CERTIFICATE-----\nMIIB\n", encoding="utf-8")
+    inv = build_inventory(tmp_path)
+    paths = {f.path for f in inv.config_files}
+    assert {"keys/deploy.pem", "keys/server.key", "keys/ca.crt"} <= paths
+    findings = analyze(inv.config_files)[0]
+    assert {f.path for f in findings} == {"keys/deploy.pem", "keys/server.key"}
+
+
+def test_unquoted_random_password_in_a_dotenv_file() -> None:
+    findings = scan("settings/db.env", "DB_PASSWORD=Xy7!qL2#mN9^pR4*aB\n")
+    assert [f.rule_id for f in findings] == ["CG-SEC-014"]
+    assert findings[0].confidence == "probable"
+
+
+def test_unquoted_password_placeholders_and_code_are_not_findings() -> None:
+    for text in ("DB_PASSWORD=changeme\n", "DB_PASSWORD=${DB_PASSWORD}\n", "PASSWORD=\n", "password: secret\n"):
+        assert scan("settings/db.env", text) == [], text
+    # unquoted form applies only to configuration files, never to code
+    assert scan("app/views.py", "password = request.form_value\n") == []
+
+
+def test_repeated_character_fills_are_placeholders() -> None:
+    for value in ("AKIA" + "X" * 16, "AKIA" + "0" * 16):
+        assert scan("aws/.env", f"AWS_ACCESS_KEY_ID={value}\n") == [], value

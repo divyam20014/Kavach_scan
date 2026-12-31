@@ -27,10 +27,13 @@ class SecretPattern:
     confidence: str
     group: int = 0
     min_entropy: float = 0.0
+    #: when set, the pattern runs only on paths this matches (unquoted assignments are config-file syntax)
+    path_rx: re.Pattern[str] | None = None
 
 
-def _p(i: str, kind: str, rx: str, sev: str = "high", conf: str = "probable", group: int = 0, ent: float = 0.0) -> SecretPattern:
-    return SecretPattern(i, kind, re.compile(rx), sev, conf, group, ent)
+def _p(i: str, kind: str, rx: str, sev: str = "high", conf: str = "probable", group: int = 0, ent: float = 0.0,
+       path: str | None = None) -> SecretPattern:
+    return SecretPattern(i, kind, re.compile(rx), sev, conf, group, ent, re.compile(path) if path else None)
 
 
 PATTERNS: tuple[SecretPattern, ...] = (
@@ -51,6 +54,10 @@ PATTERNS: tuple[SecretPattern, ...] = (
        r"(?i)\b(?:jwt|token|signing|secret)[_-]?(?:secret|key)?\w*\s*[:=]\s*['\"]([^'\"\s]{8,})['\"]", "high", "potential", 1, 2.8),
     _p("CG-SEC-014", "Hardcoded password",
        r"(?i)\b(?:password|passwd|pwd|db_pass(?:word)?)\w*\s*[:=]\s*['\"]([^'\"\s]{4,})['\"]", "medium", "potential", 1, 1.8),
+    # `KEY=value` with no quotes: dotenv / properties / ini / yaml / toml syntax, config files only
+    _p("CG-SEC-014", "Hardcoded password",
+       r"(?i)^\s*(?:export\s+)?[\w.-]*(?:password|passwd|pwd)\w*\s*[:=]\s*([^\s'\"]{6,})(?:\s+#.*)?\s*$", "medium", "potential", 1, 3.0,
+       path=r"(?i)(?:^|/)\.env[\w.-]*$|\.(?:env|properties|ini|conf|cfg|ya?ml|toml|tf)$"),
     _p("CG-SEC-015", "Hardcoded API key / token / client secret",
        r"(?i)\b(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?key|encryption[_-]?key)\w*\s*[:=]\s*['\"]([^'\"\s]{12,})['\"]",
        "high", "potential", 1, 3.0),
@@ -99,6 +106,17 @@ def shannon(s: str) -> float:
     return -sum((c / n) * math.log2(c / n) for c in (s.count(ch) for ch in set(s)))
 
 
+def is_fill(value: str) -> bool:
+    """A value dominated by one repeated character (`AKIAXXXXXXXXXXXXXXXX`, `sk_live_0000000000000000`)."""
+    run = best = 0
+    prev = ""
+    for ch in value:
+        run = run + 1 if ch == prev else 1
+        prev = ch
+        best = max(best, run)
+    return best >= 8 and best * 2 >= len(value)
+
+
 def fingerprint(value: str) -> str:
     return hashlib.sha256(FP_SALT + value.encode("utf-8", errors="replace")).hexdigest()[:16]
 
@@ -111,7 +129,7 @@ def _mask_line(line: str, value: str) -> str:
 def classify(value: str, pat: SecretPattern, path: str, line: str) -> tuple[str, str] | None:
     """Return (severity, confidence) or None when the match is judged not to be a real secret."""
     v = value.strip()
-    if PLACEHOLDER.fullmatch(v):
+    if PLACEHOLDER.fullmatch(v) or is_fill(v):
         return None
     if pat.min_entropy and shannon(v) < pat.min_entropy:
         return None
@@ -135,6 +153,8 @@ def scan_text(sf: SourceFile) -> list[tuple[SecretPattern, int, str, str, str, s
             continue
         # a commented-out credential is still a leak; only skip pure documentation comments with placeholders
         for pat in PATTERNS:
+            if pat.path_rx is not None and not pat.path_rx.search(sf.path):
+                continue
             for m in pat.rx.finditer(line):
                 value = m.group(pat.group) if pat.group else m.group(0)
                 res = classify(value, pat, sf.path, line)

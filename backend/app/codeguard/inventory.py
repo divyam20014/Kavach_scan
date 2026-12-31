@@ -47,7 +47,8 @@ CONFIG_NAMES = {
     "nginx.conf", ".env", "web.config", "appsettings.json", "application.properties",
     "application.yml", "application.yaml", "settings.py", "php.ini", ".htaccess", "androidmanifest.xml",
 }
-CONFIG_EXT = {".yml", ".yaml", ".conf", ".properties", ".env", ".ini", ".tf", ".json", ".toml", ".plist"}
+CONFIG_EXT = {".yml", ".yaml", ".conf", ".properties", ".env", ".ini", ".tf", ".json", ".toml", ".plist",
+              ".pem", ".key", ".crt", ".cer"}  # key and certificate files are read for the secrets engine
 MANIFESTS = {
     "requirements.txt", "pyproject.toml", "pipfile.lock", "pipfile", "package.json",
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "pom.xml", "build.gradle",
