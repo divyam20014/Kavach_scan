@@ -1,7 +1,8 @@
 """`.kavach.json`: the repository's defaults for `kavach scan`.
 
 Read with `json.loads` only. Unknown keys, wrong types, an oversize file and a relative path
-that leaves the scan root (symlinks included) are errors, so a typo cannot silently change what a gate does."""
+that leaves the scan root (symlinks included) are errors, so a typo cannot silently change
+what a gate does."""
 
 from __future__ import annotations
 
