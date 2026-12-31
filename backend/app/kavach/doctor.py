@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 from app import __version__
 from app.codeguard.rules import CATALOG_VERSION
+from app.integrations.process import find_executable
 from app.kavach import config
 
 STALE_AFTER_DAYS = 30
@@ -35,7 +35,7 @@ def run(root: Path, advisory_dir: Path | None) -> tuple[int, list[str]]:
             lines.append(f"ok: grammar {name}")
     lines.append(
         "ok: git found"
-        if shutil.which("git")
+        if find_executable(["git"])
         else "note: git not found (--staged and --changed-since need it)"
     )
     if advisory_dir is not None:

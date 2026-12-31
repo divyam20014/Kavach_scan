@@ -16,7 +16,7 @@ from app import __version__
 from app.codeguard import ci, engine
 from app.codeguard.rules import CATALOG_VERSION
 from app.kavach import changed, config
-from app.storage.atomic import write_bytes_to_external_path
+from app.storage.atomic import ensure_dir, write_bytes_to_external_path
 
 DEPENDENCY_HINT = "pass --advisory-data-dir to scan dependencies"
 SEVERITIES = ("critical", "high", "medium", "low", "informational")
@@ -253,9 +253,8 @@ def init(args: argparse.Namespace) -> int:
         return _err(f"{clash[0]} already exists; nothing written (use --force to overwrite)")
     try:
         for path, text in plan:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("w" if args.force else "x", encoding="utf-8", newline="\n") as fh:
-                fh.write(text)
+            ensure_dir(path.parent, parents=True)
+            write_bytes_to_external_path(path, text.encode("utf-8"))
             print(f"wrote {path}")
     except OSError as exc:
         return _err(
