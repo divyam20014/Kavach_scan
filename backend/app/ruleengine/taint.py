@@ -32,6 +32,7 @@ CONTAINERS = frozenset(
     }
 )  # fmt: skip
 HANDLERS = frozenset({"except_clause", "except_group_clause", "catch_clause"})
+CLASS_TYPES = frozenset({"class_definition", "class_declaration", "class"})
 LOOPS = frozenset({"for_statement", "while_statement", "for_in_statement", "do_statement"})
 BRANCHES = frozenset({"if_statement", "switch_statement", "match_statement"})
 PATTERN_TYPES = frozenset(
@@ -52,6 +53,7 @@ CALLS = frozenset({"call", "call_expression", "new_expression"})
 MAX_STEPS = 10
 MAX_NEST = 200
 SNIPPET_CAP = 4000
+
 
 class NestTooDeep(BudgetExceeded):
     """Code nested deeper than MAX_NEST levels; a summary pass skips just that function."""
@@ -83,8 +85,16 @@ def _union(*envs: Env) -> Env:
 
 class _Flow:
     def __init__(
-        self, source: bytes, budget: Budget, src_ranges: dict, san: set, sinks: list[Match]
+        self,
+        source: bytes,
+        budget: Budget,
+        src_ranges: dict,
+        san: set,
+        sinks: list[Match],
+        summaries: dict[str, Any] | None = None,
     ) -> None:
+        self.summaries = summaries
+        self.reported_calls: set[int] = set()
         self.source, self.budget = source, budget
         self.src, self.san = src_ranges, san
         self.sinks = sorted(sinks, key=lambda m: m.start_byte)
@@ -111,6 +121,13 @@ class _Flow:
             t = n.type
             if t in FUNC_TYPES:
                 continue
+            if self.summaries and t in CALLS:
+                callee = self._callee(n)
+                if callee is not None:
+                    hit = self._call_value(n, callee, env)
+                    if hit is not None:
+                        return hit
+                    continue  # a resolved call yields only what its summary says
             if t in NAME_TYPES:
                 hit = env.get(n.text.decode("utf-8", "replace"))
                 if hit is not None:
@@ -129,8 +146,106 @@ class _Flow:
             stack.extend(n.named_children)
         return None
 
+    # -- calls to summarised functions ---------------------------------------------------
+    def _callee(self, call: Any) -> Any:
+        fn = call.child_by_field_name("function")
+        if fn is None or self.summaries is None:
+            return None
+        if fn.type == "identifier":
+            return self.summaries.get(fn.text.decode("utf-8", "replace"))
+        if fn.type in ("attribute", "member_expression"):
+            obj = fn.child_by_field_name("object")
+            attr = fn.child_by_field_name("attribute") or fn.child_by_field_name("property")
+            if obj is None or attr is None or obj.text not in (b"self", b"cls", b"this"):
+                return None
+            p = call.parent
+            while p is not None and p.type not in CLASS_TYPES:
+                p = p.parent
+            name = p.child_by_field_name("name") if p is not None else None
+            if name is not None:
+                key = (
+                    f"{name.text.decode('utf-8', 'replace')}.{attr.text.decode('utf-8', 'replace')}"
+                )
+                return self.summaries.get(key)
+        return None
+
+    @staticmethod
+    def _arguments(call: Any, params: tuple[str, ...]) -> list[tuple[int, Any]]:
+        """(parameter index, argument expression) pairs; starred arguments are not mapped."""
+        args = call.child_by_field_name("arguments")
+        if args is None:
+            return []
+        first_star = next((i for i, p in enumerate(params) if p.startswith("*")), len(params))
+        out: list[tuple[int, Any]] = []
+        pos, spread = 0, False
+        for c in args.named_children:
+            if c.type == "comment":
+                continue
+            if c.type in ("list_splat", "dictionary_splat", "spread_element"):
+                spread = True
+                continue
+            if c.type == "keyword_argument":
+                name, value = c.child_by_field_name("name"), c.child_by_field_name("value")
+                if name is not None and value is not None:
+                    key = name.text.decode("utf-8", "replace")
+                    if key in params and not key.startswith("*"):
+                        out.append((params.index(key), value))
+                continue
+            if not spread and pos < first_star:
+                out.append((pos, c))
+            pos += 1
+        return out
+
+    def _call_value(self, call: Any, callee: Any, env: Env) -> Origin | None:
+        name = _snippet(call.child_by_field_name("function") or call, 80)
+        if callee.returns_source is not None:
+            step = (call.start_point[0] + 1, "call", f"{name}() returns a value from a source")
+            return (*callee.returns_source, step)
+        for i, expr in self._arguments(call, callee.params):
+            if i in callee.returns_params:
+                hit = self.tainted(expr, env)
+                if hit is not None:
+                    step = (
+                        call.start_point[0] + 1,
+                        "call",
+                        f"{name}() returns its argument's value",
+                    )
+                    return (*hit, step)
+        return None
+
+    def _check_calls(self, node: Any, env: Env) -> None:
+        stack = [node]
+        while stack:
+            n = stack.pop()
+            self.budget.tick()
+            if n.type in FUNC_TYPES and n is not node:
+                continue
+            if n.type in CALLS and n.id not in self.reported_calls:
+                callee = self._callee(n)
+                if callee is not None and callee.param_sinks:
+                    for i, expr in self._arguments(n, callee.params):
+                        trace = callee.param_sinks.get(i)
+                        hit = self.tainted(expr, env) if trace else None
+                        if hit is None:
+                            continue
+                        self.reported_calls.add(n.id)
+                        name = _snippet(n.child_by_field_name("function") or n, 80)
+                        line = n.start_point[0] + 1
+                        steps = [
+                            *hit,
+                            (line, "call", f"passes a tainted value to {name}"),
+                            *trace[1:],
+                        ]
+                        self.out.append(
+                            Match(line, n.end_point[0] + 1, n.start_byte, n.end_byte, {}, n, steps)
+                        )
+                        break
+            stack.extend(n.named_children)
+
     # -- sinks -----------------------------------------------------------------------------
     def check(self, node: Any, env: Env, scope: int) -> None:
+        if self.summaries:
+            self._check_calls(node, env)
         i = bisect_left(self.starts, node.start_byte)
         while i < len(self.sinks) and self.sinks[i].start_byte < node.end_byte:
             m = self.sinks[i]
@@ -354,22 +469,41 @@ def _enclosing_function(node: Any) -> Any:
     return p
 
 
-def run(spec: TaintSpec, language: str, tree: Any, source: bytes, budget: Budget) -> list[Match]:
-    """Taint flows in one parsed file: one match per tainted sink, with the flow as `trace`."""
+def run(
+    spec: TaintSpec,
+    language: str,
+    tree: Any,
+    source: bytes,
+    budget: Budget,
+    summaries: dict[str, Any] | None = None,
+) -> list[Match]:
+    """Taint flows in one parsed file: one match per tainted sink, with the flow as `trace`.
+
+    `summaries` maps a callee name (`f`, or `Class.method` for `self.method(...)`) to its
+    summary; a call to one of those carries taint as the summary says. `None` keeps the analysis
+    strictly within each function body."""
     from app.ruleengine.rules import eval_query
 
     def collect(queries: tuple[Any, ...]) -> list[Match]:
         return [m for q in queries for m in eval_query(q, language, tree, source, budget)]
 
     sinks = collect(spec.sinks)
-    if not sinks:
+    if not sinks and not (summaries and any(s.param_sinks for s in summaries.values())):
         return []
     srcs: dict[tuple[int, int], Origin] = {}
     for m in collect(spec.sources):
         srcs.setdefault((m.start_byte, m.end_byte), ((m.start_line, "source", _snippet(m.node)),))
     san = {(m.start_byte, m.end_byte) for m in collect(spec.sanitizers)}
-    flow = _Flow(source, budget, srcs, san, sinks)
+    flow = _Flow(source, budget, srcs, san, sinks, summaries)
     scopes: dict[int, Any] = {}
+    if summaries:  # a call to a summarised sink can sit in any function
+        stack = [tree.root_node]
+        while stack:
+            n = stack.pop()
+            budget.tick()
+            if n.type in FUNC_TYPES:
+                scopes[n.id] = n
+            stack.extend(n.named_children)
     for m in flow.sinks:
         s = _enclosing_function(m.node)
         flow.scope_of[id(m)] = -1 if s is None else s.id

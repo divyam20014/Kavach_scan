@@ -23,6 +23,7 @@ from app.ruleengine.taint import (
 )
 
 MAX_PARAMS = 12
+MAX_CALL_DEPTH = 4
 CLASS_TYPES = frozenset({"class_definition", "class_declaration", "class"})
 SELF_NAMES = frozenset({"self", "cls"})
 Trace = tuple[tuple[int, str, str], ...]
@@ -136,12 +137,13 @@ class _Ctx:
     source: bytes
     budget: Budget
     san: set[tuple[int, int]]
+    summaries: dict[str, Summary] | None = None
 
 
 def _analyse(
     ctx: _Ctx, fn: Any, body: Any, sinks: list[Match], seed: dict[str, Any], sources: dict[Any, Any]
 ) -> _Flow:
-    flow = _Flow(ctx.source, ctx.budget, sources, ctx.san, sinks)
+    flow = _Flow(ctx.source, ctx.budget, sources, ctx.san, sinks, ctx.summaries)
     for m in sinks:
         flow.scope_of[id(m)] = fn.id
     env = dict(seed)
@@ -156,7 +158,13 @@ def _analyse(
 
 
 def summarize(
-    spec: TaintSpec, language: str, tree: Any, source: bytes, budget: Budget, path: str
+    spec: TaintSpec,
+    language: str,
+    tree: Any,
+    source: bytes,
+    budget: Budget,
+    path: str,
+    summaries: dict[str, Summary] | None = None,
 ) -> list[Summary]:
     from app.ruleengine.rules import eval_query
 
@@ -182,7 +190,7 @@ def summarize(
             funcs.append(n)
         stack.extend(reversed(n.named_children))
 
-    ctx = _Ctx(source, budget, san)
+    ctx = _Ctx(source, budget, san, summaries)
     out: list[Summary] = []
     for fn in funcs:
         qn = _qualified_name(fn)
@@ -215,3 +223,35 @@ def summarize(
             continue
         out.append(Summary(qual, path, params, param_sinks, ret_source, frozenset(ret_params)))
     return out
+
+
+def local_table(items: list[Summary]) -> dict[str, Summary]:
+    """Summaries by call name; a name defined more than once is left out (never guessed)."""
+    counts: dict[str, int] = {}
+    for s in items:
+        counts[s.qual] = counts.get(s.qual, 0) + 1
+    return {s.qual: s for s in items if counts[s.qual] == 1}
+
+
+def summarize_file(
+    spec: TaintSpec,
+    language: str,
+    tree: Any,
+    source: bytes,
+    budget: Budget,
+    path: str,
+    rounds: int = MAX_CALL_DEPTH,
+    outer: dict[str, Summary] | None = None,
+) -> list[Summary]:
+    """Summaries that already know about calls between the file's own functions.
+
+    Round k+1 applies the round-k summaries, so a chain of N helpers needs N rounds: the limit
+    is MAX_CALL_DEPTH. It stops early once a round changes nothing (recursion settles there)."""
+    items = summarize(spec, language, tree, source, budget, path, outer)
+    for _ in range(rounds - 1):
+        table = {**(outer or {}), **local_table(items)}
+        nxt = summarize(spec, language, tree, source, budget, path, table)
+        if nxt == items:
+            break
+        items = nxt
+    return items
