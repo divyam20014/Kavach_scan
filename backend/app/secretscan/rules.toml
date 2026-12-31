@@ -8,6 +8,7 @@ id = "aws-access-key-id"
 description = "AWS access key id"
 regex = '''\b((?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA|ABIA|ACCA)[A-Z0-9]{16})\b'''
 keywords = ["akia", "asia", "agpa", "aida", "aroa", "anpa", "anva", "aipa", "abia", "acca"]
+validator = "aws-key-id-shape"
 legacy_id = "CG-SEC-001"
 reference = "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_identifiers.html#identifiers-unique-ids"
 
@@ -35,6 +36,7 @@ id = "github-pat"
 description = "GitHub personal access, OAuth, user, server or refresh token"
 regex = '''\b(gh[pousr]_[A-Za-z0-9]{36,255})\b'''
 keywords = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"]
+validator = "github-checksum"
 legacy_id = "CG-SEC-003"
 reference = "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-authentication-to-github#githubs-token-formats"
 
@@ -251,6 +253,7 @@ id = "npm-access-token"
 description = "npm access token"
 regex = '''\b(npm_[A-Za-z0-9]{36})\b'''
 keywords = ["npm_"]
+validator = "npm-checksum"
 reference = "https://docs.npmjs.com/about-access-tokens"
 
 [[rules]]
@@ -677,6 +680,7 @@ regex = '''\b(eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b''
 keywords = ["eyj"]
 severity = "medium"
 confidence = "potential"
+validator = "jwt-structure"
 legacy_id = "CG-SEC-008"
 reference = "https://www.rfc-editor.org/rfc/rfc7519"
 
