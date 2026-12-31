@@ -34,6 +34,8 @@ class Budget:
         self._deadline = time.monotonic() + self.max_seconds
 
     def tick(self) -> None:
+        if not self._deadline:
+            self.start()
         self._used += 1
         if self._used > self.max_nodes:
             raise BudgetExceeded(f"more than {self.max_nodes} nodes or steps")
@@ -49,6 +51,8 @@ class Match:
     end_byte: int
     bindings: dict[str, str]
     node: Any = field(repr=False, default=None)
+    #: (line, kind, description) steps of a taint flow; empty for a plain pattern match
+    trace: list[tuple[int, str, str]] = field(default_factory=list)
 
 
 def prepare(text: str) -> bytes:
@@ -81,7 +85,7 @@ def _name_of(node: Any, prefix: str) -> str | None:
 
 
 def _ellipsis_name(node: Any) -> str | None:
-    """"" for a bare ellipsis, a name for `$...NAME`, None when the node is not an ellipsis."""
+    """ "" for a bare ellipsis, a name for `$...NAME`, None when the node is not an ellipsis."""
     if node.type == "expression_statement" and node.named_child_count == 1:
         node = node.named_children[0]
     if node.child_count:
@@ -146,7 +150,6 @@ class _Unifier:
 
 
 def find(pattern: Pattern, tree: Any, source: bytes, budget: Budget) -> list[Match]:
-    budget.start()
     uni = _Unifier(pattern.source, source, budget)
     out: list[Match] = []
     want = pattern.root.type
