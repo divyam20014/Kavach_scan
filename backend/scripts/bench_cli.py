@@ -20,7 +20,13 @@ for _p in (str(_HERE), str(_HERE.parent)):  # `python -I` drops the script direc
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from bench.datasets import Dataset, count_kloc, load_datasets, seed_secrets_repo  # noqa: E402
+from bench.datasets import (  # noqa: E402
+    Dataset,
+    count_kloc,
+    load_datasets,
+    seed_rules_repo,
+    seed_secrets_repo,
+)
 from bench.model import Area, BenchFinding, BenchInputError  # noqa: E402
 from bench.report import render_json, render_markdown  # noqa: E402
 from bench.runners import REFERENCE_TOOLS, RunResult, run_tool  # noqa: E402
@@ -41,6 +47,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--areas", default=",".join(AREAS))
     p.add_argument("--tools", default=",".join(TOOLS))
     p.add_argument("--seed-secrets", action="store_true", help="add the generated secrets dataset")
+    p.add_argument("--seed-rules", action="store_true", help="add the generated rules dataset")
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--rules-dir", type=Path, help="local Semgrep rule files")
     p.add_argument(
@@ -74,6 +81,10 @@ def _datasets(args: argparse.Namespace, areas: list[str]) -> tuple[list[Dataset]
         dest = args.out / f"seeded-secrets-{args.seed}"
         key = seed_secrets_repo(dest, args.seed)
         found.append(Dataset("seeded-secrets", "secrets", dest, key, count_kloc(dest)))
+    if args.seed_rules:
+        dest = args.out / f"seeded-rules-{args.seed}"
+        key = seed_rules_repo(dest, args.seed)
+        found.append(Dataset("seeded-rules", "sast", dest, key, count_kloc(dest)))
     return [d for d in found if d.area in areas], skipped
 
 
@@ -141,8 +152,8 @@ def main(argv: list[str] | None = None) -> int:
         args = parser.parse_args(argv)
         tools = _split(args.tools, TOOLS, "tool", parser)
         areas = _split(args.areas, AREAS, "area", parser)
-        if not args.corpora and not args.seed_secrets:
-            parser.error("give --corpora DIR, or --seed-secrets to benchmark the generated dataset")
+        if not args.corpora and not args.seed_secrets and not args.seed_rules:
+            parser.error("give --corpora DIR, or --seed-secrets / --seed-rules for a generated set")
     except SystemExit as exc:
         return int(exc.code or 0)
     try:

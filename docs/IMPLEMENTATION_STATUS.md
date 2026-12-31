@@ -682,3 +682,7 @@ Built: `app/scanners/repo_scan/advisory_match.py` (match packages against `Advis
 ## Roadmap Phase 3: secrets scanner (2026-12-31)
 
 Implemented: one shared detection core (`app/secretscan/`, about 100 rules in `rules.toml`) used by CodeGuard, the repository scan and git history; decoding of base64/hex/percent-encoded values; offline structural validators; `.gitleaksignore`, `.kavachignore` and inline allow markers; `since_ref` for incremental history scans. Tests: `tests/test_secretscan_*.py`. See `docs/SECRET_SCANNING.md` and TBD-130 to TBD-134.
+
+## Roadmap Phase 4: rule engine (2026-12-31)
+
+Implemented: the `rules` CodeGuard engine (`app/ruleengine/`): tree-sitter grammar registry, pattern parser and structural matcher (metavariables, ellipsis, combinators), strict YAML rule loader with a fixture gate, intra-file taint mode, a 35-rule starter pack for Python and JavaScript/TypeScript, benchmark dataset `seeded-rules` and gates. Tests: `tests/test_ruleengine_*.py`. See `docs/RULE_ENGINE.md` and TBD-135 to TBD-139. Not built: other languages, cross-function or cross-file taint, autofix, operator-supplied rule files in the data directory, a rule editor in the UI.

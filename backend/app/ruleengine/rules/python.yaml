@@ -1,0 +1,635 @@
+# Shipped rule pack. Generated once from data; edit freely. See docs/RULE_ENGINE.md.
+rules:
+- id: py-sql-injection
+  message: SQL built from request data reaches a query call. Use parameters.
+  severity: high
+  confidence: probable
+  languages:
+  - python
+  mode: taint
+  pattern-sources:
+  - pattern: request.args
+  - pattern: request.form
+  - pattern: request.values
+  - pattern: request.get_json(...)
+  - pattern: request.json
+  - pattern: request.GET
+  - pattern: request.POST
+  - pattern: request.data
+  - pattern: request.headers
+  - pattern: request.cookies
+  - pattern: request.files
+  - pattern: input(...)
+  - &id001
+    patterns:
+    - pattern: $S.request.$A
+    - metavariable-regex:
+        metavariable: $A
+        regex: ^(args|form|values|GET|POST|json|data|headers|cookies|files)$
+  pattern-sinks:
+  - pattern: $C.execute($Q, ...)
+  - pattern: $C.executescript($Q)
+  - pattern: $C.raw($Q, ...)
+  - pattern: $C.executemany($Q, ...)
+  pattern-sanitizers:
+  - pattern: int(...)
+  - pattern: float(...)
+  - pattern: bool(...)
+  metadata:
+    cwe:
+    - 89
+    owasp:
+    - A03:2021-Injection
+    category: injection
+    remediation: 'Pass values as bound parameters: cursor.execute(''... WHERE id = %s'', (value,)).'
+  fixtures:
+    positive:
+    - |
+      def v():
+          q = 'select * from t where id=' + request.args.get('id')
+          cur.execute(q)
+    - |
+      def v(request):
+          cur.execute(f"select * from t where n='{request.POST['n']}'")
+    negative:
+    - |
+      def v():
+          cur.execute('select * from t where id=%s', (request.args.get('id'),))
+    - |
+      def v():
+          n = int(request.args.get('id'))
+          cur.execute('select * from t where id=' + str(n))
+- id: py-command-injection
+  message: Request data reaches a shell command. Pass an argument list without a shell.
+  severity: critical
+  confidence: probable
+  languages:
+  - python
+  mode: taint
+  pattern-sources:
+  - pattern: request.args
+  - pattern: request.form
+  - pattern: request.values
+  - pattern: request.get_json(...)
+  - pattern: request.json
+  - pattern: request.GET
+  - pattern: request.POST
+  - pattern: request.data
+  - pattern: request.headers
+  - pattern: request.cookies
+  - pattern: request.files
+  - pattern: input(...)
+  - *id001
+  pattern-sinks:
+  - pattern: os.system($C)
+  - pattern: os.popen($C)
+  - pattern: subprocess.$F($C, ..., shell=True, ...)
+  - pattern: subprocess.$F($C, shell=True, ...)
+  pattern-sanitizers:
+  - pattern: shlex.quote(...)
+  - pattern: int(...)
+  - pattern: float(...)
+  - pattern: bool(...)
+  metadata:
+    cwe:
+    - 78
+    owasp:
+    - A03:2021-Injection
+    category: injection
+    remediation: Use subprocess.run([...]) with a list and shell=False; validate the arguments.
+  fixtures:
+    positive:
+    - |
+      def v():
+          c = request.args.get('c')
+          os.system('ls ' + c)
+    - |
+      def v():
+          subprocess.run(request.form['c'], shell=True)
+    negative:
+    - |
+      def v():
+          os.system(shlex.quote(request.args.get('c')))
+    - |
+      def v():
+          os.system('ls')
+- id: py-ssrf
+  message: Request data decides the URL of an outgoing request (SSRF).
+  severity: high
+  confidence: probable
+  languages:
+  - python
+  mode: taint
+  pattern-sources:
+  - pattern: request.args
+  - pattern: request.form
+  - pattern: request.values
+  - pattern: request.get_json(...)
+  - pattern: request.json
+  - pattern: request.GET
+  - pattern: request.POST
+  - pattern: request.data
+  - pattern: request.headers
+  - pattern: request.cookies
+  - pattern: request.files
+  - pattern: input(...)
+  - *id001
+  pattern-sinks:
+  - pattern: requests.get($U, ...)
+  - pattern: requests.post($U, ...)
+  - pattern: requests.put($U, ...)
+  - pattern: requests.delete($U, ...)
+  - pattern: requests.head($U, ...)
+  - pattern: requests.request($M, $U, ...)
+  - pattern: urllib.request.urlopen($U, ...)
+  - pattern: httpx.get($U, ...)
+  - pattern: httpx.post($U, ...)
+  metadata:
+    cwe:
+    - 918
+    owasp:
+    - A10:2021-Server-Side Request Forgery
+    category: ssrf
+    remediation: Allow-list hosts and schemes before requesting; never fetch a user-supplied URL directly.
+  fixtures:
+    positive:
+    - |
+      def v():
+          u = request.args.get('u')
+          requests.get(u, timeout=3)
+    - |
+      def v():
+          urllib.request.urlopen(request.GET['u'])
+    negative:
+    - |
+      def v():
+          requests.get('https://api.example.com/x')
+- id: py-path-traversal
+  message: Request data is used as a file path (path traversal).
+  severity: high
+  confidence: probable
+  languages:
+  - python
+  mode: taint
+  pattern-sources:
+  - pattern: request.args
+  - pattern: request.form
+  - pattern: request.values
+  - pattern: request.get_json(...)
+  - pattern: request.json
+  - pattern: request.GET
+  - pattern: request.POST
+  - pattern: request.data
+  - pattern: request.headers
+  - pattern: request.cookies
+  - pattern: request.files
+  - pattern: input(...)
+  - *id001
+  pattern-sinks:
+  - pattern: open($P, ...)
+  - pattern: send_file($P, ...)
+  - pattern: os.remove($P)
+  - pattern: shutil.rmtree($P, ...)
+  pattern-sanitizers:
+  - pattern: os.path.basename(...)
+  - pattern: secure_filename(...)
+  - pattern: int(...)
+  - pattern: float(...)
+  - pattern: bool(...)
+  metadata:
+    cwe:
+    - 22
+    owasp:
+    - A01:2021-Broken Access Control
+    category: file_security
+    remediation: Join to a fixed base directory, resolve it, and check it stays inside; use secure_filename.
+  fixtures:
+    positive:
+    - |
+      def v():
+          f = request.args.get('f')
+          open('/data/' + f)
+    - |
+      def v():
+          send_file(request.GET['f'])
+    negative:
+    - |
+      def v():
+          open(os.path.basename(request.args.get('f')))
+    - |
+      def v():
+          open('/etc/motd')
+- id: py-open-redirect
+  message: Request data decides a redirect target (open redirect).
+  severity: medium
+  confidence: potential
+  languages:
+  - python
+  mode: taint
+  pattern-sources:
+  - pattern: request.args
+  - pattern: request.form
+  - pattern: request.values
+  - pattern: request.get_json(...)
+  - pattern: request.json
+  - pattern: request.GET
+  - pattern: request.POST
+  - pattern: request.data
+  - pattern: request.headers
+  - pattern: request.cookies
+  - pattern: request.files
+  - pattern: input(...)
+  - *id001
+  pattern-sinks:
+  - pattern: redirect($U, ...)
+  - pattern: HttpResponseRedirect($U)
+  metadata:
+    cwe:
+    - 601
+    owasp:
+    - A01:2021-Broken Access Control
+    category: open_redirect
+    remediation: Redirect only to relative paths or an allow-list of hosts.
+  fixtures:
+    positive:
+    - |
+      def v():
+          redirect(request.args.get('next'))
+    - |
+      def v():
+          n = request.GET['n']
+          return HttpResponseRedirect(n)
+    negative:
+    - |
+      def v():
+          redirect('/home')
+- id: py-xss-unescaped
+  message: Request data is marked safe or rendered as a template (XSS/SSTI).
+  severity: high
+  confidence: probable
+  languages:
+  - python
+  mode: taint
+  pattern-sources:
+  - pattern: request.args
+  - pattern: request.form
+  - pattern: request.values
+  - pattern: request.get_json(...)
+  - pattern: request.json
+  - pattern: request.GET
+  - pattern: request.POST
+  - pattern: request.data
+  - pattern: request.headers
+  - pattern: request.cookies
+  - pattern: request.files
+  - pattern: input(...)
+  - *id001
+  pattern-sinks:
+  - pattern: Markup($X)
+  - pattern: mark_safe($X)
+  - pattern: render_template_string($X, ...)
+  pattern-sanitizers:
+  - pattern: escape(...)
+  - pattern: html.escape(...)
+  - pattern: bleach.clean(...)
+  metadata:
+    cwe:
+    - 79
+    owasp:
+    - A03:2021-Injection
+    category: xss
+    remediation: Let the template engine escape; do not use Markup/mark_safe/render_template_string on
+      request data.
+  fixtures:
+    positive:
+    - |
+      def v():
+          return Markup('<b>' + request.args.get('n'))
+    - |
+      def v():
+          return render_template_string(request.form['t'])
+    negative:
+    - |
+      def v():
+          return Markup(escape(request.args.get('n')))
+    - |
+      def v():
+          return Markup('<b>ok</b>')
+- id: py-eval-exec
+  message: eval or exec of a non-literal value runs arbitrary code.
+  severity: high
+  confidence: probable
+  languages:
+  - python
+  patterns:
+  - pattern-either:
+    - pattern: eval($X)
+    - pattern: exec($X)
+  - metavariable-regex:
+      metavariable: $X
+      regex: ^[^"'\s]
+  metadata:
+    cwe:
+    - 95
+    owasp:
+    - A03:2021-Injection
+    category: injection
+    remediation: Do not evaluate strings; parse data with json or ast.literal_eval.
+  fixtures:
+    positive:
+    - |
+      eval(user)
+    - |
+      def f(s):
+          exec(s)
+    negative:
+    - |
+      eval('1+1')
+    - |
+      ast.literal_eval(s)
+- id: py-unsafe-deserialization
+  message: Deserializing with pickle or marshal can execute code.
+  severity: high
+  confidence: probable
+  languages:
+  - python
+  pattern-either:
+  - pattern: pickle.loads($X)
+  - pattern: pickle.load($X)
+  - pattern: cPickle.loads($X)
+  - pattern: marshal.loads($X)
+  - pattern: dill.loads($X)
+  metadata:
+    cwe:
+    - 502
+    owasp:
+    - A08:2021-Software and Data Integrity Failures
+    category: deserialization
+    remediation: Use json or another data-only format; never unpickle untrusted bytes.
+  fixtures:
+    positive:
+    - |
+      pickle.loads(data)
+    - |
+      import pickle
+      pickle.load(f)
+    negative:
+    - |
+      json.loads(data)
+    - |
+      pickle.dumps(obj)
+- id: py-yaml-unsafe-load
+  message: yaml.load without a safe loader can construct arbitrary objects.
+  severity: high
+  confidence: probable
+  languages:
+  - python
+  patterns:
+  - pattern-either:
+    - pattern: yaml.load($X)
+    - patterns:
+      - pattern: yaml.load($X, Loader=$L)
+      - metavariable-regex:
+          metavariable: $L
+          regex: ^(?!.*Safe)
+  metadata:
+    cwe:
+    - 502
+    owasp:
+    - A08:2021-Software and Data Integrity Failures
+    category: deserialization
+    remediation: Use yaml.safe_load, or pass Loader=yaml.SafeLoader.
+  fixtures:
+    positive:
+    - |
+      yaml.load(data)
+    - |
+      yaml.load(data, Loader=yaml.Loader)
+    negative:
+    - |
+      yaml.safe_load(data)
+    - |
+      yaml.load(data, Loader=yaml.SafeLoader)
+- id: py-weak-hash
+  message: MD5 or SHA-1 is not collision resistant.
+  severity: medium
+  confidence: probable
+  languages:
+  - python
+  patterns:
+  - pattern: hashlib.$A(...)
+  - metavariable-regex:
+      metavariable: $A
+      regex: ^(md5|sha1)$
+  metadata:
+    cwe:
+    - 327
+    owasp:
+    - A02:2021-Cryptographic Failures
+    category: cryptography
+    remediation: Use SHA-256 or stronger; use a password hash (argon2, bcrypt) for passwords.
+  fixtures:
+    positive:
+    - |
+      hashlib.md5(data)
+    - |
+      h = hashlib.sha1()
+    negative:
+    - |
+      hashlib.sha256(data)
+- id: py-insecure-random-secret
+  message: random is not cryptographically secure; do not use it for secrets.
+  severity: medium
+  confidence: potential
+  languages:
+  - python
+  patterns:
+  - pattern: $T = random.$F(...)
+  - metavariable-regex:
+      metavariable: $T
+      regex: (?i)(token|password|secret|otp|nonce|session|apikey|api_key)
+  - metavariable-regex:
+      metavariable: $F
+      regex: ^(random|randint|randrange|choice|choices|getrandbits)$
+  metadata:
+    cwe:
+    - 338
+    owasp:
+    - A02:2021-Cryptographic Failures
+    category: cryptography
+    remediation: Use the secrets module (secrets.token_urlsafe, secrets.choice).
+  fixtures:
+    positive:
+    - |
+      token = random.choice(chars)
+    - |
+      password = random.randint(0, 99999)  # kavach:allow
+    negative:
+    - |
+      x = random.choice(items)
+    - |
+      token = secrets.token_hex(16)
+- id: py-tls-verification-disabled
+  message: TLS certificate verification is turned off.
+  severity: high
+  confidence: probable
+  languages:
+  - python
+  pattern-either:
+  - pattern: requests.$F(..., verify=False)
+  - pattern: requests.$F(..., verify=False, ...)
+  - pattern: httpx.$F(..., verify=False)
+  - pattern: ssl._create_unverified_context(...)
+  metadata:
+    cwe:
+    - 295
+    owasp:
+    - A02:2021-Cryptographic Failures
+    category: cryptography
+    remediation: Remove verify=False; trust a private CA with verify='/path/ca.pem' instead.
+  fixtures:
+    positive:
+    - |
+      requests.get(u, verify=False)
+    - |
+      ctx = ssl._create_unverified_context()
+    negative:
+    - |
+      requests.get(u, verify=True)
+    - |
+      requests.get(u)
+- id: py-debug-enabled
+  message: Debug mode exposes an interactive console and stack traces.
+  severity: medium
+  confidence: potential
+  languages:
+  - python
+  pattern-either:
+  - pattern: $A.run(..., debug=True)
+  - pattern: $A.run(..., debug=True, ...)
+  - pattern: DEBUG = True
+  metadata:
+    cwe:
+    - 489
+    owasp:
+    - A05:2021-Security Misconfiguration
+    category: configuration
+    remediation: Turn debug off in production; drive it from an environment setting.
+  fixtures:
+    positive:
+    - |
+      app.run(debug=True)
+    - |
+      DEBUG = True
+    negative:
+    - |
+      app.run()
+    - |
+      DEBUG = False
+- id: py-hardcoded-credential-in-call
+  message: A literal password is passed to a connection call.
+  severity: high
+  confidence: probable
+  languages:
+  - python
+  patterns:
+  - pattern-either:
+    - pattern: $F(..., password=$P)
+    - pattern: $F(..., password=$P, ...)
+  - metavariable-regex:
+      metavariable: $F
+      regex: (connect|login|Redis|MongoClient|SMTP|Client|create_engine)$
+  - metavariable-regex:
+      metavariable: $P
+      regex: ^["'](?!.*(changeme|example|your|xxx|placeholder|<|\{|\$))[^"']{6,}["']$
+  metadata:
+    cwe:
+    - 798
+    owasp:
+    - A07:2021-Identification and Authentication Failures
+    category: secrets
+    remediation: Read the credential from the environment or a secret store.
+  fixtures:
+    positive:
+    - |
+      psycopg2.connect(host=h, password='s3cr3tPassw0rd')  # kavach:allow
+    - |
+      r = Redis(password="hunter2hunter2")  # kavach:allow
+    negative:
+    - |
+      psycopg2.connect(password=os.environ['PW'])  # kavach:allow
+    - |
+      psycopg2.connect(password='changeme-example')  # kavach:allow
+- id: py-jwt-signature-not-verified
+  message: JWT is decoded without checking its signature.
+  severity: high
+  confidence: probable
+  languages:
+  - python
+  pattern-either:
+  - pattern: jwt.decode($T, ..., verify=False)
+  - pattern: jwt.decode($T, ..., verify=False, ...)
+  - pattern: 'jwt.decode($T, ..., options={''verify_signature'': False})'
+  - pattern: 'jwt.decode($T, ..., options={''verify_signature'': False}, ...)'
+  metadata:
+    cwe:
+    - 347
+    owasp:
+    - A07:2021-Identification and Authentication Failures
+    category: authentication
+    remediation: Always verify the signature and pass the expected algorithms.
+  fixtures:
+    positive:
+    - |
+      jwt.decode(t, verify=False)
+    - |
+      jwt.decode(t, options={'verify_signature': False})
+    negative:
+    - |
+      jwt.decode(t, key, algorithms=['HS256'])
+- id: py-insecure-temp-file
+  message: tempfile.mktemp is racy and predictable.
+  severity: medium
+  confidence: probable
+  languages:
+  - python
+  pattern: tempfile.mktemp(...)
+  metadata:
+    cwe:
+    - 377
+    owasp:
+    - A01:2021-Broken Access Control
+    category: file_security
+    remediation: Use tempfile.mkstemp or NamedTemporaryFile.
+  fixtures:
+    positive:
+    - |
+      tempfile.mktemp()
+    negative:
+    - |
+      tempfile.mkstemp()
+- id: py-subprocess-shell-true
+  message: A subprocess runs through the shell.
+  severity: medium
+  confidence: potential
+  languages:
+  - python
+  pattern-either:
+  - pattern: subprocess.$F(..., shell=True)
+  - pattern: subprocess.$F(..., shell=True, ...)
+  metadata:
+    cwe:
+    - 78
+    owasp:
+    - A03:2021-Injection
+    category: injection
+    remediation: Pass an argument list and leave shell=False.
+  fixtures:
+    positive:
+    - |
+      subprocess.run(cmd, shell=True)
+    - |
+      subprocess.Popen(c, stdout=PIPE, shell=True)
+    negative:
+    - |
+      subprocess.run(['ls', '-l'])

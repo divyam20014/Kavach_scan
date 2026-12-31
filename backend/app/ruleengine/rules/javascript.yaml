@@ -1,0 +1,650 @@
+# Shipped rule pack. Generated once from data; edit freely. See docs/RULE_ENGINE.md.
+rules:
+- id: js-sql-injection
+  message: Request data reaches a query call as text. Use placeholders.
+  severity: high
+  confidence: probable
+  languages:
+  - javascript
+  mode: taint
+  pattern-sources:
+  - pattern: req.query
+  - pattern: req.body
+  - pattern: req.params
+  - pattern: req.headers
+  - pattern: req.cookies
+  pattern-sinks:
+  - pattern: $DB.query($Q, ...)
+  - pattern: $DB.execute($Q, ...)
+  - pattern: $DB.raw($Q, ...)
+  pattern-sanitizers:
+  - pattern: parseInt(...)
+  - pattern: Number(...)
+  - pattern: parseFloat(...)
+  metadata:
+    cwe:
+    - 89
+    owasp:
+    - A03:2021-Injection
+    category: injection
+    remediation: 'Use parameterised queries: db.query(''... WHERE id = ?'', [id]).'
+  fixtures:
+    positive:
+    - |
+      function v() {
+        const q = 'select * from t where id=' + req.query.id;
+        db.query(q);
+      }
+    - |
+      function v() {
+        db.query(`select * from t where n='${req.body.n}'`);
+      }
+    negative:
+    - |
+      function v() {
+        db.query('select * from t where id=?', [req.query.id]);
+      }
+- id: js-command-injection
+  message: Request data reaches a shell command.
+  severity: critical
+  confidence: probable
+  languages:
+  - javascript
+  mode: taint
+  pattern-sources:
+  - pattern: req.query
+  - pattern: req.body
+  - pattern: req.params
+  - pattern: req.headers
+  - pattern: req.cookies
+  pattern-sinks:
+  - patterns:
+    - pattern: $CP.exec($C, ...)
+    - metavariable-regex:
+        metavariable: $CP
+        regex: ^(child_process|childProcess|cp|proc|shell)$
+  - patterns:
+    - pattern: $CP.execSync($C, ...)
+    - metavariable-regex:
+        metavariable: $CP
+        regex: ^(child_process|childProcess|cp|proc|shell)$
+  - pattern: exec($C, ...)
+  - pattern: execSync($C, ...)
+  pattern-sanitizers:
+  - pattern: parseInt(...)
+  - pattern: Number(...)
+  - pattern: parseFloat(...)
+  metadata:
+    cwe:
+    - 78
+    owasp:
+    - A03:2021-Injection
+    category: injection
+    remediation: Use execFile/spawn with an argument array and no shell; validate every argument.
+  fixtures:
+    positive:
+    - |
+      function v() {
+        const c = req.query.c;
+        child_process.exec('ls ' + c);
+      }
+    - |
+      function v() {
+        execSync(req.body.cmd);
+      }
+    negative:
+    - |
+      function v() {
+        child_process.exec('ls');
+      }
+- id: js-dom-xss
+  message: Untrusted data is written into the page as HTML.
+  severity: high
+  confidence: probable
+  languages:
+  - javascript
+  mode: taint
+  pattern-sources:
+  - pattern: req.query
+  - pattern: req.body
+  - pattern: req.params
+  - pattern: req.headers
+  - pattern: req.cookies
+  - pattern: location.hash
+  - pattern: location.search
+  - pattern: document.location
+  - pattern: window.location.hash
+  - pattern: window.location.search
+  - pattern: document.URL
+  - pattern: document.referrer
+  pattern-sinks:
+  - pattern: $X.innerHTML = $Y
+  - pattern: $X.outerHTML = $Y
+  - pattern: document.write($Y)
+  - pattern: $X.insertAdjacentHTML($P, $Y)
+  - pattern: $S.html($Y)
+  pattern-sanitizers:
+  - pattern: DOMPurify.sanitize(...)
+  - pattern: escapeHtml(...)
+  - pattern: encodeURIComponent(...)
+  metadata:
+    cwe:
+    - 79
+    owasp:
+    - A03:2021-Injection
+    category: xss
+    remediation: Use textContent, or sanitise with DOMPurify before writing HTML.
+  fixtures:
+    positive:
+    - |
+      function v() {
+        el.innerHTML = location.hash.slice(1);
+      }
+    - |
+      function v() {
+        const q = req.query.q;
+        document.write(q);
+      }
+    negative:
+    - |
+      function v() {
+        el.innerHTML = DOMPurify.sanitize(location.hash);
+      }
+    - |
+      function v() {
+        el.textContent = location.hash;
+      }
+- id: js-ssrf
+  message: Request data decides the URL of an outgoing request (SSRF).
+  severity: high
+  confidence: probable
+  languages:
+  - javascript
+  mode: taint
+  pattern-sources:
+  - pattern: req.query
+  - pattern: req.body
+  - pattern: req.params
+  - pattern: req.headers
+  - pattern: req.cookies
+  pattern-sinks:
+  - pattern: fetch($U, ...)
+  - pattern: axios.get($U, ...)
+  - pattern: axios.post($U, ...)
+  - pattern: axios($U, ...)
+  - pattern: http.get($U, ...)
+  - pattern: https.get($U, ...)
+  - pattern: got($U, ...)
+  metadata:
+    cwe:
+    - 918
+    owasp:
+    - A10:2021-Server-Side Request Forgery
+    category: ssrf
+    remediation: Allow-list hosts and schemes before requesting.
+  fixtures:
+    positive:
+    - |
+      function v() {
+        fetch(req.query.u);
+      }
+    - |
+      function v() {
+        const u = req.body.url;
+        axios.get(u);
+      }
+    negative:
+    - |
+      function v() {
+        fetch('https://api.example.com');
+      }
+- id: js-path-traversal
+  message: Request data is used as a file path (path traversal).
+  severity: high
+  confidence: probable
+  languages:
+  - javascript
+  mode: taint
+  pattern-sources:
+  - pattern: req.query
+  - pattern: req.body
+  - pattern: req.params
+  - pattern: req.headers
+  - pattern: req.cookies
+  pattern-sinks:
+  - pattern: fs.readFile($P, ...)
+  - pattern: fs.readFileSync($P, ...)
+  - pattern: fs.createReadStream($P, ...)
+  - pattern: fs.writeFile($P, ...)
+  - pattern: fs.unlink($P, ...)
+  - pattern: res.sendFile($P, ...)
+  pattern-sanitizers:
+  - pattern: path.basename(...)
+  metadata:
+    cwe:
+    - 22
+    owasp:
+    - A01:2021-Broken Access Control
+    category: file_security
+    remediation: Resolve against a fixed base and verify the result stays inside it; use path.basename.
+  fixtures:
+    positive:
+    - |
+      function v() {
+        fs.readFile(req.query.f, cb);
+      }
+    - |
+      function v() {
+        const f = req.params.f;
+        res.sendFile(f);
+      }
+    negative:
+    - |
+      function v() {
+        fs.readFile(path.basename(req.query.f), cb);
+      }
+- id: js-open-redirect
+  message: Request data decides a redirect target (open redirect).
+  severity: medium
+  confidence: potential
+  languages:
+  - javascript
+  mode: taint
+  pattern-sources:
+  - pattern: req.query
+  - pattern: req.body
+  - pattern: req.params
+  - pattern: req.headers
+  - pattern: req.cookies
+  - pattern: location.hash
+  - pattern: location.search
+  - pattern: document.location
+  - pattern: window.location.hash
+  - pattern: window.location.search
+  - pattern: document.URL
+  - pattern: document.referrer
+  pattern-sinks:
+  - pattern: res.redirect(...)
+  - pattern: window.location = $U
+  - pattern: location.href = $U
+  - pattern: window.location.href = $U
+  metadata:
+    cwe:
+    - 601
+    owasp:
+    - A01:2021-Broken Access Control
+    category: open_redirect
+    remediation: Redirect only to relative paths or an allow-list of hosts.
+  fixtures:
+    positive:
+    - |
+      function v() {
+        res.redirect(req.query.next);
+      }
+    - |
+      function v() {
+        window.location = location.search;
+      }
+    negative:
+    - |
+      function v() {
+        res.redirect('/home');
+      }
+- id: js-nosql-injection
+  message: Request data is placed in a database query object (operator injection).
+  severity: high
+  confidence: potential
+  languages:
+  - javascript
+  mode: taint
+  pattern-sources:
+  - pattern: req.query
+  - pattern: req.body
+  - pattern: req.params
+  - pattern: req.headers
+  - pattern: req.cookies
+  pattern-sinks:
+  - pattern: $M.find($Q)
+  - pattern: $M.findOne($Q)
+  - pattern: $M.updateOne($Q, ...)
+  - pattern: $M.deleteOne($Q)
+  pattern-sanitizers:
+  - pattern: String(...)
+  - pattern: Number(...)
+  metadata:
+    cwe:
+    - 943
+    owasp:
+    - A03:2021-Injection
+    category: injection
+    remediation: Cast values to the expected type (String(...)) and reject objects before querying.
+  fixtures:
+    positive:
+    - |
+      function v() {
+        User.findOne({user: req.body.user});
+      }
+    negative:
+    - |
+      function v() {
+        User.findOne({user: String(req.body.user)});
+      }
+- id: js-eval
+  message: eval of a non-literal value runs arbitrary code.
+  severity: high
+  confidence: probable
+  languages:
+  - javascript
+  patterns:
+  - pattern: eval($X)
+  - metavariable-regex:
+      metavariable: $X
+      regex: ^[^"'`\s]
+  metadata:
+    cwe:
+    - 95
+    owasp:
+    - A03:2021-Injection
+    category: injection
+    remediation: Do not evaluate strings; parse data with JSON.parse.
+  fixtures:
+    positive:
+    - |
+      eval(code)
+    - |
+      function f(s) {
+        eval(s);
+      }
+    negative:
+    - |
+      eval('1+1')
+    - |
+      JSON.parse(s)
+- id: js-new-function
+  message: new Function compiles a string into code.
+  severity: medium
+  confidence: potential
+  languages:
+  - javascript
+  pattern: new Function(...)
+  metadata:
+    cwe:
+    - 95
+    owasp:
+    - A03:2021-Injection
+    category: injection
+    remediation: Avoid generating code from strings.
+  fixtures:
+    positive:
+    - |
+      const f = new Function('a', body);
+    negative:
+    - |
+      const f = new Foo('a');
+- id: js-react-dangerous-html
+  message: dangerouslySetInnerHTML with a non-literal value can inject script.
+  severity: medium
+  confidence: potential
+  languages:
+  - javascript
+  patterns:
+  - pattern: '({__html: $Y})'
+  - metavariable-regex:
+      metavariable: $Y
+      regex: ^[^"'`\s]
+  metadata:
+    cwe:
+    - 79
+    owasp:
+    - A03:2021-Injection
+    category: xss
+    remediation: Sanitise with DOMPurify first, or render text.
+  fixtures:
+    positive:
+    - |
+      const a = <div dangerouslySetInnerHTML={{__html: html}} />;
+    negative:
+    - |
+      const a = <div dangerouslySetInnerHTML={{__html: '<b>x</b>'}} />;
+    - |
+      const b = <div>{html}</div>;
+- id: js-weak-hash
+  message: MD5 or SHA-1 is not collision resistant.
+  severity: medium
+  confidence: probable
+  languages:
+  - javascript
+  patterns:
+  - pattern: crypto.createHash($A)
+  - metavariable-regex:
+      metavariable: $A
+      regex: ^["'](md5|sha1)["']$
+  metadata:
+    cwe:
+    - 327
+    owasp:
+    - A02:2021-Cryptographic Failures
+    category: cryptography
+    remediation: Use SHA-256 or stronger; use argon2/bcrypt/scrypt for passwords.
+  fixtures:
+    positive:
+    - |
+      crypto.createHash('md5')
+    - |
+      const h = crypto.createHash("sha1");
+    negative:
+    - |
+      crypto.createHash('sha256')
+- id: js-tls-verification-disabled
+  message: TLS certificate verification is turned off.
+  severity: high
+  confidence: probable
+  languages:
+  - javascript
+  pattern-either:
+  - pattern: '({..., rejectUnauthorized: false, ...})'
+  - patterns:
+    - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = $V
+    - metavariable-regex:
+        metavariable: $V
+        regex: ^["']?0["']?$
+  metadata:
+    cwe:
+    - 295
+    owasp:
+    - A02:2021-Cryptographic Failures
+    category: cryptography
+    remediation: 'Remove rejectUnauthorized: false; trust a private CA instead.'
+  fixtures:
+    positive:
+    - |
+      https.request({host: h, rejectUnauthorized: false})
+    - |
+      process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+    negative:
+    - |
+      https.request({host: h, rejectUnauthorized: true})
+- id: js-insecure-random-secret
+  message: Math.random is not cryptographically secure; do not use it for secrets.
+  severity: medium
+  confidence: potential
+  languages:
+  - javascript
+  patterns:
+  - pattern-either:
+    - pattern: const $T = $V
+    - pattern: let $T = $V
+    - pattern: var $T = $V
+    - pattern: $T = $V
+  - metavariable-regex:
+      metavariable: $T
+      regex: (?i)(token|password|secret|otp|nonce|session|apikey|api_key)
+  - metavariable-regex:
+      metavariable: $V
+      regex: Math\.random\(
+  metadata:
+    cwe:
+    - 338
+    owasp:
+    - A02:2021-Cryptographic Failures
+    category: cryptography
+    remediation: Use crypto.randomBytes or crypto.randomUUID.
+  fixtures:
+    positive:
+    - |
+      const token = Math.random().toString(36);
+    - |
+      let password;  // kavach:allow
+      password = Math.random();  // kavach:allow
+    negative:
+    - |
+      const x = Math.random();
+    - |
+      const token = crypto.randomUUID();
+- id: js-jwt-weak-options
+  message: JWT signing allows 'none' or verification ignores expiry.
+  severity: high
+  confidence: probable
+  languages:
+  - javascript
+  pattern-either:
+  - pattern: 'jwt.sign($P, $K, {..., algorithm: ''none'', ...})'
+  - pattern: 'jwt.sign($P, $K, {..., algorithm: "none", ...})'
+  - pattern: 'jwt.verify($T, $K, {..., ignoreExpiration: true, ...})'
+  metadata:
+    cwe:
+    - 347
+    owasp:
+    - A07:2021-Identification and Authentication Failures
+    category: authentication
+    remediation: Pin a strong algorithm and never ignore expiry.
+  fixtures:
+    positive:
+    - |
+      jwt.sign(p, k, {algorithm: 'none'})
+    - |
+      jwt.verify(t, k, {ignoreExpiration: true})
+    negative:
+    - |
+      jwt.sign(p, k, {algorithm: 'HS256'})
+- id: js-cors-wildcard
+  message: CORS allows every origin.
+  severity: medium
+  confidence: potential
+  languages:
+  - javascript
+  pattern-either:
+  - pattern: cors()
+  - pattern: 'cors({..., origin: ''*'', ...})'
+  - pattern: 'cors({..., origin: "*", ...})'
+  - pattern: $R.setHeader('Access-Control-Allow-Origin', '*')
+  - pattern: $R.header('Access-Control-Allow-Origin', '*')
+  - pattern: $R.setHeader("Access-Control-Allow-Origin", "*")
+  metadata:
+    cwe:
+    - 942
+    owasp:
+    - A05:2021-Security Misconfiguration
+    category: configuration
+    remediation: List the allowed origins explicitly.
+  fixtures:
+    positive:
+    - |
+      app.use(cors());
+    - |
+      app.use(cors({origin: '*'}));
+    - |
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    negative:
+    - |
+      app.use(cors({origin: 'https://app.example.com'}));
+- id: js-hardcoded-credential-in-call
+  message: A literal password is passed to a connection call.
+  severity: high
+  confidence: probable
+  languages:
+  - javascript
+  patterns:
+  - pattern: '$F({..., password: $P, ...})'
+  - metavariable-regex:
+      metavariable: $F
+      regex: (createConnection|createPool|connect|Client|Pool)$
+  - metavariable-regex:
+      metavariable: $P
+      regex: ^["'`](?!.*(changeme|example|your|xxx|placeholder|<|\{|\$))[^"'`]{6,}["'`]$
+  metadata:
+    cwe:
+    - 798
+    owasp:
+    - A07:2021-Identification and Authentication Failures
+    category: secrets
+    remediation: Read the credential from the environment or a secret store.
+  fixtures:
+    positive:
+    - |
+      mysql.createConnection({host: h, password: 's3cr3tPassw0rd'})  // kavach:allow
+    negative:
+    - |
+      mysql.createConnection({password: process.env.PW})  // kavach:allow
+    - |
+      mysql.createConnection({password: 'changeme-example'})  // kavach:allow
+- id: js-postmessage-wildcard
+  message: postMessage to any origin can leak data to other windows.
+  severity: low
+  confidence: potential
+  languages:
+  - javascript
+  pattern-either:
+  - pattern: $W.postMessage($M, '*')
+  - pattern: $W.postMessage($M, "*")
+  metadata:
+    cwe:
+    - 345
+    owasp:
+    - A05:2021-Security Misconfiguration
+    category: configuration
+    remediation: Pass the exact target origin instead of '*'.
+  fixtures:
+    positive:
+    - |
+      win.postMessage(data, '*');
+    negative:
+    - |
+      win.postMessage(data, 'https://app.example.com');
+- id: ts-insecure-random-secret
+  message: Math.random is not cryptographically secure; do not use it for secrets.
+  severity: medium
+  confidence: potential
+  languages:
+  - typescript
+  patterns:
+  - pattern-either:
+    - pattern: 'const $T: $TY = $V'
+    - pattern: 'let $T: $TY = $V'
+    - pattern: 'var $T: $TY = $V'
+    - pattern: $T = $V
+  - metavariable-regex:
+      metavariable: $T
+      regex: (?i)(token|password|secret|otp|nonce|session|apikey|api_key)
+  - metavariable-regex:
+      metavariable: $V
+      regex: Math\.random\(
+  metadata:
+    cwe:
+    - 338
+    owasp:
+    - A02:2021-Cryptographic Failures
+    category: cryptography
+    remediation: Use crypto.randomBytes or crypto.randomUUID.
+  fixtures:
+    positive:
+    - |
+      const token: string = Math.random().toString(36);
+    - |
+      let password: string;  // kavach:allow
+      password = Math.random().toString();  // kavach:allow
+    negative:
+    - |
+      const x: number = Math.random();
+    - |
+      const token: string = crypto.randomUUID();

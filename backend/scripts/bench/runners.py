@@ -43,6 +43,7 @@ SAST_ENGINES = [
     "iac",
     "container",
     "contract",
+    "rules",
 ]
 
 
@@ -260,8 +261,17 @@ def run_tool(
         return RunResult(tool, "ok", found, seconds, version)
 
 
+def run_rule_engine(root: Path) -> RunResult:
+    """Run only the pattern-rule engine over `root` (scored as the sast area)."""
+    return _run_kavach("sast", root, None, engines=["rules"])
+
+
 def _run_kavach(
-    area: Area, root: Path, catalog: Any, advisory_data_dir: Path | None = None
+    area: Area,
+    root: Path,
+    catalog: Any,
+    advisory_data_dir: Path | None = None,
+    engines: list[str] | None = None,
 ) -> RunResult:
     advisories: Any = None
     if area == "sca" and advisory_data_dir is not None:
@@ -280,7 +290,8 @@ def _run_kavach(
             detail="no advisory snapshot or catalog supplied; the dependency engine needs one "
             "(--advisory-data-dir with an installed snapshot)",
         )
-    engines = {"sast": SAST_ENGINES, "secrets": ["secrets"], "sca": ["dependencies"]}[area]
+    by_area = {"sast": SAST_ENGINES, "secrets": ["secrets"], "sca": ["dependencies"]}
+    engines = engines or by_area[area]
     start = time.monotonic()
     try:
         from app.codeguard import engine  # lazy: the harness is importable without the app

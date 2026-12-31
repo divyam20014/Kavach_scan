@@ -312,7 +312,7 @@ class CodeGuardRunner(RepoScanRunner):
 
         stage_pct = {"inventory": 10, "injection": 25, "sast": 40, "authentication": 50, "authorization": 58,
                      "api_security": 66, "secrets": 74, "configuration": 80, "dependencies": 86, "git_history": 90,
-                     "sensitive_data": 92, "iac": 93, "container": 93, "contract": 93, "business_logic": 94, "correlation": 94, "intelligence": 95, "sbom": 97}
+                     "sensitive_data": 92, "iac": 93, "container": 93, "contract": 93, "business_logic": 94, "rules": 94, "correlation": 94, "intelligence": 95, "sbom": 97}
 
         def on_stage(name: str) -> None:
             ctx.stage(f"codeguard: {name}", stage_pct.get(name))

@@ -13,6 +13,10 @@ dependencies = [
     "cvss (>=3,<4)",
     "fpdf2 (>=2,<3)",
     "cryptography (>=50.0.2,<51)",  # Ed25519 verification of advisory snapshots
+    "tree-sitter (>=0.23,<1)",
+    "tree-sitter-python (>=0.23)",
+    "tree-sitter-javascript (>=0.23)",
+    "tree-sitter-typescript (>=0.23)",
 ]
 
 [project.optional-dependencies]

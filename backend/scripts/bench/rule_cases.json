@@ -1,0 +1,134 @@
+{
+ "cases": [
+  {
+   "path": "py/views.py",
+   "code": "def search(request):\n    term = request.GET.get(\"q\")\n    cursor.execute(\"SELECT * FROM items WHERE name = '%s'\" % term)\n",
+   "line": 3,
+   "cwe": 89
+  },
+  {
+   "path": "py/ping.py",
+   "code": "def run(request):\n    host = request.POST[\"host\"]\n    os.system(\"ping -c 1 \" + host)\n",
+   "line": 3,
+   "cwe": 78
+  },
+  {
+   "path": "py/fetch.py",
+   "code": "def fetch():\n    url = request.args.get(\"url\")\n    return requests.get(url, timeout=5).text\n",
+   "line": 3,
+   "cwe": 918
+  },
+  {
+   "path": "py/load.py",
+   "code": "def load(request):\n    return pickle.loads(request.data)\n",
+   "line": 2,
+   "cwe": 502
+  },
+  {
+   "path": "py/cfg.py",
+   "code": "def read(path):\n    return yaml.load(open(path))\n",
+   "line": 2,
+   "cwe": 502
+  },
+  {
+   "path": "py/main.py",
+   "code": "if __name__ == \"__main__\":\n    app.run(host=\"0.0.0.0\", debug=True)\n",
+   "line": 2,
+   "cwe": 489
+  },
+  {
+   "path": "py/files.py",
+   "code": "def get():\n    name = request.args[\"f\"]\n    return send_file(\"/srv/\" + name)\n",
+   "line": 3,
+   "cwe": 22
+  },
+  {
+   "path": "js/db.js",
+   "code": "app.get(\"/u\", (req, res) => {\n  const id = req.query.id;\n  db.query(\"SELECT * FROM users WHERE id = \" + id, (e, r) => res.json(r));\n});\n",
+   "line": 3,
+   "cwe": 89
+  },
+  {
+   "path": "js/dom.js",
+   "code": "document.getElementById(\"o\").innerHTML = new URLSearchParams(location.search).get(\"q\");\n",
+   "line": 1,
+   "cwe": 79
+  },
+  {
+   "path": "js/exec.js",
+   "code": "const { exec } = require(\"child_process\");\napp.post(\"/p\", (req, res) => {\n  exec(\"ping \" + req.body.host);\n});\n",
+   "line": 3,
+   "cwe": 78
+  },
+  {
+   "path": "js/proxy.js",
+   "code": "app.get(\"/p\", async (req, res) => {\n  const r = await axios.get(req.query.target);\n  res.send(r.data);\n});\n",
+   "line": 2,
+   "cwe": 918
+  },
+  {
+   "path": "js/files.js",
+   "code": "app.get(\"/f/:name\", (req, res) => {\n  fs.readFile(\"./uploads/\" + req.params.name, (e, d) => res.send(d));\n});\n",
+   "line": 2,
+   "cwe": 22
+  },
+  {
+   "path": "js/hash.js",
+   "code": "function h(pw) {\n  return crypto.createHash(\"md5\").update(pw).digest(\"hex\");\n}\n",
+   "line": 2,
+   "cwe": 327
+  },
+  {
+   "path": "js/tls.js",
+   "code": "function call(h, cb) {\n  return https.request({ hostname: h, rejectUnauthorized: false }, cb);\n}\n",
+   "line": 2,
+   "cwe": 295
+  }
+ ],
+ "decoys": [
+  {
+   "path": "py/ok_query.py",
+   "code": "def q(request):\n    cursor.execute(\"SELECT * FROM t WHERE id = %s\", (request.GET.get(\"id\"),))\n"
+  },
+  {
+   "path": "py/ok_ls.py",
+   "code": "def ls():\n    os.system(\"ls -l\")\n"
+  },
+  {
+   "path": "py/ok_health.py",
+   "code": "def health():\n    return requests.get(\"https://example.com/health\", timeout=3)\n"
+  },
+  {
+   "path": "py/ok_hash.py",
+   "code": "def h(b):\n    return hashlib.sha256(b).hexdigest()\n"
+  },
+  {
+   "path": "py/ok_json.py",
+   "code": "def j(request):\n    return json.loads(request.data)\n"
+  },
+  {
+   "path": "py/ok_run.py",
+   "code": "def r():\n    subprocess.run([\"ls\", \"-l\"], check=True)\n"
+  },
+  {
+   "path": "js/ok_query.js",
+   "code": "app.get(\"/u\", (req, res) => {\n  db.query(\"SELECT 1 WHERE id = ?\", [req.query.id], cb);\n});\n"
+  },
+  {
+   "path": "js/ok_text.js",
+   "code": "function t() {\n  el.textContent = location.hash;\n}\n"
+  },
+  {
+   "path": "js/ok_exec.js",
+   "code": "function e() {\n  exec(\"ls\");\n}\n"
+  },
+  {
+   "path": "js/ok_fetch.js",
+   "code": "function f() {\n  return fetch(\"https://example.com\");\n}\n"
+  },
+  {
+   "path": "js/ok_hash.js",
+   "code": "function h() {\n  return crypto.createHash(\"sha256\");\n}\n"
+  }
+ ]
+}
