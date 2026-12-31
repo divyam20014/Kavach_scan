@@ -656,6 +656,7 @@ description = "Private key block header"
 regex = '''(-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----)'''
 keywords = ["-----begin"]
 severity = "critical"
+confidence = "potential"
 legacy_id = "CG-SEC-007"
 reference = "https://www.rfc-editor.org/rfc/rfc7468#section-10"
 
