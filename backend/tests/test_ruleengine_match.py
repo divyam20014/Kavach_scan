@@ -65,6 +65,11 @@ def test_js_spread_in_target_is_ordinary() -> None:
     assert len(run("javascript", "f($X)", "f(...args)\n")) == 1
 
 
+def test_object_literal_pattern_in_parentheses() -> None:
+    ms = run("javascript", "({..., a: $X, ...})", "f({b: 0, a: 1, c: 2})\nf({b: 0})\n")
+    assert [m.bindings["X"] for m in ms] == ["1"]
+
+
 def test_bad_pattern_is_refused() -> None:
     with pytest.raises(PatternError):
         compile_pattern("python", "f(")

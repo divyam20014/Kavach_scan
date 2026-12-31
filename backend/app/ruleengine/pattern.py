@@ -72,5 +72,9 @@ def compile_pattern(language: str, text: str) -> Pattern:
         if inner.type == "identifier" and inner.text.decode("utf-8", "replace") == ELLIPSIS:
             break
         node = inner
+    if node.type == "parenthesized_expression" and node.named_child_count == 1:
+        # `({...})` is how an object literal is written as a pattern in JavaScript; the
+        # parentheses only disambiguate it from a block and are not part of the match
+        node = node.named_children[0]
     names = frozenset(m.group(1) for m in re.finditer(META + "(" + _NAME + ")", source.decode()))
     return Pattern(language, text, node, source, names, tree)
