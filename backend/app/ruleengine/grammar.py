@@ -90,13 +90,16 @@ def _load(language: str) -> Language:
         return lang
 
 
+SMALL_SOURCE = 128 * 1024
+
+
 def parse(language: str, source: bytes, timeout: float | None = None) -> Tree:
     """Parse `source`; syntax errors still give a tree (check `root_node.has_error`).
 
     With `timeout` (seconds), parsing stops and `ParseTimeout` is raised when it takes longer.
     """
     parser = Parser(_load(language))
-    if timeout is None:
+    if timeout is None or len(source) <= SMALL_SOURCE:  # too small to need the clock
         return parser.parse(source)
     deadline = time.monotonic() + timeout
 

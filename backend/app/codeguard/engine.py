@@ -333,7 +333,18 @@ def _annotate_dependency_use(ctx: _Ctx, st: EngineStatus, findings: list[EngineF
                 texts[rel] = p.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-    n = depuse.annotate(findings, ctx.inv.files, texts)
+    blind = {"vue", "svelte", "typescript-module", "astro", "jupyter"} & set(ctx.inv.unsupported)
+    unread = [s for s in ctx.inv.skipped if "exceeds" in s or "unreadable" in s]
+    incomplete = (
+        "some source files were not indexed (" + ", ".join(sorted(blind)) + ")" if blind
+        else "some source files were too large or unreadable and were not indexed" if unread
+        else ""
+    )  # fmt: skip
+    try:
+        n = depuse.annotate(findings, ctx.inv.files, texts, incomplete=incomplete)
+    except Exception as exc:  # noqa: BLE001 - annotation must never cost the scan its findings
+        st.warnings.append(f"dependency use was not assessed ({exc.__class__.__name__})")
+        return
     st.warnings.append(
         f"dependency use: {n['imported']} imported, {n['not_imported_in_scope']} not imported, "
         f"{n['transitive']} transitive, {n['dev_only']} dev only, {n['unknown']} unknown")

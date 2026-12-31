@@ -83,7 +83,7 @@ Limits: summaries are computed only for files that could hold a source or sink o
 
 ## Limits and safety
 
-* Each rule/file pair has a budget of 1,000,000 steps and 2 s; a file as a whole gets 10 s of rule time and 5 s of parsing. A file over 1 MiB is not parsed. The syntax tree is indexed once per file, so a rule only visits nodes of its own pattern's type. Everything skipped is counted in the engine's warnings (with the reason) and listed in the run result, never dropped silently. An unexpected error in one rule loses only that rule's results for that file.
+* Each rule/file pair has a budget of 1,000,000 steps and 2 s; a file as a whole gets 20 s of rule time (summaries and rules together) and 5 s of parsing. A file over 1 MiB is not parsed. The syntax tree is indexed once per file, so a rule only visits nodes of its own pattern's type. Everything skipped is counted in the engine's warnings (with the reason) and listed in the run result, never dropped silently. An unexpected error in one rule loses only that rule's results for that file.
 * The matcher walks the tree iteratively, so very deep or very wide expressions cannot overflow the stack; the taint pass limits block nesting to 200 levels.
 * A file with syntax errors is still matched on the parts that parse. A BOM and CRLF line endings are handled.
 * A credential that appears in a matched line, anchor or trace is shown as `[REDACTED]`; text is masked in full before it is shortened, and a line of 8,000 characters or more is not shown at all.

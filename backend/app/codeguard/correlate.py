@@ -77,6 +77,8 @@ def _inline_suppressions(files: list[SourceFile]) -> dict[tuple[str, int], tuple
 
 
 MERGE_LINE_TOLERANCE = 2
+#: credentials: two different keys on neighbouring lines are two findings, so only the same line merges
+EXACT_LINE_CWES = frozenset({256, 259, 312, 321, 798})
 
 
 def _flaw_class(f: EngineFinding) -> str:
@@ -90,41 +92,76 @@ def _strength(f: EngineFinding) -> tuple[int, int, int]:
     return (-sev, _conf_rank(f.confidence), len(f.trace))
 
 
+def _clusters(members: list[EngineFinding], tolerance: int) -> list[list[EngineFinding]]:
+    """Groups of findings from different engines about one flaw: equal lines first, then chained
+    within `tolerance`. A group never holds two findings of one engine."""
+    groups: list[list[EngineFinding]] = []
+    for f in sorted(members, key=lambda x: x.line):
+        for g in groups:
+            if g[0].line == f.line and all(x.engine != f.engine for x in g):
+                g.append(f)
+                break
+        else:
+            groups.append([f])
+    if tolerance <= 0:
+        return groups
+    merged: list[list[EngineFinding]] = []
+    for g in groups:  # ascending by first line
+        last = merged[-1] if merged else None
+        if (
+            last is not None
+            and g[0].line - max(x.line for x in last) <= tolerance
+            and {x.engine for x in g}.isdisjoint({x.engine for x in last})
+        ):
+            last.extend(g)
+        else:
+            merged.append(list(g))
+    return merged
+
+
 def merge_engines(findings: list[EngineFinding]) -> tuple[list[EngineFinding], int]:
     """One finding per flaw when different engines report it: same file, same primary CWE, lines
-    within MERGE_LINE_TOLERANCE. The strongest finding wins and names the others; two findings of one
-    engine are never joined directly (that is the fingerprint's job)."""
+    within MERGE_LINE_TOLERANCE. The strongest finding wins and names the others; two findings of
+    one engine are never joined directly (that is the fingerprint's job), and a finding without a
+    line (history) or without a class is never merged."""
     groups: dict[tuple[str, str], list[EngineFinding]] = {}
     keep: list[EngineFinding] = []
     for f in findings:
         cls = _flaw_class(f)
-        if not cls:
+        if not cls or f.line <= 0:
             keep.append(f)
         else:
             groups.setdefault((f.path, cls), []).append(f)
     absorbed = 0
-    for members in groups.values():
-        clusters: list[list[EngineFinding]] = []
-        for f in sorted(members, key=lambda x: x.line):
-            last = clusters[-1] if clusters else None
-            if (last is not None and f.line - last[-1].line <= MERGE_LINE_TOLERANCE
-                    and all(g.engine != f.engine for g in last)):
-                last.append(f)
-            else:
-                clusters.append([f])
-        for cl in clusters:
+    for (_path, cls), members in groups.items():
+        exact = cls.startswith("cwe-") and int(cls[4:] or 0) in EXACT_LINE_CWES
+        for cl in _clusters(members, 0 if exact else MERGE_LINE_TOLERANCE):
             if len(cl) == 1:
                 keep.append(cl[0])
                 continue
             win = max(cl, key=_strength)
             others = [g for g in cl if g is not win]
-            best_sev = min((g.severity for g in cl if g.severity in SEVERITIES), key=SEVERITIES.index, default=win.severity)
+            best_sev = min(
+                (g.severity for g in cl if g.severity in SEVERITIES),
+                key=SEVERITIES.index,
+                default=win.severity,
+            )
             if best_sev != win.severity:
                 win.severity = best_sev
                 win.extra["severity_basis"] = "highest of merged engines"
+            win.confidence = max((g.confidence for g in cl), key=_conf_rank, default=win.confidence)
             win.trace = max((g.trace for g in cl), key=len)
-            win.extra["also_reported_as"] = ",".join(sorted({g.rule_id for g in others} - {win.rule_id}))
+            for g in others:  # what only a loser knew (route, class, source kind) is kept
+                for k, v in g.extra.items():
+                    win.extra.setdefault(k, v)
+                win.impact = win.impact or g.impact
+                win.secure_example = win.secure_example or g.secure_example
+                win.remediation = win.remediation or g.remediation
+            win.extra["also_reported_as"] = ",".join(
+                sorted({g.rule_id for g in others} - {win.rule_id})
+            )
             win.extra["merged_engines"] = ",".join(sorted({g.engine for g in cl}))
+            win.extra["merged_locations"] = ",".join(f"{g.path}:{g.line}" for g in cl)
             absorbed += len(others)
             keep.append(win)
     order = {id(f): i for i, f in enumerate(findings)}

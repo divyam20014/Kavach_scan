@@ -40,6 +40,9 @@ class Summary:
     param_sinks: dict[int, Trace]
     returns_source: Trace | None
     returns_params: frozenset[int]
+    #: the summary cannot model this function (nested functions, generators, starred or
+    #: destructured parameters, too many parameters): callers fall back to plain propagation
+    opaque: bool = False
 
 
 def _text(node: Any) -> str:
@@ -120,6 +123,11 @@ def _qualified_name(fn: Any) -> tuple[str, bool] | None:
             if n is not None:
                 cls.append(_text(n))
             in_class = in_class or direct
+        elif p.type in FUNC_TYPES:
+            n = p.child_by_field_name("name")
+            if n is not None:  # a nested function is not callable by its bare name
+                cls.append(_text(n))
+            direct = False
         elif p.type not in ("block", "class_body", "decorated_definition"):
             direct = False
         p = p.parent
@@ -167,6 +175,7 @@ def summarize(
     path: str,
     summaries: dict[str, Summary] | None = None,
     memo: dict[int, Summary] | None = None,
+    skipped: list[str] | None = None,
 ) -> list[Summary]:
     """One summary per named function. `memo` (function start byte -> its last summary) lets a
     later round reuse the result of a function that calls nothing whose summary says anything."""
@@ -205,13 +214,15 @@ def summarize(
         qual, in_class = qn
         params = _params(fn, in_class)
         sinks = sinks_by_fn.get(fn.id, [])
-        has_return, calls = _scan(fn, body, budget)
+        has_return, calls, odd = _scan(fn, body, budget)
+        opaque = odd or len(params) > MAX_PARAMS or any(not n or n.startswith("*") for n in params)
         prior = memo.get(fn.start_byte) if memo is not None else None
-        if prior is not None and not _uses_news(resolver, calls):
-            out.append(prior)  # nothing it calls says anything new
+        resolves = _resolves_any(resolver, calls)
+        if prior is not None and not resolves:
+            out.append(prior)  # it calls nothing the table knows: nothing can have changed
             continue
-        if not sinks and not has_return and not _uses_news(resolver, calls):
-            s = Summary(qual, path, params, {}, None, frozenset())
+        if not sinks and not has_return and not resolves:
+            s = Summary(qual, path, params, {}, None, frozenset(), opaque)
             if memo is not None:
                 memo[fn.start_byte] = s
             out.append(s)  # no sink, nothing returned: a call to it does nothing
@@ -230,47 +241,48 @@ def summarize(
                     else:
                         continue
                 flow = _analyse(ctx, fn, body, sinks, {name: ((line, "param", name),)}, {})
-                hits = [m for m in flow.out if m.trace and m.trace[0][1] == "param"]
-                if hits:
-                    param_sinks[i] = tuple(hits[0].trace)
+                if flow.out:  # only this parameter is tainted here, so any hit is its own
+                    param_sinks[i] = tuple(flow.out[0].trace)
                 if flow.returns:
                     ret_params.add(i)
         except NestTooDeep:
+            if skipped is not None:
+                skipped.append(qual)
             continue
-        s = Summary(qual, path, params, param_sinks, ret_source, frozenset(ret_params))
+        s = Summary(qual, path, params, param_sinks, ret_source, frozenset(ret_params), opaque)
         if memo is not None:
             memo[fn.start_byte] = s
         out.append(s)
     return out
 
 
-def _scan(fn: Any, body: Any, budget: Budget) -> tuple[bool, list[Any]]:
-    """Whether a function returns a value, and its call nodes (nested functions excluded)."""
+def _scan(fn: Any, body: Any, budget: Budget) -> tuple[bool, list[Any], bool]:
+    """Whether a function returns a value, its call nodes (nested functions excluded), and
+    whether it holds anything a summary cannot model (a nested function, `yield`)."""
     has_return = body.type not in CONTAINERS
     calls: list[Any] = []
+    odd = False
     stack = [body]
     while stack:
         n = stack.pop()
         budget.tick()
         if n.type in FUNC_TYPES and n is not fn:
+            odd = True
             continue
+        if n.type in ("yield", "yield_expression", "await", "await_expression"):
+            odd = n.type.startswith("yield") or odd
         if n.type == "return_statement":
             has_return = True
         elif n.type in CALLS:
             calls.append(n)
         stack.extend(n.named_children)
-    return has_return, calls
+    return has_return, calls, odd
 
 
-def _uses_news(resolver: _Flow | None, calls: list[Any]) -> bool:
-    """True when some call resolves to a summary that sinks or returns tainted data."""
-    if resolver is None:
-        return False
-    for c in calls:
-        s = resolver._callee(c)
-        if s is not None and (s.param_sinks or s.returns_params or s.returns_source is not None):
-            return True
-    return False
+def _resolves_any(resolver: _Flow | None, calls: list[Any]) -> bool:
+    """True when some call resolves to a summary (even a harmless one: a sanitizing helper
+    changes what the caller's earlier, plain-propagation result said)."""
+    return resolver is not None and any(resolver._callee(c) is not None for c in calls)
 
 
 def local_table(items: list[Summary]) -> dict[str, Summary]:
@@ -290,16 +302,17 @@ def summarize_file(
     path: str,
     rounds: int = MAX_CALL_DEPTH,
     outer: dict[str, Summary] | None = None,
+    skipped: list[str] | None = None,
 ) -> list[Summary]:
     """Summaries that already know about calls between the file's own functions.
 
     Round k+1 applies the round-k summaries, so a chain of N helpers needs N rounds: the limit
     is MAX_CALL_DEPTH. It stops early once a round changes nothing (recursion settles there)."""
     memo: dict[int, Summary] = {}
-    items = summarize(spec, language, tree, source, budget, path, outer, memo)
+    items = summarize(spec, language, tree, source, budget, path, outer, memo, skipped)
     for _ in range(rounds - 1):
         table = {**(outer or {}), **local_table(items)}
-        nxt = summarize(spec, language, tree, source, budget, path, table, memo)
+        nxt = summarize(spec, language, tree, source, budget, path, table, memo, skipped)
         if nxt == items:
             break
         items = nxt

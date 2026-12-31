@@ -23,9 +23,10 @@ from app.secretscan.mask import mask_secrets
 
 PACK_DIR = Path(__file__).parent / "rules"
 MAX_FILE_BYTES = 1024 * 1024
-FILE_SECONDS = 10.0
+FILE_SECONDS = 20.0
 PARSE_SECONDS = 5.0
 MAX_SUMMARIES = 20_000
+MAX_NEST_NOTE = 200
 ID_PREFIX = "KV-R-"
 LONG_TEXT = 8000  # mask_secrets leaves longer text alone, so such text is never shown
 NAMED = {
@@ -97,9 +98,8 @@ def _finding(
         TraceStep(step[3] if len(step) > 3 else path, step[0], step[1], _show(step[2], 160), "")
         for step in m.trace
     ]
-    via = "|via:" + ",".join(f"{s.path}:{s.description}" for s in trace if s.kind == "call")
-    if any(s.kind == "call" for s in trace):
-        anchor += via
+    if m.trace and len(m.trace[-1]) > 3:  # the sink itself is in a called function
+        anchor += "|via:" + ",".join(f"{s.path}:{s.description}" for s in trace if s.kind == "call")
     extra = {"rule_version": "1", "rule_source": rule.source}
     if m.trace:
         extra["flow"] = "taint"
@@ -180,7 +180,9 @@ def _relevant(
             tables[r.id].add(path, [], info.imports)
     importers: dict[str, set[str]] = {}
     edges: dict[str, set[str]] = {}
-    scratch = next(iter(tables.values()), None)
+    scratch = project.SummaryTable()  # every file, whatever its language: the import graph
+    for path, info in infos.items():
+        scratch.add(path, [], info.imports)
     out: dict[str, set[str]] = {}
     for r in taint_rules:
         seeds = {p for p, i in infos.items() if r.id in i.sinks or r.id in i.sources}
@@ -189,10 +191,9 @@ def _relevant(
             and any(r.id in i.sources for i in infos.values())
         ):
             continue
-        table = tables[r.id]
         for p in infos:
             if p not in edges:
-                edges[p] = table.imported_files(p) if scratch is not None else set()
+                edges[p] = scratch.imported_files(p)
                 for q in edges[p]:
                     importers.setdefault(q, set()).add(p)
         rel = set(seeds)
@@ -238,6 +239,7 @@ def _summaries(
     relevant, tables = _relevant(infos, taint_rules)
     todo: dict[str, tuple[SourceFile, str, list[Rule]]] = {}
     failed: dict[str, int] = {}
+    nested: list[str] = []
     total = 0
     capped = False
 
@@ -256,14 +258,20 @@ def _summaries(
             fail("file could not be parsed in time")
             continue
         todo[path] = (sf, language, rules)
+        deadline = time.monotonic() + FILE_SECONDS
         for r in rules:
             items: list[summary.Summary] = []
+            left = deadline - time.monotonic()
             if total >= MAX_SUMMARIES:
                 capped = True
+            elif left <= 0:
+                fail("file time limit reached")
             else:
-                budget = Budget(index=index, max_nodes=3_000_000, max_seconds=FILE_SECONDS)
+                budget = Budget(index=index, max_nodes=3_000_000, max_seconds=left)
                 try:
-                    items = summary.summarize_file(r.taint, language, tree, source, budget, path)
+                    items = summary.summarize_file(
+                        r.taint, language, tree, source, budget, path, skipped=nested
+                    )
                 except BudgetExceeded:
                     fail("summarising went over its limits")
                 except Exception:  # noqa: BLE001 - one file must not stop the pass
@@ -271,7 +279,11 @@ def _summaries(
                 items = items[: MAX_SUMMARIES - total]
             tables[r.id].add(path, items, info.imports)
             total += len(items)
-    _refine(tables, todo, checkpoint)
+    refine_failed = _refine(tables, todo, checkpoint)
+    if refine_failed:
+        failed["cross-file refinement failed or ran out of time"] = refine_failed
+    if nested:
+        failed[f"functions nested over {MAX_NEST_NOTE} levels were skipped"] = len(set(nested))
     res.summaries = total
     note = (
         f"{total} function summaries; {sum(failed.values())} files not summarised"
@@ -287,8 +299,11 @@ def _refine(
     tables: dict[str, project.SummaryTable],
     todo: dict[str, tuple[SourceFile, str, list[Rule]]],
     checkpoint: Callable[[], None],
-) -> None:
-    """Let summaries see those of the files they import, a few rounds, until nothing changes."""
+) -> int:
+    """Let summaries see those of the files they import, a few rounds, until nothing changes.
+    Returns how many (file, rule) refinements failed or ran out of time."""
+    failures = 0
+    spent: dict[str, float] = {}
     changed: dict[str, set[str]] = {rid: set(todo) for rid in tables}
     for _ in range(summary.MAX_CALL_DEPTH - 1):
         nxt: dict[str, set[str]] = {rid: set() for rid in tables}
@@ -300,20 +315,27 @@ def _refine(
                     continue
                 checkpoint()
                 new: list[summary.Summary] | None = None
+                left = FILE_SECONDS - spent.get(path, 0.0)
+                if left <= 0:
+                    failures += 1
+                    continue
+                t0 = time.monotonic()
                 try:
                     tree, source, index = _parse(sf, language)
-                    budget = Budget(index=index, max_nodes=3_000_000, max_seconds=FILE_SECONDS)
+                    budget = Budget(index=index, max_nodes=3_000_000, max_seconds=left)
                     new = summary.summarize_file(
                         r.taint, language, tree, source, budget, path, outer=outer
                     )
-                except Exception:  # noqa: BLE001, S110 - keep the previous summaries
-                    pass
+                except Exception:  # noqa: BLE001 - keep the previous summaries, and say so
+                    failures += 1
+                spent[path] = spent.get(path, 0.0) + time.monotonic() - t0
                 if new is not None and new != table.items(path):
                     table.add(path, new, table.imports_of(path))
                     nxt[r.id].add(path)
         changed = nxt
         if not any(changed.values()):
             break
+    return failures
 
 
 def analyze(

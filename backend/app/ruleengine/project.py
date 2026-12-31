@@ -21,9 +21,24 @@ def _norm(path: str) -> str:
 
 
 # --- import bindings --------------------------------------------------------------------------
-_PY_FROM = re.compile(r"^[ \t]*from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+(\([^)]*\)|[^\n]*)", re.M)
-_PY_IMPORT = re.compile(r"^[ \t]*import[ \t]+([^\n;#]+)", re.M)
+_PY_FROM = re.compile(
+    r"^[ \t]{0,40}from[ \t]{1,20}(\.{0,10}[\w.]{0,200})[ \t]{1,20}import[ \t]{1,20}"
+    r"(\([^)]{0,4000}\)|[^\n]{0,2000})",
+    re.M,
+)
+_PY_IMPORT = re.compile(r"^[ \t]{0,40}import[ \t]{1,20}([^\n;#]{1,2000})", re.M)
 _PY_ALIAS = re.compile(r"([\w.]+)(?:[ \t]+as[ \t]+(\w+))?")
+
+
+AMBIGUOUS = "?:?"
+
+
+def _bind(out: dict[str, str], name: str, value: str) -> None:
+    """A name bound twice to different things is ambiguous and is never resolved."""
+    if name in out and out[name] != value:
+        out[name] = AMBIGUOUS
+    else:
+        out[name] = value
 
 
 def _python_imports(text: str) -> dict[str, str]:
@@ -38,27 +53,30 @@ def _python_imports(text: str) -> dict[str, str]:
         for item in names.split(","):
             a = _PY_ALIAS.match(item.strip())
             if a and a.group(1) != "*":
-                out[a.group(2) or a.group(1)] = f"{module}:{a.group(1)}"
+                _bind(out, a.group(2) or a.group(1), f"{module}:{a.group(1)}")
     for m in _PY_IMPORT.finditer(text):
         if len(out) >= MAX_BINDINGS:
             break
         for item in m.group(1).split(","):
             a = _PY_ALIAS.match(item.strip())
             if a:
-                out[a.group(2) or a.group(1)] = f"{a.group(1)}:"
+                _bind(out, a.group(2) or a.group(1), f"{a.group(1)}:")
     return out
 
 
-_JS_FROM = re.compile(r"""import\s+([^'"()]+?)\s+from\s*(['"])([^'"\n]+)\2""")
+_JS_FROM = re.compile(
+    r"""import\s{1,40}([^'"()\s][^'"()]{0,1500}?)\s{1,40}from\s{0,40}(['"])([^'"\n]{1,300})\2"""
+)
 _JS_REQUIRE = re.compile(
-    r"""(?:const|let|var)\s+(\{[^}]*\}|[\w$]+)\s*=\s*require\(\s*(['"])([^'"\n]+)\2\s*\)(\.[\w$]+)?"""
+    r"""(?:const|let|var)\s{1,40}(\{[^}]{0,1500}\}|[\w$]{1,200})\s{0,40}=\s{0,40}require\(\s{0,40}"""
+    r"""(['"])([^'"\n]{1,300})\2\s{0,40}\)(\.[\w$]{1,200})?"""
 )
 _NAMED = re.compile(r"([\w$]+)\s*(?:(?:as|:)\s*([\w$]+))?")
 
 
 def _named(block: str, spec: str, out: dict[str, str]) -> None:
     for m in _NAMED.finditer(block.strip("{} \n\t")):
-        out[m.group(2) or m.group(1)] = f"{spec}:{m.group(1)}"
+        _bind(out, m.group(2) or m.group(1), f"{spec}:{m.group(1)}")
 
 
 def _js_imports(text: str) -> dict[str, str]:
@@ -115,6 +133,8 @@ class SummaryTable:
         path = _norm(path)
         out: set[str] = set()
         for bound in self._imports.get(path, {}).values():
+            if bound == AMBIGUOUS:
+                continue
             module, _, name = bound.rpartition(":")
             file = self._locate(path, module)
             if file is not None and file != path:
@@ -210,6 +230,8 @@ class SummaryTable:
         """What an imported name stands for: ("func", Summary) or ("module", file path)."""
         bound = self._imports.get(path, {}).get(alias)
         if bound is None:
+            return None
+        if bound == AMBIGUOUS:
             return None
         module, _, name = bound.rpartition(":")
         if name == "default":

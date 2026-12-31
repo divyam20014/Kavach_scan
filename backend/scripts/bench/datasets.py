@@ -629,7 +629,7 @@ def seed_dependency_use_repo(dest: Path, seed: int = 1) -> list[tuple[str, str, 
     put("requirements.txt", "".join(f"{n}=={v}\n" for n, v in py))
     put("go.mod", "module example.com/app\n\ngo 1.20\n\nrequire golang.org/x/text v0.3.0\n")
     put("app/main.py", "import yaml\nfrom PIL import Image\nimport requests\nimport jinja2\n")
-    put("tests/test_main.py", "import urllib3\n")  # imported only from a test: not a live import
+    put("spec/checks.py", "import urllib3\n")  # imported only from a test: not a live import
     direct = {"lodash": "4.17.10", "express": "4.16.0", "@aws-sdk/client-s3": "3.0.0",
               "left-pad": "1.1.0", "moment": "2.19.0", "@scope/unused": "1.0.0"}  # fmt: skip
     dev = {"jest": "26.0.0", "mocha": "8.0.0"}

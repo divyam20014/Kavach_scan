@@ -11,6 +11,7 @@ that were tainted where it is defined. There is no flow between files and no pro
 
 from __future__ import annotations
 
+import re
 from bisect import bisect_left
 from dataclasses import dataclass
 from typing import Any
@@ -51,6 +52,11 @@ NAME_TYPES = frozenset({"identifier", "attribute", "member_expression"})
 SUBSCRIPTS = frozenset({"subscript", "subscript_expression"})
 CALLS = frozenset({"call", "call_expression", "new_expression"})
 MAX_STEPS = 10
+_WORD = re.compile(r"[A-Za-z_$][\w$]*")
+_LOCAL_DEF = re.compile(
+    r"(?:\bdef|\bfunction|\bclass|\bconst|\blet|\bvar)\s+([A-Za-z_$][\w$]*)|^\s*([A-Za-z_$][\w$]*)\s*=(?!=)",
+    re.M,
+)
 MAX_NEST = 200
 SNIPPET_CAP = 4000
 
@@ -100,6 +106,7 @@ class _Flow:
     ) -> None:
         self.summaries = summaries
         self.reported_calls: set[int] = set()
+        self._locals: dict[int, set[str]] = {}
         self.source, self.budget = source, budget
         self.src, self.san = src_ranges, san
         self.sinks = sorted(sinks, key=lambda m: m.start_byte)
@@ -128,7 +135,7 @@ class _Flow:
                 continue
             if self.summaries and t in CALLS:
                 callee = self._callee(n)
-                if callee is not None:
+                if callee is not None and not callee.opaque and not self._spread(n):
                     hit = self._call_value(n, callee, env)
                     if hit is not None:
                         return hit
@@ -157,7 +164,8 @@ class _Flow:
         if fn is None or self.summaries is None:
             return None
         if fn.type == "identifier":
-            return self.summaries.get(fn.text.decode("utf-8", "replace"))
+            name = fn.text.decode("utf-8", "replace")
+            return None if self._shadowed(call, name) else self.summaries.get(name)
         if fn.type in ("attribute", "member_expression"):
             obj = fn.child_by_field_name("object")
             attr = fn.child_by_field_name("attribute") or fn.child_by_field_name("property")
@@ -178,6 +186,39 @@ class _Flow:
                 )
                 return self.summaries.get(key)
         return None
+
+    @staticmethod
+    def _spread(call: Any) -> bool:
+        args = call.child_by_field_name("arguments")
+        return args is not None and any(
+            c.type in ("list_splat", "dictionary_splat", "spread_element")
+            for c in args.named_children
+        )
+
+    def _shadowed(self, call: Any, name: str) -> bool:
+        """True when `name` is a parameter or a local definition of an enclosing function."""
+        p = call.parent
+        while p is not None:
+            if p.type in FUNC_TYPES:
+                names = self._locals.get(p.id)
+                if names is None:
+                    params = p.child_by_field_name("parameters") or p.child_by_field_name(
+                        "parameter"
+                    )
+                    names = (
+                        set(_WORD.findall(params.text.decode("utf-8", "replace")))
+                        if params
+                        else set()
+                    )
+                    body = p.child_by_field_name("body")
+                    if body is not None and body.type in CONTAINERS:
+                        text = body.text[:50000].decode("utf-8", "replace")
+                        names.update(a or b for a, b in _LOCAL_DEF.findall(text))
+                    self._locals[p.id] = names
+                if name in names:
+                    return True
+            p = p.parent
+        return False
 
     @staticmethod
     def _arguments(call: Any, params: tuple[str, ...]) -> list[tuple[int, Any]]:
@@ -244,7 +285,10 @@ class _Flow:
                         steps = [
                             *hit,
                             (line, "call", f"passes a tainted value to {name}"),
-                            *_tag(trace[1:], callee.path),
+                            *_tag(
+                                trace[1:] if trace and trace[0][1] == "param" else trace,
+                                callee.path,
+                            ),
                         ]
                         self.out.append(
                             Match(line, n.end_point[0] + 1, n.start_byte, n.end_byte, {}, n, steps)

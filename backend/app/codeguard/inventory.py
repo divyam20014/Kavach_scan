@@ -37,7 +37,8 @@ TEMPLATE_EXT = frozenset({".ejs", ".hbs", ".handlebars", ".pug", ".jade", ".swig
 _TEMPLATE_DIR = re.compile(r"(?:^|/)(?:views?|templates?)/")
 UNSUPPORTED_SOURCE_EXT = {
     ".dart": "dart", ".lua": "lua", ".pl": "perl", ".groovy": "groovy", ".ex": "elixir", ".exs": "elixir",
-    ".hs": "haskell", ".clj": "clojure",
+    ".hs": "haskell", ".clj": "clojure", ".vue": "vue", ".svelte": "svelte", ".astro": "astro",
+    ".mts": "typescript-module", ".cts": "typescript-module", ".ipynb": "jupyter",
 }
 # `.m`/`.mm` are shared with MATLAB/Mathematica, so they count as Objective-C only with its markers.
 OBJC_EXT = frozenset({".m", ".mm"})

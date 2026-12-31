@@ -27,6 +27,8 @@ class Use:
 class ImportIndex:
     by_module: dict[str, list[Use]] = field(default_factory=dict)
     dynamic_files: set[str] = field(default_factory=set)
+    #: why this index may miss imports ("" when it should see all of them)
+    incomplete: str = ""
 
 
 @dataclass(frozen=True)
@@ -59,7 +61,7 @@ PYTHON_ALIASES: dict[str, tuple[str, ...]] = {
     "mysql-python": ("MySQLdb",),
     "setuptools": ("setuptools", "pkg_resources"),
     "python-jose": ("jose",),
-    "python-multipart": ("multipart",),
+    "python-multipart": ("multipart", "python_multipart"),
     "python-dotenv": ("dotenv",),
     "python-magic": ("magic",),
     "python-slugify": ("slugify",),
@@ -106,7 +108,6 @@ PYTHON_ALIASES: dict[str, tuple[str, ...]] = {
     "ldap3": ("ldap3",),
     "gitpython": ("git",),
     "pyscaffold": ("pyscaffold",),
-    "pywin32": ("win32api", "win32con", "pythoncom"),
     "zope-interface": ("zope.interface",),
 }
 
@@ -146,52 +147,53 @@ def _py_top(name: str) -> str:
     return name.split(".", 1)[0]
 
 
-class _PyVisitor(ast.NodeVisitor):
-    def __init__(self) -> None:
-        self.found: list[tuple[int, str]] = []
-        self.dynamic = False
-
-    def visit_Import(self, node: ast.Import) -> None:  # noqa: N802
-        for a in node.names:
-            self.found.append((node.lineno, _py_top(a.name)))
-
-    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:  # noqa: N802
-        if node.level == 0 and node.module:
-            self.found.append((node.lineno, _py_top(node.module)))
-
-    def visit_Call(self, node: ast.Call) -> None:  # noqa: N802
-        fn = node.func
-        name = (
-            fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else ""
-        )
-        if name in ("__import__", "import_module"):
-            arg = node.args[0] if node.args else None
-            if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value:
-                self.found.append((node.lineno, _py_top(arg.value)))
-            else:
-                self.dynamic = True
-        self.generic_visit(node)
+def _py_walk(tree: ast.AST) -> tuple[list[tuple[int, str]], bool]:
+    found: list[tuple[int, str]] = []
+    dynamic = False
+    for node in ast.walk(tree):  # not NodeVisitor: a deep expression must not hit the recursion limit
+        if isinstance(node, ast.Import):
+            found.extend((node.lineno, _py_top(a.name)) for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.level == 0 and node.module:
+                found.append((node.lineno, _py_top(node.module)))
+        elif isinstance(node, ast.Call):
+            fn = node.func
+            name = fn.id if isinstance(fn, ast.Name) else fn.attr if isinstance(fn, ast.Attribute) else ""
+            if name in ("__import__", "import_module"):
+                arg = node.args[0] if node.args else None
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value:
+                    found.append((node.lineno, _py_top(arg.value)))
+                else:
+                    dynamic = True
+    found.sort()
+    return found, dynamic
 
 
 _PY_LINE = re.compile(r"^\s*(?:from|import)\s+([A-Za-z_][\w.]*)", re.M)
+
+
+def _python_regex(text: str) -> tuple[list[tuple[int, str]], bool]:
+    out = [
+        (text.count("\n", 0, m.start(1)) + 1, _py_top(m.group(1))) for m in _PY_LINE.finditer(text)
+    ]
+    return out, bool(re.search(r"(?:__import__|import_module)\s*\(\s*[^'\")\s]", text))
 
 
 def _python_uses(text: str) -> tuple[list[tuple[int, str]], bool]:
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
-        out = [
-            (text.count("\n", 0, m.start(1)) + 1, _py_top(m.group(1)))
-            for m in _PY_LINE.finditer(text)
-        ]
-        return out, bool(re.search(r"(?:__import__|import_module)\s*\(\s*[^'\")\s]", text))
-    v = _PyVisitor()
-    v.visit(tree)
-    return v.found, v.dynamic
+        return _python_regex(text)
+    try:
+        return _py_walk(tree)
+    except (RecursionError, MemoryError):
+        return _python_regex(text)
 
 
-_BLOCK = re.compile(r"/\*.*?\*/", re.S)
-_LINE = re.compile(r"(?<![:\w'\"\\])//[^\n]*")
+# Strings are tokens too, so a comment marker inside a string (`'/api/*'`) starts no comment.
+_TOKEN = re.compile(
+    r"""//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\[\s\S]|[^`\\])*`"""
+)
 _FROM = re.compile(r"""\bfrom\s*(['"])([^'"\n]+)\1""")
 _BARE = re.compile(r"""(?<![\w.$])import\s*(['"])([^'"\n]+)\1""")
 _CALL = re.compile(r"(?<![\w.$])(require|import)\s*\(\s*")
@@ -199,7 +201,8 @@ _LITERAL = re.compile(r"""(['"])([^'"\n$`]+)\1\s*[,)]""")
 
 
 def _blank(m: re.Match[str]) -> str:
-    return re.sub(r"[^\n]", " ", m.group(0))
+    tok = m.group(0)
+    return re.sub(r"[^\n]", " ", tok) if tok.startswith(("//", "/*")) else tok
 
 
 def _js_top(spec: str) -> str | None:
@@ -215,7 +218,7 @@ def _js_top(spec: str) -> str | None:
 
 
 def _js_uses(text: str) -> tuple[list[tuple[int, str]], bool]:
-    text = _LINE.sub(_blank, _BLOCK.sub(_blank, text))
+    text = _TOKEN.sub(_blank, text)
     out: list[tuple[int, str]] = []
     dynamic = False
 
@@ -249,6 +252,7 @@ def index_imports(files: list[SourceFile]) -> ImportIndex:
             continue
         text = f.text
         if len(text) > MAX_SCAN_CHARS:
+            idx.incomplete = idx.incomplete or "a very large file was only partly read"
             text = text[:MAX_SCAN_CHARS]
             text = text[: text.rfind("\n") + 1] or text
         found, dynamic = scan(text)
@@ -393,14 +397,11 @@ def classify(
     declared, broken = _declared_cache or _declared(manifest_text)
     key = _key(eco, package)
     decl = [(p, m[key]) for p, m in declared.get(eco, {}).items() if key in m]
-    if _base(source_file) in LOCKFILES and not decl:
-        if broken:
-            return DepUse("unknown", (), "a manifest could not be parsed")
-        return DepUse(
-            "transitive", (), "found only in a lockfile, not declared by any manifest in the scan"
-        )
+    lock_only = _base(source_file) in LOCKFILES and not decl
+    if lock_only and broken:
+        return DepUse("unknown", (), "a manifest could not be parsed")
     declared_dev = bool(decl) and all(dev for _, dev in decl)
-    if not decl and not _parse_manifest_kind(_base(source_file)):
+    if not decl and not lock_only and not _parse_manifest_kind(_base(source_file)):
         return DepUse("unknown", (), "the declaring file is not a known manifest")
     guess = import_names(eco, package)
     assert guess is not None
@@ -409,6 +410,10 @@ def classify(
     live = [u for u in uses if not u.dev]
     if live:
         return DepUse("imported", tuple(live[:3]), "imported by non-test code")
+    if lock_only:
+        return DepUse(
+            "transitive", (), "found only in a lockfile, not declared by any manifest in the scan"
+        )
     if declared_dev:
         return DepUse("dev_only", tuple(uses[:3]), "declared as a development dependency only")
     if uses:
@@ -417,6 +422,8 @@ def classify(
         return DepUse("unknown", (), "the import name is a guess and no import matched")
     if index.dynamic_files:
         return DepUse("unknown", (), "the project imports modules by a computed name")
+    if index.incomplete:
+        return DepUse("unknown", (), index.incomplete)
     return DepUse("not_imported_in_scope", (), "no import of this package in the scanned source")
 
 
@@ -430,10 +437,12 @@ def annotate(
     findings: list[object],
     files: list[SourceFile],
     manifest_text: dict[str, str] | None = None,
+    incomplete: str = "",
 ) -> dict[str, int]:
     """Set extra["dep_use"], ["dep_use_evidence"] and ["dep_use_reason"] on dependency findings."""
     counts = dict.fromkeys(STATES, 0)
     index = index_imports(files)
+    index.incomplete = index.incomplete or incomplete
     texts = manifest_text or {}
     cache = _declared(texts)
     for f in findings:
