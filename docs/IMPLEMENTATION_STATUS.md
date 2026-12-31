@@ -678,3 +678,7 @@ Built: `backend/app/advisory/` (OSV model and parser, version comparison for npm
 ## Roadmap Phase 2 (dependency scanner): advisory snapshot in the repository scan (2026-12-30, TBD-125 to TBD-129)
 
 Built: `app/scanners/repo_scan/advisory_match.py` (match packages against `AdvisoryStore`, alias merging, "not checked" reporting), `app/advisory/cvss.py` (CVSS v3 severity), snapshot-first matching in `dependency_scanner.scan` for the repository scan and CodeGuard's `dependencies` engine, severity/fix/KEV/EPSS in repo-scan findings, CodeGuard results and the CycloneDX export, five lockfile parsers (`Cargo.lock`, `Gemfile.lock`, `uv.lock`, `mix.lock`, `pubspec.lock`), a per-reader shard cache, and an SCA dataset in the benchmark harness (`--advisory-data-dir`). Tests: `test_repo_scan_advisory_match.py`, `test_advisory_cvss.py`, `test_manifest_parsers_more.py`, `test_bench_sca.py`, slow `test_dependency_perf.py`. Not built: OS-package and container-image scanning, a Composer comparator, direct/dev flags, license policy, any UI for the new fields. Details: `docs/DEPENDENCY_SCANNING.md`.
+
+## Roadmap Phase 3: secrets scanner (2026-12-31)
+
+Implemented: one shared detection core (`app/secretscan/`, about 100 rules in `rules.toml`) used by CodeGuard, the repository scan and git history; decoding of base64/hex/percent-encoded values; offline structural validators; `.gitleaksignore`, `.kavachignore` and inline allow markers; `since_ref` for incremental history scans. Tests: `tests/test_secretscan_*.py`. See `docs/SECRET_SCANNING.md` and TBD-130 to TBD-134.
