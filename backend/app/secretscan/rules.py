@@ -1,7 +1,8 @@
 """Secret detection rules: a strict TOML rule format, loaded once and validated completely.
 
-A malformed rule file is a hard error naming the rule and the field. It never yields a silently shorter
-rule set, because a rule that quietly fails to load is a credential class that quietly stops being found.
+A malformed rule file is a hard error naming the rule and the field. It never yields a silently
+shorter rule set: a rule that quietly fails to load is a credential class that quietly stops
+being found.
 """
 
 from __future__ import annotations
@@ -82,7 +83,7 @@ class Rule:
         return not any(a.search(secret) for a in self.allow)
 
     def matches(self, text: str) -> list[str]:
-        """Captured secret values in `text` that pass this rule's gates (no keyword prefilter here)."""
+        """Captured secret values in `text` passing this rule's gates (no keyword prefilter)."""
         out: list[str] = []
         for m in self.regex.finditer(text):
             value = m.group(self.secret_group)
