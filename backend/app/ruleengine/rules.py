@@ -418,7 +418,11 @@ def load_rules(text: str, source: str = "<string>") -> list[Rule]:
     if len(text.encode("utf-8", "replace")) > MAX_FILE_BYTES:
         raise RuleFileError(f"{source}: rule file is larger than {MAX_FILE_BYTES} bytes")
     try:
-        doc = yaml.load(text, Loader=_SafeStrictLoader)  # noqa: S506 - SafeLoader subclass
+        loader = _SafeStrictLoader(text)  # a SafeLoader subclass
+        try:
+            doc = loader.get_single_data()
+        finally:
+            loader.dispose()
     except yaml.YAMLError as exc:
         raise RuleFileError(f"{source}: not valid YAML: {exc}") from exc
     except RecursionError as exc:
