@@ -53,6 +53,10 @@ MAX_STEPS = 10
 MAX_NEST = 200
 SNIPPET_CAP = 4000
 
+class NestTooDeep(BudgetExceeded):
+    """Code nested deeper than MAX_NEST levels; a summary pass skips just that function."""
+
+
 Origin = tuple[tuple[int, str, str], ...]
 Env = dict[str, Origin]
 
@@ -91,6 +95,7 @@ class _Flow:
         self.depth = 0
         self.nest = 0
         self.closure: dict[int, Env] = {}
+        self.returns: list[Origin] = []  # taint of each `return` value seen (summary pass)
 
     # -- expressions -----------------------------------------------------------------------
     def tainted(self, node: Any, env: Env) -> Origin | None:
@@ -242,7 +247,7 @@ class _Flow:
         self.nest += 1
         try:
             if self.nest > MAX_NEST:
-                raise BudgetExceeded(f"code nested more than {MAX_NEST} levels deep")
+                raise NestTooDeep(f"code nested more than {MAX_NEST} levels deep")
             return self._run(node, env, scope)
         finally:
             self.nest -= 1
@@ -257,6 +262,11 @@ class _Flow:
             for child in node.named_children:
                 env = self.run(child, env, scope)
             return env
+        if t == "return_statement":
+            value = node.named_children[0] if node.named_children else None
+            hit = None if value is None else self.tainted(value, env)
+            if hit is not None:
+                self.returns.append((*hit, (node.start_point[0] + 1, "return", _snippet(value))))
         if t == "try_statement":
             return self._try(node, env, scope)
         if t in BRANCHES:
