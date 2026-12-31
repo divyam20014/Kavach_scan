@@ -156,7 +156,12 @@ class _Flow:
         if fn.type in ("attribute", "member_expression"):
             obj = fn.child_by_field_name("object")
             attr = fn.child_by_field_name("attribute") or fn.child_by_field_name("property")
-            if obj is None or attr is None or obj.text not in (b"self", b"cls", b"this"):
+            if obj is None or attr is None:
+                return None
+            if obj.text not in (b"self", b"cls", b"this"):
+                recv = obj.text.decode("utf-8", "replace")  # a module alias: `h.run(...)`
+                if recv.replace(".", "").replace("_", "").replace("$", "").isalnum():
+                    return self.summaries.get(f"{recv}.{attr.text.decode('utf-8', 'replace')}")
                 return None
             p = call.parent
             while p is not None and p.type not in CLASS_TYPES:

@@ -99,3 +99,15 @@ def test_javascript_helper_and_handler() -> None:
     code = "function run(h) { el.innerHTML = h; }\nfunction handler() { run(location.hash); }\n"
     ms = flows(code, "javascript", JS)
     assert [m.start_line for m in ms] == [2]
+
+
+def test_module_alias_call_uses_the_dotted_summary_name() -> None:
+    spec = load_rules(PY)[0].taint
+    helper = prepare(RUN)
+    s = summary.summarize(
+        spec, "python", grammar.parse("python", helper), helper, Budget(max_seconds=5), "helpers.py"
+    )[0]
+    code = prepare("def v(request):\n    h.run(request.args.get('c'))\n")
+    tree = grammar.parse("python", code)
+    ms = taint.run(spec, "python", tree, code, Budget(max_seconds=5), summaries={"h.run": s})
+    assert [m.start_line for m in ms] == [2]
