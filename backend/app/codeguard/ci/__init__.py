@@ -50,6 +50,7 @@ class CiResult:
     markdown: str
     baseline_doc: dict[str, Any]
     context: dict[str, str] = field(default_factory=dict)
+    hidden_by_triage: int = 0
 
     def as_json(self) -> dict[str, Any]:
         return {"gate": self.gate, "context": self.context, "engines": self.engines, "findings": self.findings, "comparison": self.comparison}
@@ -178,4 +179,4 @@ def run(root: Path, *, engines: tuple[str, ...] = engine.DEFAULT_ENGINES, exclud
                     "endpoints": [{"method": e.method, "path": e.path, "auth": e.auth, "authz": e.authz, "auth_evidence": e.auth_evidence, "file": e.file, "line": e.line}
                                   for e in result.endpoints]}
     code = EXIT_FAILED if gate["status"] == "failed" else (EXIT_INCOMPLETE if gate["status"] == "incomplete" else EXIT_PASSED)
-    return CiResult(code, gate, head, statuses, cmp_dict, sar, md, baseline_doc, ctx)
+    return CiResult(code, gate, head, statuses, cmp_dict, sar, md, baseline_doc, ctx, hidden)

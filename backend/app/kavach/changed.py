@@ -1,0 +1,57 @@
+"""Files changed in a git checkout, for hook runs (`kavach scan --staged` / `--changed-since REF`).
+
+Only local git is used, with prompts and hooks off and no shell. Paths come back POSIX style and
+relative to the scan root; deleted files are left out."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+REF = re.compile(r"^[A-Za-z0-9._/~^@{}][A-Za-z0-9._/~^@{}-]{0,199}$")
+TIMEOUT = 30
+
+
+class GitError(Exception):
+    """git is missing, the path is not a repository, or the reference is unusable."""
+
+
+def _git(root: Path, *args: str) -> str:
+    exe = shutil.which("git")
+    if exe is None:
+        raise GitError("git is not installed (needed for --staged and --changed-since)")
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
+    cmd = [exe, "-c", "core.hooksPath=/nonexistent-hooks", "-c", "core.fsmonitor=false", *args]
+    try:
+        done = subprocess.run(  # noqa: S603
+            cmd, cwd=root, env=env, capture_output=True, text=True, timeout=TIMEOUT, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise GitError(f"git failed to run ({exc.__class__.__name__})") from exc
+    if done.returncode != 0:
+        first = (done.stderr or "git failed").strip().splitlines()[:1]
+        raise GitError(first[0] if first else "git failed")
+    return done.stdout
+
+
+def _names(out: str, root: Path) -> frozenset[str]:
+    names = (n for n in out.split("\0") if n)
+    return frozenset(n for n in names if (root / n).is_file())
+
+
+def staged(root: Path) -> frozenset[str]:
+    out = _git(root, "diff", "--cached", "--name-only", "--diff-filter=ACMR", "--relative", "-z")
+    return _names(out, root)
+
+
+def since(root: Path, ref: str) -> frozenset[str]:
+    """Changes since the merge base with `ref`, plus staged, unstaged and untracked files."""
+    if not REF.match(ref):
+        raise GitError(f"not a usable git reference: {ref[:40]!r}")
+    base = _git(root, "merge-base", ref, "HEAD").strip()
+    tracked = _git(root, "diff", "--name-only", "--diff-filter=ACMR", "--relative", "-z", base)
+    fresh = _git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    return _names(tracked, root) | _names(fresh, root)
