@@ -46,6 +46,7 @@ PARAMETERS: dict[str, tuple[type, str]] = {
     "disabled_rules": (list, "Rule ids to disable for this scan"),
     "include_git_history": (bool, "Analyse git history when the repository has one"),
     "git_history_max_commits": (int, "Upper bound on commits read from history"),
+    "git_history_since": (str, "Only analyse commits that are not reachable from this branch, tag or commit"),
     "git_ref": (str, "Branch, tag or commit to scan when the project clones from a URL"),
     "upload_id": (str, "Scan an uploaded source archive instead of the project repository"),
     "data_policy": (dict, "Sensitive-data classification overrides: {'categories': {name: {enabled, patterns, sensitivity, label}}}"),
@@ -65,6 +66,7 @@ class CodeGuardProfile(StrictModel):
     disabled_rules: list[str] = Field(default_factory=list, max_length=200)
     include_git_history: bool = True
     git_history_max_commits: int = Field(default=gitlog.MAX_COMMITS, ge=1, le=gitlog.MAX_COMMITS)
+    git_history_since: str = Field(default="", max_length=200)
     git_ref: str = Field(default="", max_length=200)
     upload_id: str = Field(default="", max_length=40)
     data_policy: dict[str, Any] = Field(default_factory=dict)
@@ -127,6 +129,12 @@ def validate_parameters(params: dict[str, Any], policy: ScanPolicy) -> list[str]
     gm = params.get("git_history_max_commits")
     if isinstance(gm, int) and not isinstance(gm, bool) and not 1 <= gm <= gitlog.MAX_COMMITS:
         errors.append(f"git_history_max_commits must be between 1 and {gitlog.MAX_COMMITS}")
+    since = params.get("git_history_since")
+    if isinstance(since, str) and since:
+        try:
+            gitlog.validate_since_ref(since)
+        except ValueError as exc:
+            errors.append(f"git_history_since: {exc}")
     return errors
 
 
@@ -292,7 +300,7 @@ class CodeGuardRunner(RepoScanRunner):
                 return None
             if shallow:
                 history_note = "repository clone is shallow: only the fetched commits can be analysed"
-            argv = [git_exe, *GIT_SAFE_FLAGS, "-C", str(repo_path), *gitlog.LOG_ARGS, f"--max-count={profile.git_history_max_commits + 1}"]  # one extra commit makes truncation detectable
+            argv = [git_exe, *GIT_SAFE_FLAGS, "-C", str(repo_path), *gitlog.log_args(profile.git_history_since), f"--max-count={profile.git_history_max_commits + 1}"]  # one extra commit makes truncation detectable
             result = ctx.run_process(argv, allowed_executables=[git_exe], timeout=240, max_output_bytes=GIT_LOG_MAX_BYTES,
                                      extra_env=dict(GIT_ENV))
             if result.exit_code != 0:

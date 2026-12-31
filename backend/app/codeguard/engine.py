@@ -41,6 +41,7 @@ from app.codeguard.intel.symbols import clear_shared_symbols
 from app.codeguard.inventory import Inventory, build_inventory
 from app.codeguard.model import Endpoint, EngineFinding, EngineStatus, SourceFile
 from app.codeguard.rules import CATALOG_VERSION, RULES, Rule, run_rules
+from app.secretscan.ignore import IgnoreSet
 
 log = logging.getLogger("app.codeguard")
 
@@ -122,6 +123,8 @@ class _Ctx:
         self.api: tuple[list[Endpoint], list[EngineFinding]] | None = None
         self.secret_fps: dict[str, list[str]] = {}
         self.secret_findings: list[EngineFinding] | None = None
+        self.secret_notes: list[str] = []
+        self.ignore: IgnoreSet | None = None
         self.policy: Policy = build_policy()
         self.data_result: dataflow.DataResult | None = None
         self.iac_result: iac.IacResult | None = None
@@ -140,7 +143,11 @@ class _Ctx:
 
     def secrets_result(self) -> list[EngineFinding]:
         if self.secret_findings is None:
-            self.secret_findings, self.secret_fps = secrets.analyze(self.all_files(), self.checkpoint)
+            self.ignore = IgnoreSet.load(Path(self.inv.root))
+            stats: dict[str, int] = {}
+            self.secret_findings, self.secret_fps = secrets.analyze(
+                self.all_files(), self.checkpoint, self.ignore, stats)
+            self.secret_notes = _secret_notes(self.ignore, stats)
         return self.secret_findings
 
 
@@ -191,9 +198,22 @@ def _run_sast(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     return [*_rules_for(ctx, "sast"), *hardkey.analyze(ctx.inv.files), *memsafety.analyze(ctx.inv.files)]
 
 
+def _secret_notes(ignore: IgnoreSet, stats: dict[str, int]) -> list[str]:
+    notes = [f"ignore file: {p}" for p in ignore.problems]
+    if stats.get("ignored"):
+        notes.append(f"{stats['ignored']} secret finding(s) were suppressed by an ignore file or an allow marker")
+    if stats.get("long_lines"):
+        notes.append(f"{stats['long_lines']} line(s) longer than 4000 characters were not scanned for secrets")
+    if stats.get("decode_budget"):
+        notes.append(f"{stats['decode_budget']} file(s) had more encoded text than the decoding budget; the rest was not decoded")
+    return notes
+
+
 def _run_secrets(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
     st.files_analyzed = len(ctx.all_files())
-    return ctx.secrets_result()
+    found = ctx.secrets_result()
+    st.warnings.extend(ctx.secret_notes)
+    return found
 
 
 def _run_sensitive(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
@@ -315,8 +335,10 @@ def _run_git(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
         st.warnings.append("git log could not be read; history analysis skipped.")
         return []
     ctx.secrets_result()
-    res = gitlog.analyze(text, set(ctx.secret_fps), max_commits=ctx.git_history_max_commits)
+    res = gitlog.analyze(text, set(ctx.secret_fps), max_commits=ctx.git_history_max_commits, ignore=ctx.ignore)
     st.warnings.extend(res.warnings)
+    if res.ignored:
+        st.warnings.append(f"{res.ignored} credential(s) in history were suppressed by an ignore file or an allow marker")
     st.files_analyzed = res.commits_scanned
     return res.findings
 

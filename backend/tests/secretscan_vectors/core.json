@@ -1038,5 +1038,16 @@
    "rev:}'b' ,'a'{ = dwp ][rahc",
    "rev:}'e' ,'d' ,'c' ,'b' ,'a'{ = eman ][rahc"
   ]
+ },
+ {
+  "rule": "client-credential-helper",
+  "positive": [
+   "rev:} ;\"kZ7pNm2Lv8qX\" nruter { )(nekoTycagel gnirtS etavirp",
+   "rev:\"kZ7pNm2Lv8qX\" nruter :)(drowssap_teg fed"
+  ],
+  "negative": [
+   "rev:eulav_nekot nruter :)(nekot_teg fed",
+   "rev:} ;\"kZ7pNm2Lv8qX\" nruter { )(eman gnirtS"
+  ]
  }
 ]

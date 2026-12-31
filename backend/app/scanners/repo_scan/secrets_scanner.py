@@ -18,12 +18,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.models.common import Confidence, Severity
-from app.scanners.repo_scan.secrets_rules import (
-    CATALOG_VERSION,
-    RULES,
-    is_placeholder_value,
-    needs_entropy_check,
-)
+from app.scanners.repo_scan.secrets_rules import CATALOG_VERSION, REPORTED_AS
+from app.secretscan.detect import scan_text
+from app.secretscan.ignore import IgnoreSet, inline_allowed
 
 MAX_FILE_BYTES = 50 * 1024 * 1024
 MAX_FILES = 20_000
@@ -119,6 +116,10 @@ def scan(
     findings: list[SecretFinding] = []
     warnings: list[str] = []
     scanned = 0
+    ignored = 0
+    long_lines = 0
+    ignore = IgnoreSet.load(repo_path)
+    warnings.extend(f"ignore file: {p}" for p in ignore.problems)
     truncated_files = False
     for path in _iter_files(repo_path, max_files):
         if checkpoint is not None:
@@ -144,33 +145,33 @@ def scan(
         if b"\x00" in data[:8192]:
             continue  # binary content: no readable secret text to match, skip silently
         text = data.decode("utf-8", "replace")
-        for lineno, raw_line in enumerate(text.splitlines(), start=1):
+        outcome = scan_text(rel.replace("\\", "/"), text, max_line_chars=MAX_LINE_CHARS)
+        long_lines += outcome.skipped_long_lines
+        lines = text.split("\n")
+        for hit in outcome.hits:
             if len(findings) >= MAX_FINDINGS:
                 warnings.append(f"finding limit ({MAX_FINDINGS}) reached; scan stopped early")
                 return findings, warnings
-            line = raw_line[:MAX_LINE_CHARS]
-            lower = line.lower()
-            for rule in RULES:
-                if rule.keyword is not None and rule.keyword not in lower:
-                    continue
-                match = rule.pattern.search(line)
-                if not match:
-                    continue
-                value = match.group(0)
-                if needs_entropy_check(rule.rule_id):
-                    captured = match.group(2) if match.lastindex and match.lastindex >= 2 else value
-                    if is_placeholder_value(captured):
-                        continue
-                findings.append(
-                    SecretFinding(
-                        rule_id=rule.rule_id,
-                        description=rule.description,
-                        path=rel,
-                        start_line=lineno,
-                        end_line=lineno,
-                        redacted_excerpt=_redact(value),
-                    )
+            source = lines[hit.line - 1] if hit.line <= len(lines) else ""
+            if inline_allowed(source) or ignore.suppresses(
+                rel, hit.rule_id, hit.line, legacy_id=hit.legacy_id
+            ):
+                ignored += 1
+                continue
+            findings.append(
+                SecretFinding(
+                    rule_id=REPORTED_AS.get(hit.rule_id, hit.rule_id),
+                    description=hit.description,
+                    path=rel,
+                    start_line=hit.line,
+                    end_line=hit.line,
+                    redacted_excerpt=_redact(hit.value),
                 )
+            )
+    if ignored:
+        warnings.append(f"{ignored} secret finding(s) suppressed by an ignore file or allow marker")
+    if long_lines:
+        warnings.append(f"{long_lines} line(s) over {MAX_LINE_CHARS} characters were not scanned")
     if scanned >= max_files:
         truncated_files = True
     if truncated_files:

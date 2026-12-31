@@ -828,3 +828,14 @@ severity = "medium"
 confidence = "potential"
 legacy_id = "CG-SEC-018"
 reference = "https://cwe.mitre.org/data/definitions/798.html"
+
+[[rules]]
+id = "client-credential-helper"
+description = "Hardcoded credential passed to a client API"
+regex = '''(?is)(?:\b(?:String|CharSequence|char\s*\[\]|string)\s+|\bfun\s+|\bdef\s+)\w{0,60}(?:token|password|passwd|secret|api_?key|credential|passphrase)\w{0,60}\s*\(\s*\)\s*(?::\s*String\s*)?(?:->\s*\w+\s*)?(?:throws[^{;]{0,200})?[{:]\s*return\s+["']([^"'\s]{6,})["']\s*;?'''
+keywords = ["token", "password", "passwd", "secret", "api_key", "apikey", "credential", "passphrase"]
+entropy = 2.0
+confidence = "potential"
+legacy_id = "CG-SEC-018"
+multiline = true
+reference = "https://cwe.mitre.org/data/definitions/798.html"
