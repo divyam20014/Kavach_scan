@@ -15,8 +15,8 @@ common cases and gives the benchmark something to score against Semgrep.
   `metavariable-regex`, `metavariable-comparison` (equality only).
 - A matcher over tree-sitter syntax trees. Python and JavaScript/TypeScript first; the language list is data, so
   Java/Go/PHP are later additions of one grammar wheel plus a small language profile each.
-- Intra-file taint mode: `pattern-sources`, `pattern-sinks`, `pattern-sanitizers`, `pattern-propagators` is
-  out of scope (see non-goals); sources/sinks/sanitizers are in.
+- Intra-file taint mode with `pattern-sources`, `pattern-sinks` and `pattern-sanitizers` (propagator
+  patterns are a non-goal).
 - Rules are loaded with the same gate as built-ins: positive and negative fixtures per rule run through
   the real engine, a time budget per fixture, and refusal of invalid patterns. Findings keep the existing
   `EngineFinding` shape, with ids `KV-R-<id>` so they do not collide with `CG-*`.
