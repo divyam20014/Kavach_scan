@@ -42,6 +42,7 @@ from app.codeguard.inventory import Inventory, build_inventory
 from app.codeguard.model import Endpoint, EngineFinding, EngineStatus, SourceFile
 from app.codeguard.rules import CATALOG_VERSION, RULES, Rule, run_rules
 from app.secretscan.ignore import IgnoreSet
+from app.secretscan.mask import mask_secrets
 
 log = logging.getLogger("app.codeguard")
 
@@ -204,6 +205,8 @@ def _secret_notes(ignore: IgnoreSet, stats: dict[str, int]) -> list[str]:
         notes.append(f"{stats['ignored']} secret finding(s) were suppressed by an ignore file or an allow marker")
     if stats.get("long_lines"):
         notes.append(f"{stats['long_lines']} line(s) longer than 4000 characters were not scanned for secrets")
+    if stats.get("decode_skipped"):
+        notes.append(f"{stats['decode_skipped']} encoded run(s) or decoded line(s) were not examined for secrets")
     if stats.get("decode_budget"):
         notes.append(f"{stats['decode_budget']} file(s) had more encoded text than the decoding budget; the rest was not decoded")
     return notes
@@ -388,6 +391,10 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
             log.warning("codeguard engine %s failed: %s", name, st.error)
         st.duration_ms = int((time.monotonic() - t0) * 1000)
         res.statuses.append(st)
+    for f in raw:  # no engine may show a credential it saw in a snippet, whatever file type it came from
+        if f.engine != "secrets":
+            f.code = mask_secrets(f.code)
+            f.anchor = mask_secrets(f.anchor, None)
     on_stage("correlation")
     endpoints = ctx.api[0] if ctx.api else []
     cor = correlate.correlate(raw, endpoints, ctx.all_files())

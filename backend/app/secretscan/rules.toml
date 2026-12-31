@@ -6,7 +6,7 @@
 [[rules]]
 id = "aws-access-key-id"
 description = "AWS access key id"
-regex = '''\b((?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA|ABIA|ACCA)[A-Z0-9]{16})\b'''
+regex = '''\b((?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA|ABIA|ACCA)[A-Z0-9]{16})(?![A-Z0-9])'''
 keywords = ["akia", "asia", "agpa", "aida", "aroa", "anpa", "anva", "aipa", "abia", "acca"]
 validator = "aws-key-id-shape"
 legacy_id = "CG-SEC-001"
@@ -15,7 +15,7 @@ reference = "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_identifi
 [[rules]]
 id = "aws-secret-access-key"
 description = "AWS secret access key (by context)"
-regex = '''(?i)aws.{0,20}(?:secret|sk).{0,20}['"=:\s]([A-Za-z0-9/+=]{40})\b'''
+regex = '''(?i)aws.{0,20}(?:secret|sk).{0,20}['"=:\s]([A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])'''
 keywords = ["aws"]
 entropy = 4.0
 severity = "critical"
@@ -34,7 +34,7 @@ reference = "https://docs.aws.amazon.com/STS/latest/APIReference/API_Credentials
 [[rules]]
 id = "github-pat"
 description = "GitHub personal access, OAuth, user, server or refresh token"
-regex = '''\b(gh[pousr]_[A-Za-z0-9]{36,255})\b'''
+regex = '''\b(gh[pousr]_[A-Za-z0-9]{30,255})(?![A-Za-z0-9])'''
 keywords = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"]
 validator = "github-checksum"
 legacy_id = "CG-SEC-003"
@@ -43,7 +43,7 @@ reference = "https://docs.github.com/en/authentication/keeping-your-account-and-
 [[rules]]
 id = "github-fine-grained-pat"
 description = "GitHub fine-grained personal access token"
-regex = '''\b(github_pat_[A-Za-z0-9_]{50,255})\b'''
+regex = '''\b(github_pat_[A-Za-z0-9_]{50,255})(?![A-Za-z0-9_])'''
 keywords = ["github_pat_"]
 legacy_id = "CG-SEC-003"
 reference = "https://github.blog/2022-10-18-introducing-fine-grained-personal-access-tokens-for-github/"
@@ -51,14 +51,14 @@ reference = "https://github.blog/2022-10-18-introducing-fine-grained-personal-ac
 [[rules]]
 id = "gitlab-pat"
 description = "GitLab personal access token"
-regex = '''\b(glpat-[A-Za-z0-9_-]{20})\b'''
+regex = '''\b(glpat-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])'''
 keywords = ["glpat-"]
 reference = "https://docs.gitlab.com/ee/security/token_overview.html"
 
 [[rules]]
 id = "gitlab-scoped-token"
 description = "GitLab deploy, trigger, runner, SCIM, agent or feed token"
-regex = '''\b(gl(?:dt|ptt|rt|soat|imt|agent|cbt|ft|oas)-[A-Za-z0-9_-]{20,})\b'''
+regex = '''\b(gl(?:dt|ptt|rt|soat|imt|agent|cbt|ft|oas)-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])'''
 keywords = ["gldt-", "glptt-", "glrt-", "glsoat-", "glimt-", "glagent-", "glcbt-", "glft-", "gloas-"]
 confidence = "potential"
 reference = "https://docs.gitlab.com/ee/security/token_overview.html"
@@ -66,7 +66,7 @@ reference = "https://docs.gitlab.com/ee/security/token_overview.html"
 [[rules]]
 id = "slack-token"
 description = "Slack bot, user, app, refresh or legacy token"
-regex = '''\b(xox[abprs]-[A-Za-z0-9-]{10,})\b'''
+regex = '''\b(xox[abprs]-[A-Za-z0-9-]{10,})(?![A-Za-z0-9-])'''
 keywords = ["xox"]
 legacy_id = "CG-SEC-004"
 reference = "https://api.slack.com/authentication/token-types"
@@ -74,7 +74,7 @@ reference = "https://api.slack.com/authentication/token-types"
 [[rules]]
 id = "slack-app-token"
 description = "Slack app-level token"
-regex = '''\b(xapp-\d-[A-Z0-9]+-\d+-[a-z0-9]+)\b'''
+regex = '''\b(xapp-\d-[A-Z0-9]+-\d+-[a-z0-9]+)(?![a-z0-9])'''
 keywords = ["xapp-"]
 reference = "https://api.slack.com/authentication/token-types#app"
 
@@ -89,7 +89,7 @@ reference = "https://api.slack.com/messaging/webhooks"
 [[rules]]
 id = "stripe-live-key"
 description = "Stripe live secret or restricted key"
-regex = '''\b((?:sk|rk)_live_[A-Za-z0-9]{20,})\b'''
+regex = '''\b((?:sk|rk)_live_[A-Za-z0-9]{10,})(?![A-Za-z0-9])'''
 keywords = ["sk_live_", "rk_live_"]
 severity = "critical"
 legacy_id = "CG-SEC-005"
@@ -98,35 +98,35 @@ reference = "https://docs.stripe.com/keys"
 [[rules]]
 id = "stripe-webhook-secret"
 description = "Stripe webhook signing secret"
-regex = '''\b(whsec_[A-Za-z0-9]{32,})\b'''
+regex = '''\b(whsec_[A-Za-z0-9]{32,})(?![A-Za-z0-9])'''
 keywords = ["whsec_"]
 reference = "https://docs.stripe.com/webhooks#verify-official-libraries"
 
 [[rules]]
 id = "square-access-token"
 description = "Square access token"
-regex = '''\b(sq0atp-[A-Za-z0-9_-]{22})\b'''
+regex = '''\b(sq0atp-[A-Za-z0-9_-]{22})(?![A-Za-z0-9_-])'''
 keywords = ["sq0atp-"]
 reference = "https://developer.squareup.com/docs/build-basics/access-tokens"
 
 [[rules]]
 id = "square-oauth-secret"
 description = "Square OAuth application secret"
-regex = '''\b(sq0csp-[A-Za-z0-9_-]{43})\b'''
+regex = '''\b(sq0csp-[A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])'''
 keywords = ["sq0csp-"]
 reference = "https://developer.squareup.com/docs/oauth-api/overview"
 
 [[rules]]
 id = "braintree-access-token"
 description = "Braintree / PayPal access token"
-regex = '''\b(access_token\$(?:production|sandbox)\$[a-z0-9]{16}\$[a-f0-9]{32})\b'''
+regex = '''\b(access_token\$(?:production|sandbox)\$[a-z0-9]{16}\$[a-f0-9]{32})(?![a-f0-9])'''
 keywords = ["access_token$"]
 reference = "https://developer.paypal.com/braintree/docs/start/authorization/"
 
 [[rules]]
 id = "google-api-key"
 description = "Google API key"
-regex = '''\b(AIza[0-9A-Za-z_\-]{35})\b'''
+regex = '''\b(AIza[0-9A-Za-z_\-]{30,})(?![0-9A-Za-z_\-])'''
 keywords = ["aiza"]
 severity = "medium"
 legacy_id = "CG-SEC-006"
@@ -135,14 +135,14 @@ reference = "https://cloud.google.com/docs/authentication/api-keys"
 [[rules]]
 id = "google-oauth-client-secret"
 description = "Google OAuth client secret"
-regex = '''\b(GOCSPX-[A-Za-z0-9_-]{28})\b'''
+regex = '''\b(GOCSPX-[A-Za-z0-9_-]{28})(?![A-Za-z0-9_-])'''
 keywords = ["gocspx-"]
 reference = "https://developers.google.com/identity/protocols/oauth2"
 
 [[rules]]
 id = "google-oauth-access-token"
 description = "Google OAuth access token"
-regex = '''\b(ya29\.[A-Za-z0-9_-]{30,})\b'''
+regex = '''\b(ya29\.[A-Za-z0-9_-]{30,})(?![A-Za-z0-9_-])'''
 keywords = ["ya29."]
 confidence = "potential"
 reference = "https://developers.google.com/identity/protocols/oauth2"
@@ -150,7 +150,7 @@ reference = "https://developers.google.com/identity/protocols/oauth2"
 [[rules]]
 id = "firebase-server-key"
 description = "Firebase Cloud Messaging legacy server key"
-regex = '''\b(AAAA[A-Za-z0-9_-]{7}:[A-Za-z0-9_-]{140})\b'''
+regex = '''\b(AAAA[A-Za-z0-9_-]{7}:[A-Za-z0-9_-]{140})(?![A-Za-z0-9_-])'''
 keywords = ["aaaa"]
 confidence = "potential"
 reference = "https://firebase.google.com/docs/cloud-messaging/auth-server"
@@ -175,7 +175,7 @@ reference = "https://learn.microsoft.com/azure/storage/common/storage-sas-overvi
 [[rules]]
 id = "azure-ad-client-secret"
 description = "Azure AD application client secret"
-regex = '''\b([A-Za-z0-9_~.-]{3}8Q~[A-Za-z0-9_~.-]{31,34})\b'''
+regex = '''\b([A-Za-z0-9_~.-]{3}8Q~[A-Za-z0-9_~.-]{31,34})(?![A-Za-z0-9_~.-])'''
 keywords = ["8q~"]
 confidence = "potential"
 reference = "https://learn.microsoft.com/entra/identity-platform/howto-create-service-principal-portal"
@@ -183,7 +183,7 @@ reference = "https://learn.microsoft.com/entra/identity-platform/howto-create-se
 [[rules]]
 id = "twilio-api-key"
 description = "Twilio API key sid"
-regex = '''\b(SK[0-9a-f]{32})\b'''
+regex = '''\b(SK[0-9a-f]{32})(?![0-9a-f])'''
 keywords = ["sk"]
 severity = "medium"
 confidence = "potential"
@@ -193,7 +193,7 @@ reference = "https://www.twilio.com/docs/iam/api-keys"
 [[rules]]
 id = "twilio-account-sid"
 description = "Twilio account sid"
-regex = '''\b(AC[0-9a-f]{32})\b'''
+regex = '''\b(AC[0-9a-f]{32})(?![0-9a-f])'''
 keywords = ["ac"]
 severity = "low"
 confidence = "potential"
@@ -203,7 +203,7 @@ reference = "https://www.twilio.com/docs/iam/api/account"
 [[rules]]
 id = "mailgun-api-key"
 description = "Mailgun private API key"
-regex = '''\b(key-[0-9a-f]{32})\b'''
+regex = '''\b(key-[0-9a-f]{32})(?![0-9a-f])'''
 keywords = ["key-"]
 severity = "medium"
 confidence = "potential"
@@ -213,7 +213,7 @@ reference = "https://documentation.mailgun.com/docs/mailgun/api-reference/authen
 [[rules]]
 id = "sendgrid-api-key"
 description = "SendGrid API key"
-regex = '''\b(SG\.[A-Za-z0-9_-]{16,64}\.[A-Za-z0-9_-]{16,64})\b'''
+regex = '''\b(SG\.[A-Za-z0-9_-]{16,64}\.[A-Za-z0-9_-]{16,64})(?![A-Za-z0-9_-])'''
 keywords = ["sg."]
 legacy_id = "CG-SEC-011"
 reference = "https://www.twilio.com/docs/sendgrid/ui/account-and-settings/api-keys"
@@ -221,7 +221,7 @@ reference = "https://www.twilio.com/docs/sendgrid/ui/account-and-settings/api-ke
 [[rules]]
 id = "mailchimp-api-key"
 description = "Mailchimp API key"
-regex = '''\b([0-9a-f]{32}-us[0-9]{1,2})\b'''
+regex = '''\b([0-9a-f]{32}-us[0-9]{1,2})(?![0-9])'''
 keywords = ["-us"]
 confidence = "potential"
 reference = "https://mailchimp.com/developer/marketing/guides/quick-start/"
@@ -229,7 +229,7 @@ reference = "https://mailchimp.com/developer/marketing/guides/quick-start/"
 [[rules]]
 id = "telegram-bot-token"
 description = "Telegram bot token"
-regex = '''\b(\d{8,10}:AA[A-Za-z0-9_-]{33})\b'''
+regex = '''\b(\d{8,10}:AA[A-Za-z0-9_-]{33})(?![A-Za-z0-9_-])'''
 keywords = [":aa"]
 reference = "https://core.telegram.org/bots/api#authorizing-your-bot"
 
@@ -251,7 +251,7 @@ reference = "https://discord.com/developers/docs/resources/webhook"
 [[rules]]
 id = "npm-access-token"
 description = "npm access token"
-regex = '''\b(npm_[A-Za-z0-9]{36})\b'''
+regex = '''\b(npm_[A-Za-z0-9]{36})(?![A-Za-z0-9])'''
 keywords = ["npm_"]
 validator = "npm-checksum"
 reference = "https://docs.npmjs.com/about-access-tokens"
@@ -267,21 +267,21 @@ reference = "https://docs.npmjs.com/cli/configuring-npm/npmrc"
 [[rules]]
 id = "pypi-upload-token"
 description = "PyPI upload token"
-regex = '''\b(pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,})\b'''
+regex = '''\b(pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,})(?![A-Za-z0-9_-])'''
 keywords = ["pypi-agei"]
 reference = "https://pypi.org/help/#apitoken"
 
 [[rules]]
 id = "rubygems-api-key"
 description = "RubyGems API key"
-regex = '''\b(rubygems_[a-f0-9]{48})\b'''
+regex = '''\b(rubygems_[a-f0-9]{48})(?![a-f0-9])'''
 keywords = ["rubygems_"]
 reference = "https://guides.rubygems.org/api-key-scopes/"
 
 [[rules]]
 id = "dockerhub-pat"
 description = "Docker Hub personal access token"
-regex = '''\b(dckr_pat_[A-Za-z0-9_-]{27})\b'''
+regex = '''\b(dckr_pat_[A-Za-z0-9_-]{27})(?![A-Za-z0-9_-])'''
 keywords = ["dckr_pat_"]
 reference = "https://docs.docker.com/security/for-developers/access-tokens/"
 
@@ -298,21 +298,21 @@ reference = "https://docs.docker.com/reference/cli/docker/login/#credential-stor
 [[rules]]
 id = "circleci-pat"
 description = "CircleCI personal API token"
-regex = '''\b(CCIPAT_[A-Za-z0-9]{22}_[a-f0-9]{40})\b'''
+regex = '''\b(CCIPAT_[A-Za-z0-9]{22}_[a-f0-9]{40})(?![a-f0-9])'''
 keywords = ["ccipat_"]
 reference = "https://circleci.com/docs/managing-api-tokens/"
 
 [[rules]]
 id = "buildkite-agent-token"
 description = "Buildkite user access token"
-regex = '''\b(bkua_[a-f0-9]{40})\b'''
+regex = '''\b(bkua_[a-f0-9]{40})(?![a-f0-9])'''
 keywords = ["bkua_"]
 reference = "https://buildkite.com/docs/apis/managing-api-tokens"
 
 [[rules]]
 id = "sourcegraph-token"
 description = "Sourcegraph access token"
-regex = '''\b(sgp_(?:[a-f0-9]{16}_)?[a-f0-9]{40})\b'''
+regex = '''\b(sgp_(?:[a-f0-9]{16}_)?[a-f0-9]{40})(?![a-f0-9])'''
 keywords = ["sgp_"]
 confidence = "potential"
 reference = "https://sourcegraph.com/docs/cli/how-tos/creating_an_access_token"
@@ -320,7 +320,7 @@ reference = "https://sourcegraph.com/docs/cli/how-tos/creating_an_access_token"
 [[rules]]
 id = "jfrog-api-key"
 description = "JFrog Artifactory API key"
-regex = '''\b(AKCp[A-Za-z0-9]{69})\b'''
+regex = '''\b(AKCp[A-Za-z0-9]{69})(?![A-Za-z0-9])'''
 keywords = ["akcp"]
 confidence = "potential"
 reference = "https://jfrog.com/help/r/jfrog-platform-administration-documentation/access-tokens"
@@ -328,7 +328,7 @@ reference = "https://jfrog.com/help/r/jfrog-platform-administration-documentatio
 [[rules]]
 id = "netlify-token"
 description = "Netlify personal access token"
-regex = '''\b(nfp_[A-Za-z0-9]{36})\b'''
+regex = '''\b(nfp_[A-Za-z0-9]{36})(?![A-Za-z0-9])'''
 keywords = ["nfp_"]
 confidence = "potential"
 reference = "https://docs.netlify.com/api/get-started/#authentication"
@@ -336,7 +336,7 @@ reference = "https://docs.netlify.com/api/get-started/#authentication"
 [[rules]]
 id = "flyio-token"
 description = "Fly.io access token"
-regex = '''\b(fo1_[A-Za-z0-9_-]{43})\b'''
+regex = '''\b(fo1_[A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])'''
 keywords = ["fo1_"]
 confidence = "potential"
 reference = "https://fly.io/docs/security/tokens/"
@@ -344,49 +344,49 @@ reference = "https://fly.io/docs/security/tokens/"
 [[rules]]
 id = "planetscale-token"
 description = "PlanetScale password or token"
-regex = '''\b(pscale_(?:tkn|pw|oauth)_[A-Za-z0-9_.-]{32,64})\b'''
+regex = '''\b(pscale_(?:tkn|pw|oauth)_[A-Za-z0-9_.-]{32,64})(?![A-Za-z0-9_.-])'''
 keywords = ["pscale_"]
 reference = "https://planetscale.com/docs/concepts/service-tokens"
 
 [[rules]]
 id = "doppler-token"
 description = "Doppler token"
-regex = '''\b(dp\.(?:pt|st|sa|ct|scim|audit)\.[A-Za-z0-9]{40,44})\b'''
+regex = '''\b(dp\.(?:pt|st|sa|ct|scim|audit)\.[A-Za-z0-9]{40,44})(?![A-Za-z0-9])'''
 keywords = ["dp."]
 reference = "https://docs.doppler.com/docs/service-tokens"
 
 [[rules]]
 id = "tailscale-key"
 description = "Tailscale API or auth key"
-regex = '''\b(tskey-(?:api|auth)-[A-Za-z0-9]{10,14}-[A-Za-z0-9]{20,40})\b'''
+regex = '''\b(tskey-(?:api|auth)-[A-Za-z0-9]{10,14}-[A-Za-z0-9]{20,40})(?![A-Za-z0-9])'''
 keywords = ["tskey-"]
 reference = "https://tailscale.com/kb/1085/auth-keys"
 
 [[rules]]
 id = "hashicorp-vault-token"
 description = "HashiCorp Vault service or batch token"
-regex = '''\b(hv[sb]\.[A-Za-z0-9_-]{24,})\b'''
+regex = '''\b(hv[sb]\.[A-Za-z0-9_-]{24,})(?![A-Za-z0-9_-])'''
 keywords = ["hvs.", "hvb."]
 reference = "https://developer.hashicorp.com/vault/docs/concepts/tokens"
 
 [[rules]]
 id = "terraform-cloud-token"
 description = "Terraform Cloud / Enterprise API token"
-regex = '''\b([A-Za-z0-9]{14}\.atlasv1\.[A-Za-z0-9_-]{60,70})\b'''
+regex = '''\b([A-Za-z0-9]{14}\.atlasv1\.[A-Za-z0-9_-]{60,70})(?![A-Za-z0-9_-])'''
 keywords = ["atlasv1"]
 reference = "https://developer.hashicorp.com/terraform/cloud-docs/users-teams-organizations/api-tokens"
 
 [[rules]]
 id = "digitalocean-token"
 description = "DigitalOcean personal access, OAuth or refresh token"
-regex = '''\b(do[opr]_v1_[a-f0-9]{64})\b'''
+regex = '''\b(do[opr]_v1_[a-f0-9]{64})(?![a-f0-9])'''
 keywords = ["dop_v1_", "doo_v1_", "dor_v1_"]
 reference = "https://docs.digitalocean.com/reference/api/create-personal-access-token/"
 
 [[rules]]
 id = "heroku-api-key"
 description = "Heroku API key (by context)"
-regex = '''(?i)heroku[\w.-]{0,20}\s*[:=]\s*['\"]?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b'''
+regex = '''(?i)heroku[\w.-]{0,20}\s*[:=]\s*['\"]?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![0-9a-f])'''
 keywords = ["heroku"]
 entropy = 3.0
 confidence = "potential"
@@ -395,7 +395,7 @@ reference = "https://devcenter.heroku.com/articles/platform-api-quickstart"
 [[rules]]
 id = "heroku-platform-key"
 description = "Heroku platform API key"
-regex = '''\b(HRKU-AA[A-Za-z0-9_-]{58})\b'''
+regex = '''\b(HRKU-AA[A-Za-z0-9_-]{58})(?![A-Za-z0-9_-])'''
 keywords = ["hrku-"]
 confidence = "potential"
 reference = "https://devcenter.heroku.com/articles/platform-api-quickstart"
@@ -411,7 +411,7 @@ reference = "https://docs.databricks.com/en/dev-tools/auth/pat.html"
 [[rules]]
 id = "datadog-api-key"
 description = "Datadog API or application key (by context)"
-regex = '''(?i)(?:datadog|\bdd)[_-]?(?:api|app(?:lication)?)[_-]?key\w*\s*[:=]\s*['"]?([a-f0-9]{32}|[a-f0-9]{40})\b'''
+regex = '''(?i)(?:datadog|\bdd)[_-]?(?:api|app(?:lication)?)[_-]?key\w{0,40}\s*[:=]\s*['"]?([a-f0-9]{32}|[a-f0-9]{40})(?![a-f0-9])'''
 keywords = ["datadog", "dd_api", "dd-api", "dd_app", "dd-app", "ddapi", "ddapp"]
 entropy = 3.0
 reference = "https://docs.datadoghq.com/account_management/api-app-keys/"
@@ -419,14 +419,14 @@ reference = "https://docs.datadoghq.com/account_management/api-app-keys/"
 [[rules]]
 id = "newrelic-user-key"
 description = "New Relic user API key"
-regex = '''\b(NRAK-[A-Z0-9]{27})\b'''
+regex = '''\b(NRAK-[A-Z0-9]{27})(?![A-Z0-9])'''
 keywords = ["nrak-"]
 reference = "https://docs.newrelic.com/docs/apis/intro-apis/new-relic-api-keys/"
 
 [[rules]]
 id = "newrelic-browser-key"
 description = "New Relic browser ingest key"
-regex = '''\b(NRJS-[a-f0-9]{19})\b'''
+regex = '''\b(NRJS-[a-f0-9]{19})(?![a-f0-9])'''
 keywords = ["nrjs-"]
 confidence = "potential"
 reference = "https://docs.newrelic.com/docs/apis/intro-apis/new-relic-api-keys/"
@@ -441,7 +441,7 @@ reference = "https://docs.sentry.io/account/auth-tokens/"
 [[rules]]
 id = "okta-api-token"
 description = "Okta API token (by context)"
-regex = '''(?i)okta[\w.-]{0,20}\s*[:=]\s*['"]?(00[A-Za-z0-9_-]{40})\b'''
+regex = '''(?i)okta[\w.-]{0,20}\s*[:=]\s*['"]?(00[A-Za-z0-9_-]{40})(?![A-Za-z0-9_-])'''
 keywords = ["okta"]
 confidence = "potential"
 reference = "https://developer.okta.com/docs/guides/create-an-api-token/main/"
@@ -449,7 +449,7 @@ reference = "https://developer.okta.com/docs/guides/create-an-api-token/main/"
 [[rules]]
 id = "cloudflare-api-token"
 description = "Cloudflare API token (by context)"
-regex = '''(?i)cloudflare[\w.-]{0,30}\s*[:=]\s*['"]?([A-Za-z0-9_-]{40})\b'''
+regex = '''(?i)cloudflare[\w.-]{0,30}\s*[:=]\s*['"]?([A-Za-z0-9_-]{40})(?![A-Za-z0-9_-])'''
 keywords = ["cloudflare"]
 entropy = 3.5
 confidence = "potential"
@@ -458,14 +458,14 @@ reference = "https://developers.cloudflare.com/fundamentals/api/get-started/crea
 [[rules]]
 id = "cloudflare-origin-ca-key"
 description = "Cloudflare Origin CA key"
-regex = '''\b(v1\.0-[a-f0-9]{24}-[a-f0-9]{146})\b'''
+regex = '''\b(v1\.0-[a-f0-9]{24}-[a-f0-9]{146})(?![a-f0-9])'''
 keywords = ["v1.0-"]
 reference = "https://developers.cloudflare.com/ssl/origin-configuration/origin-ca/"
 
 [[rules]]
 id = "fastly-api-token"
 description = "Fastly API token (by context)"
-regex = '''(?i)fastly[\w.-]{0,30}\s*[:=]\s*['"]?([A-Za-z0-9_-]{32})\b'''
+regex = '''(?i)fastly[\w.-]{0,30}\s*[:=]\s*['"]?([A-Za-z0-9_-]{32})(?![A-Za-z0-9_-])'''
 keywords = ["fastly"]
 entropy = 3.5
 confidence = "potential"
@@ -481,28 +481,28 @@ reference = "https://grafana.com/docs/grafana-cloud/account-management/authentic
 [[rules]]
 id = "grafana-service-account-token"
 description = "Grafana service account token"
-regex = '''\b(glsa_[A-Za-z0-9]{32}_[a-f0-9]{8})\b'''
+regex = '''\b(glsa_[A-Za-z0-9]{32}_[a-f0-9]{8})(?![a-f0-9])'''
 keywords = ["glsa_"]
 reference = "https://grafana.com/docs/grafana/latest/administration/service-accounts/"
 
 [[rules]]
 id = "linear-api-key"
 description = "Linear API key"
-regex = '''\b(lin_api_[A-Za-z0-9]{40})\b'''
+regex = '''\b(lin_api_[A-Za-z0-9]{40})(?![A-Za-z0-9])'''
 keywords = ["lin_api_"]
 reference = "https://developers.linear.app/docs/graphql/working-with-the-graphql-api#personal-api-keys"
 
 [[rules]]
 id = "postman-api-key"
 description = "Postman API key"
-regex = '''\b(PMAK-[a-f0-9]{24}-[a-f0-9]{34})\b'''
+regex = '''\b(PMAK-[a-f0-9]{24}-[a-f0-9]{34})(?![a-f0-9])'''
 keywords = ["pmak-"]
 reference = "https://learning.postman.com/docs/developer/postman-api/authentication/"
 
 [[rules]]
 id = "notion-token"
 description = "Notion integration token"
-regex = '''\b(secret_[A-Za-z0-9]{43}|ntn_[A-Za-z0-9]{40,})\b'''
+regex = '''\b(secret_[A-Za-z0-9]{43}|ntn_[A-Za-z0-9]{40,})(?![A-Za-z0-9])'''
 keywords = ["secret_", "ntn_"]
 entropy = 3.5
 reference = "https://developers.notion.com/docs/authorization"
@@ -510,14 +510,14 @@ reference = "https://developers.notion.com/docs/authorization"
 [[rules]]
 id = "pulumi-access-token"
 description = "Pulumi access token"
-regex = '''\b(pul-[a-f0-9]{40})\b'''
+regex = '''\b(pul-[a-f0-9]{40})(?![a-f0-9])'''
 keywords = ["pul-"]
 reference = "https://www.pulumi.com/docs/pulumi-cloud/access-management/access-tokens/"
 
 [[rules]]
 id = "figma-token"
 description = "Figma personal access token"
-regex = '''\b(figd_[A-Za-z0-9_-]{40})\b'''
+regex = '''\b(figd_[A-Za-z0-9_-]{40})(?![A-Za-z0-9_-])'''
 keywords = ["figd_"]
 confidence = "potential"
 reference = "https://www.figma.com/developers/api#access-tokens"
@@ -525,7 +525,7 @@ reference = "https://www.figma.com/developers/api#access-tokens"
 [[rules]]
 id = "typeform-token"
 description = "Typeform personal access token"
-regex = '''\b(tfp_[A-Za-z0-9_.-]{40,60})\b'''
+regex = '''\b(tfp_[A-Za-z0-9_.-]{40,60})(?![A-Za-z0-9_.-])'''
 keywords = ["tfp_"]
 confidence = "potential"
 reference = "https://www.typeform.com/developers/get-started/personal-access-token/"
@@ -533,28 +533,28 @@ reference = "https://www.typeform.com/developers/get-started/personal-access-tok
 [[rules]]
 id = "contentful-token"
 description = "Contentful personal access token"
-regex = '''\b(CFPAT-[A-Za-z0-9_-]{43})\b'''
+regex = '''\b(CFPAT-[A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])'''
 keywords = ["cfpat-"]
 reference = "https://www.contentful.com/developers/docs/references/authentication/"
 
 [[rules]]
 id = "shopify-token"
 description = "Shopify access token, shared secret or custom app token"
-regex = '''\b(shp(?:at|ss|ca|pa)_[a-fA-F0-9]{32})\b'''
+regex = '''\b(shp(?:at|ss|ca|pa)_[a-fA-F0-9]{32})(?![a-fA-F0-9])'''
 keywords = ["shpat_", "shpss_", "shpca_", "shppa_"]
 reference = "https://shopify.dev/docs/apps/build/authentication-authorization/access-tokens"
 
 [[rules]]
 id = "atlassian-api-token"
 description = "Atlassian API token"
-regex = '''\b(ATATT3[A-Za-z0-9_\-=]{180,})\b'''
+regex = '''\b(ATATT3[A-Za-z0-9_\-=]{180,})(?![A-Za-z0-9_\-=])'''
 keywords = ["atatt3"]
 reference = "https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/"
 
 [[rules]]
 id = "dropbox-access-token"
 description = "Dropbox short-lived access token"
-regex = '''\b(sl\.[A-Za-z0-9_-]{130,})\b'''
+regex = '''\b(sl\.[A-Za-z0-9_-]{130,})(?![A-Za-z0-9_-])'''
 keywords = ["sl."]
 confidence = "potential"
 reference = "https://developers.dropbox.com/oauth-guide"
@@ -562,14 +562,14 @@ reference = "https://developers.dropbox.com/oauth-guide"
 [[rules]]
 id = "mapbox-secret-token"
 description = "Mapbox secret access token"
-regex = '''\b(sk\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,})\b'''
+regex = '''\b(sk\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_-])'''
 keywords = ["sk.eyj"]
 reference = "https://docs.mapbox.com/api/accounts/tokens/"
 
 [[rules]]
 id = "plaid-access-token"
 description = "Plaid access token"
-regex = '''\b(access-(?:sandbox|development|production)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b'''
+regex = '''\b(access-(?:sandbox|development|production)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?![0-9a-f])'''
 keywords = ["access-"]
 entropy = 3.0
 reference = "https://plaid.com/docs/api/items/#exchange-token-flow"
@@ -577,7 +577,7 @@ reference = "https://plaid.com/docs/api/items/#exchange-token-flow"
 [[rules]]
 id = "alibaba-access-key-id"
 description = "Alibaba Cloud access key id"
-regex = '''\b(LTAI[A-Za-z0-9]{20})\b'''
+regex = '''\b(LTAI[A-Za-z0-9]{20})(?![A-Za-z0-9])'''
 keywords = ["ltai"]
 confidence = "potential"
 reference = "https://www.alibabacloud.com/help/en/ram/user-guide/create-an-accesskey-pair"
@@ -585,7 +585,7 @@ reference = "https://www.alibabacloud.com/help/en/ram/user-guide/create-an-acces
 [[rules]]
 id = "tencent-secret-id"
 description = "Tencent Cloud API secret id"
-regex = '''\b(AKID[A-Za-z0-9]{32})\b'''
+regex = '''\b(AKID[A-Za-z0-9]{32})(?![A-Za-z0-9])'''
 keywords = ["akid"]
 confidence = "potential"
 reference = "https://www.tencentcloud.com/document/product/598/34227"
@@ -593,7 +593,7 @@ reference = "https://www.tencentcloud.com/document/product/598/34227"
 [[rules]]
 id = "facebook-access-token"
 description = "Facebook / Meta access token"
-regex = '''\b(EAA[A-Za-z0-9]{90,})\b'''
+regex = '''\b(EAA[A-Za-z0-9]{90,})(?![A-Za-z0-9])'''
 keywords = ["eaa"]
 confidence = "potential"
 reference = "https://developers.facebook.com/docs/facebook-login/guides/access-tokens/"
@@ -601,7 +601,7 @@ reference = "https://developers.facebook.com/docs/facebook-login/guides/access-t
 [[rules]]
 id = "openai-api-key"
 description = "OpenAI API key"
-regex = '''\b(sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,})\b'''
+regex = '''\b(sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,200}T3BlbkFJ[A-Za-z0-9_-]{20,200})(?![A-Za-z0-9_-])'''
 keywords = ["t3blbkfj"]
 severity = "critical"
 reference = "https://platform.openai.com/docs/api-reference/authentication"
@@ -609,7 +609,7 @@ reference = "https://platform.openai.com/docs/api-reference/authentication"
 [[rules]]
 id = "anthropic-api-key"
 description = "Anthropic API or admin key"
-regex = '''\b(sk-ant-(?:api03|admin01)-[A-Za-z0-9_-]{80,120})\b'''
+regex = '''\b(sk-ant-(?:api03|admin01)-[A-Za-z0-9_-]{80,120})(?![A-Za-z0-9_-])'''
 keywords = ["sk-ant-"]
 severity = "critical"
 reference = "https://docs.anthropic.com/en/api/getting-started"
@@ -617,14 +617,14 @@ reference = "https://docs.anthropic.com/en/api/getting-started"
 [[rules]]
 id = "huggingface-token"
 description = "Hugging Face access token"
-regex = '''\b(hf_[A-Za-z]{34})\b'''
+regex = '''\b(hf_[A-Za-z]{34})(?![A-Za-z])'''
 keywords = ["hf_"]
 reference = "https://huggingface.co/docs/hub/security-tokens"
 
 [[rules]]
 id = "replicate-token"
 description = "Replicate API token"
-regex = '''\b(r8_[A-Za-z0-9]{37})\b'''
+regex = '''\b(r8_[A-Za-z0-9]{37})(?![A-Za-z0-9])'''
 keywords = ["r8_"]
 confidence = "potential"
 reference = "https://replicate.com/docs/reference/http#authentication"
@@ -632,7 +632,7 @@ reference = "https://replicate.com/docs/reference/http#authentication"
 [[rules]]
 id = "groq-api-key"
 description = "Groq API key"
-regex = '''\b(gsk_[A-Za-z0-9]{52})\b'''
+regex = '''\b(gsk_[A-Za-z0-9]{52})(?![A-Za-z0-9])'''
 keywords = ["gsk_"]
 confidence = "potential"
 reference = "https://console.groq.com/docs/quickstart"
@@ -640,7 +640,7 @@ reference = "https://console.groq.com/docs/quickstart"
 [[rules]]
 id = "perplexity-api-key"
 description = "Perplexity API key"
-regex = '''\b(pplx-[A-Za-z0-9]{48})\b'''
+regex = '''\b(pplx-[A-Za-z0-9]{48})(?![A-Za-z0-9])'''
 keywords = ["pplx-"]
 confidence = "potential"
 reference = "https://docs.perplexity.ai/guides/getting-started"
@@ -656,7 +656,7 @@ reference = "https://age-encryption.org/v1"
 [[rules]]
 id = "private-key"
 description = "Private key block header"
-regex = '''(-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----)'''
+regex = '''(-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)'''
 keywords = ["-----begin"]
 severity = "critical"
 confidence = "potential"
@@ -676,7 +676,7 @@ reference = "https://www.rfc-editor.org/rfc/rfc7468#section-10"
 [[rules]]
 id = "jwt"
 description = "JSON Web Token"
-regex = '''\b(eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b'''
+regex = '''\b(eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})(?![A-Za-z0-9_-])'''
 keywords = ["eyj"]
 severity = "medium"
 confidence = "potential"
@@ -687,7 +687,7 @@ reference = "https://www.rfc-editor.org/rfc/rfc7519"
 [[rules]]
 id = "database-url-credentials"
 description = "Database connection string with an embedded password"
-regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|amqps?|mssql|sqlserver)://[^\s:/@'"]+:([^\s@'"]{3,})@[^\s'"/]+'''
+regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|amqps?|mssql|sqlserver)://[^\s:/@'"]{1,100}:([^\s@'"]{3,200})@[^\s'"/]{1,200}'''
 keywords = ["postgres", "mysql", "mariadb", "mongodb", "redis", "amqp", "mssql", "sqlserver"]
 legacy_id = "CG-SEC-009"
 reference = "https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-CONNSTRING"
@@ -716,10 +716,10 @@ reference = "https://cwe.mitre.org/data/definitions/259.html"
 [[rules]]
 id = "generic-password-unquoted"
 description = "Hardcoded password (unquoted value in a configuration file)"
-regex = '''(?i)^\s*(?:export\s+)?[\w.-]*(?:password|passwd|pwd)\w*\s*[:=]\s*([^\s'"]{6,})(?:\s+#.*)?\s*$'''
+regex = '''(?i)^\s*(?:export\s+)?[\w.-]{0,64}(?:password|passwd|pwd)\w{0,64}\s*[:=]\s*([^\s'"]{6,})(?:\s+#.*)?\s*$'''
 keywords = ["password", "passwd", "pwd"]
 entropy = 3.0
-path = '''(?i)(?:^|/)\.env[\w.-]*$|\.(?:env|properties|ini|conf|cfg|ya?ml|toml|tf)$'''
+path = '''(?i)(?:^|/)\.env[\w.-]*$|\.(?:env|properties|ini|conf|cfg|ya?ml|toml|tf|sh|bash|zsh|txt)$'''
 allow = ['''^\$\{''', '''^%\(''', '''^<''', '''^\{\{''']
 severity = "medium"
 confidence = "potential"
@@ -756,6 +756,37 @@ severity = "medium"
 confidence = "potential"
 legacy_id = "CG-SEC-016"
 reference = "https://cwe.mitre.org/data/definitions/798.html"
+
+[[rules]]
+id = "stripe-publishable-key"
+description = "Stripe live publishable key"
+regex = '''\b(pk_live_[A-Za-z0-9]{10,})(?![A-Za-z0-9])'''
+keywords = ["pk_live_"]
+severity = "low"
+confidence = "potential"
+reference = "https://docs.stripe.com/keys"
+
+[[rules]]
+id = "netrc-password"
+description = "Password in a .netrc file"
+regex = '''(?i)\bpassword\s+(\S{4,200})'''
+keywords = ["password"]
+entropy = 2.5
+path = '''(?i)(?:^|/)_?\.?netrc$'''
+severity = "medium"
+confidence = "potential"
+reference = "https://www.gnu.org/software/inetutils/manual/html_node/The-_002enetrc-file.html"
+
+[[rules]]
+id = "pgpass-password"
+description = "Password in a .pgpass file"
+regex = '''(?m)^[^:\s#]{1,100}:[^:\s]{1,10}:[^:\s]{1,100}:[^:\s]{1,100}:(\S{4,200})$'''
+keywords = [":"]
+entropy = 2.5
+path = '''(?i)(?:^|/)\.?pgpass$'''
+severity = "medium"
+confidence = "potential"
+reference = "https://www.postgresql.org/docs/current/libpq-pgpass.html"
 
 [[rules]]
 id = "client-credential-bearer"

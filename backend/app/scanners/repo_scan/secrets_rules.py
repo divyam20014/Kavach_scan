@@ -7,17 +7,9 @@ ids that had an older name here. Every other rule is reported under its shared i
 
 from __future__ import annotations
 
+from app.secretscan.aliases import REPORTED_AS
+
 CATALOG_VERSION = "2.0.0"
 
-REPORTED_AS: dict[str, str] = {
-    "github-pat": "github-token",
-    "slack-webhook-url": "slack-webhook",
-    "stripe-live-key": "stripe-key",
-    "npm-access-token": "npm-token",
-    "private-key": "pem-private-key",
-    "private-key-block": "pem-private-key",
-    "generic-password": "generic-secret-assignment",
-    "generic-password-unquoted": "generic-secret-assignment",
-    "generic-signing-secret": "generic-secret-assignment",
-    "generic-api-key": "generic-secret-assignment",
-}
+__all__ = ["CATALOG_VERSION", "REPORTED_AS"]
+

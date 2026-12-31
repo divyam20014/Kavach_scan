@@ -47,10 +47,42 @@ SKIP_DIR_NAMES = frozenset(
 #: is still checked for a NUL byte in its first chunk before being treated as text.
 SKIP_EXTENSIONS = frozenset(
     {
-        ".png", ".jpg", ".jpeg", ".gif", ".ico", ".bmp", ".webp", ".pdf", ".zip", ".tar",
-        ".gz", ".bz2", ".xz", ".7z", ".whl", ".so", ".dll", ".dylib", ".pyc", ".pyo",
-        ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp3", ".mp4", ".mov", ".avi", ".exe",
-        ".bin", ".class", ".jar", ".o", ".a", ".lock",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".ico",
+        ".bmp",
+        ".webp",
+        ".pdf",
+        ".zip",
+        ".tar",
+        ".gz",
+        ".bz2",
+        ".xz",
+        ".7z",
+        ".whl",
+        ".so",
+        ".dll",
+        ".dylib",
+        ".pyc",
+        ".pyo",
+        ".woff",
+        ".woff2",
+        ".ttf",
+        ".otf",
+        ".eot",
+        ".mp3",
+        ".mp4",
+        ".mov",
+        ".avi",
+        ".exe",
+        ".bin",
+        ".class",
+        ".jar",
+        ".o",
+        ".a",
+        ".lock",
     }
 )
 
@@ -68,10 +100,14 @@ class SecretFinding:
     end_line: int
     redacted_excerpt: str = ""
     tags: tuple[str, ...] = field(default_factory=tuple)
+    #: the rule's own severity name; a test or documentation path lowers it
+    severity_name: str = "high"
 
     @property
     def severity(self) -> Severity:
-        return Severity.HIGH
+        return {"low": Severity.LOW, "medium": Severity.MEDIUM}.get(
+            self.severity_name, Severity.HIGH
+        )
 
     @property
     def confidence(self) -> Confidence:
@@ -83,9 +119,8 @@ class SecretFinding:
 
 
 def _redact(value: str) -> str:
-    if len(value) <= 8:
-        return "*" * len(value)
-    return f"{value[:4]}…{value[-4:]}"
+    """No character of the value: a password of nine characters must not leak eight of them."""
+    return f"[REDACTED, {len(value)} characters]"
 
 
 def _iter_files(repo_path: Path, max_files: int) -> Iterator[Path]:
@@ -118,6 +153,8 @@ def scan(
     scanned = 0
     ignored = 0
     long_lines = 0
+    decode_skipped = 0
+    decode_files = 0
     ignore = IgnoreSet.load(repo_path)
     warnings.extend(f"ignore file: {p}" for p in ignore.problems)
     truncated_files = False
@@ -142,11 +179,15 @@ def scan(
         except OSError as exc:
             warnings.append(f"{rel}: could not read ({exc})")
             continue
-        if b"\x00" in data[:8192]:
+        utf16 = data[:2] in (b"\xff\xfe", b"\xfe\xff")
+        if not utf16 and b"\x00" in data[:8192]:
             continue  # binary content: no readable secret text to match, skip silently
-        text = data.decode("utf-8", "replace")
+        text = data.decode("utf-16" if utf16 else "utf-8", "replace")
         outcome = scan_text(rel.replace("\\", "/"), text, max_line_chars=MAX_LINE_CHARS)
         long_lines += outcome.skipped_long_lines
+        decode_skipped += outcome.decode_skipped
+        decode_files += int(outcome.decode_budget_exhausted)
+        seen_keys: set[tuple[str, int]] = set()
         lines = text.split("\n")
         for hit in outcome.hits:
             if len(findings) >= MAX_FINDINGS:
@@ -154,22 +195,36 @@ def scan(
                 return findings, warnings
             source = lines[hit.line - 1] if hit.line <= len(lines) else ""
             if inline_allowed(source) or ignore.suppresses(
-                rel, hit.rule_id, hit.line, legacy_id=hit.legacy_id
+                rel,
+                hit.rule_id,
+                hit.line,
+                legacy_id=hit.legacy_id,
+                aliases=(REPORTED_AS.get(hit.rule_id, ""),),
             ):
                 ignored += 1
                 continue
+            reported_id = REPORTED_AS.get(hit.rule_id, hit.rule_id)
+            if (reported_id, hit.line) in seen_keys:
+                continue  # two shared rules, one reported name: one credential on this line
+            seen_keys.add((reported_id, hit.line))
             findings.append(
                 SecretFinding(
-                    rule_id=REPORTED_AS.get(hit.rule_id, hit.rule_id),
+                    rule_id=reported_id,
                     description=hit.description,
                     path=rel,
                     start_line=hit.line,
                     end_line=hit.line,
                     redacted_excerpt=_redact(hit.value),
+                    severity_name=hit.severity,
                 )
             )
     if ignored:
         warnings.append(f"{ignored} secret finding(s) suppressed by an ignore file or allow marker")
+    if decode_skipped or decode_files:
+        warnings.append(
+            f"encoded text was only partly examined: {decode_skipped} run(s) or line(s) skipped, "
+            f"{decode_files} file(s) over the decoding budget"
+        )
     if long_lines:
         warnings.append(f"{long_lines} line(s) over {MAX_LINE_CHARS} characters were not scanned")
     if scanned >= max_files:

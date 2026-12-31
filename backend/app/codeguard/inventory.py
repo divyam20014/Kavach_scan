@@ -51,6 +51,8 @@ CONFIG_NAMES = {
 CONFIG_EXT = {".yml", ".yaml", ".conf", ".properties", ".env", ".ini", ".tf", ".json", ".toml", ".plist",
               ".pem", ".key", ".crt", ".cer",  # key and certificate files
               ".cfg", ".txt", ".sh", ".bash", ".zsh"}  # plain text a credential is often pasted into, read for secrets
+#: read for secrets under a separate, smaller budget so they cannot push source code out of the scan
+LOOSE_TEXT_EXT = frozenset({".cfg", ".txt", ".sh", ".bash", ".zsh"})
 MANIFESTS = {
     "requirements.txt", "pyproject.toml", "pipfile.lock", "pipfile", "package.json",
     "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "pom.xml", "build.gradle",
@@ -195,6 +197,7 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
                     exclude: tuple[str, ...] = ()) -> Inventory:
     inv = Inventory(root=str(root))
     total_bytes = 0
+    text_bytes = 0
     seen = 0
     fw_found: dict[str, set[str]] = {}
     root = root.resolve()
@@ -254,7 +257,11 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
             if size > MAX_FILE_BYTES:
                 inv.skipped.append(f"{rel}: {size} bytes exceeds {MAX_FILE_BYTES} limit")
                 continue
-            if total_bytes + size > MAX_TOTAL_BYTES:
+            loose = not lang and ext in LOOSE_TEXT_EXT
+            if loose and text_bytes + size > MAX_TOTAL_BYTES // 10:
+                inv.skipped.append(f"{rel}: plain-text file budget reached")
+                continue
+            if not loose and total_bytes + size > MAX_TOTAL_BYTES:
                 inv.truncated = True
                 inv.warnings.append("total byte budget reached; remaining files not analysed")
                 inv.frameworks = {k: sorted(v) for k, v in fw_found.items()}
@@ -264,11 +271,15 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
             except OSError as exc:
                 inv.skipped.append(f"{rel}: unreadable ({exc.__class__.__name__})")
                 continue
-            if _looks_binary(blob):
+            utf16 = blob[:2] in (b"\xff\xfe", b"\xfe\xff")
+            if not utf16 and _looks_binary(blob):
                 inv.skipped.append(f"{rel}: binary content")
                 continue
-            total_bytes += size
-            text = blob.decode("utf-8", errors="replace")
+            if loose:
+                text_bytes += size
+            else:
+                total_bytes += size
+            text = blob.decode("utf-16" if utf16 else "utf-8", errors="replace")
             bundled = looks_bundled(rel, text, lang) or looks_vendored_tree(rel, lang) or (bool(lang) and looks_vendored_dir(rel, licensed))
             if lang in ("javascript", "typescript") and (bundled or _STATIC_ROOT.search(rel) or _BUNDLE_DIR.search(rel)):
                 lib = detect_vendored(rel, text)
@@ -277,7 +288,10 @@ def build_inventory(root: Path, *, checkpoint: Callable[[], None] = lambda: None
             if bundled:
                 inv.skipped.append(f"{rel}: bundled or minified third-party code")
                 inv.bundled += 1
-                total_bytes -= size
+                if loose:
+                    text_bytes -= size
+                else:
+                    total_bytes -= size
                 lang = ""
                 if not is_config:
                     continue

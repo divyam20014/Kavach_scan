@@ -10,9 +10,21 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app.secretscan.aliases import REPORTED_AS
+from app.secretscan.rules import RULES
+
 MAX_IGNORE_BYTES = 1_000_000
 _COMMIT = re.compile(r"[0-9a-fA-F]{7,64}")
 _INLINE = ("kavach:allow", "gitleaks:allow")
+
+
+#: every name an entry may use for a rule: shared id, CodeGuard id, `KV-` form, repository-scan name
+KNOWN_RULE_IDS = frozenset(
+    {r.id for r in RULES}
+    | {r.legacy_id for r in RULES if r.legacy_id}
+    | {f"KV-{r.id}" for r in RULES}
+    | set(REPORTED_AS.values())
+)
 
 
 def inline_allowed(line_text: str) -> bool:
@@ -75,7 +87,7 @@ class IgnoreSet:
             if file.stat().st_size > MAX_IGNORE_BYTES:
                 self.problems.append(f"{name}: too large to read (limit {MAX_IGNORE_BYTES} bytes)")
                 return
-            text = file.read_text(encoding="utf-8", errors="replace")
+            text = file.read_text(encoding="utf-8-sig", errors="replace")
         except OSError as exc:
             self.problems.append(f"{name}: unreadable ({exc.__class__.__name__})")
             return
@@ -113,16 +125,24 @@ class IgnoreSet:
         path = _normal(path)
         if not path or "*" in path or not rule.strip() or "*" in rule:
             return "needs an exact path and rule id"
+        if rule.strip() not in KNOWN_RULE_IDS:
+            return f"unknown rule id {rule.strip()!r}"
         self.entries.append(_Entry(path, rule.strip(), line_no, commit.lower()))
         return ""
 
     def suppresses(
-        self, path: str, rule_id: str, line: int, commit: str = "", legacy_id: str = ""
+        self,
+        path: str,
+        rule_id: str,
+        line: int,
+        commit: str = "",
+        legacy_id: str = "",
+        aliases: tuple[str, ...] = (),
     ) -> bool:
         norm = _normal(path)
         if any(g.fullmatch(norm) for g in self.globs):
             return True
-        ids = {rule_id, legacy_id} - {""}
+        ids = {rule_id, legacy_id, *aliases} - {""}
         for e in self.entries:
             if e.path != norm or e.rule not in ids:
                 continue

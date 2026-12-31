@@ -16,195 +16,200 @@
   "rule": "aws-secret-access-key",
   "positive": [
    "rev:\"iHRugt3LhNhHo3s5d4XuMoFgt9IoqTXIaFONv7cF\" = yek_ssecca_terces_swa",
-   "rev:ggoUmIhOMPwjHl2dOTj+D3iZTnBqBzt6S3LkGhsx :YEK_TERCES_SWA"
+   "rev:ggoUmIhOMPwjHl2dOTj+D3iZTnBqBzt6S3LkGhsx :YEK_TERCES_SWA",
+   "rev:\"/5ftoKrckkwO+kGtFKH3uLk7nUy2zR4B1XI2b5TO\" = yek_ssecca_terces_swa",
+   "rev:\"+i+Wq299B8AKSs6UZ5iN8A3Qb5eka4hbe/vKpT0W\" = yek_ssecca_terces_swa"
   ],
   "negative": [
-   "rev:\"5ftoKrckkwO+kGtFKH3uLk7nUy2zR4B1XI2b5TO\" = yek_ssecca_terces_swa",
-   "rev:\"0i+Wq299B8AKSs6UZ5iN8A3Qb5eka4hbe/vKpT0W\" = terces"
+   "rev:\"xXTKDEO9OxYhoTlic8jRHWagMdhM9bGu66HCkP0\" = yek_ssecca_terces_swa",
+   "rev:\"SQq0dKQw0X4OBamHNfZ6zQpcW2FGUWtz1jfvxzkk\" = terces"
   ]
  },
  {
   "rule": "aws-session-token",
   "positive": [
-   "rev:\"8Rg3JRTaf/3cvZJgStfKuOpIX03Y4HCF6Abhv6TTNOSQq0dKQw0X4OBamHNfZ6zQpcW2FGUWtz1jfvxzkkxXTKDEO9OxYhoTlic8jRHWagMdhM9bGu66HCkP\"=NEKOT_NOISSES_SWA"
+   "rev:\"ukq+qbJohgr/PNec9UDogdcSfAzinGxw5N6nNvUx1qqQJOm8W4Fn6h7l4iI8yPBBdaH1zLTLf2GjWA8Rg3JRTaf/3cvZJgStfKuOpIX03Y4HCF6Abhv6TTNO\"=NEKOT_NOISSES_SWA"
   ],
   "negative": [
-   "rev:\"nGxw5N6nNvUx1qqQJOm8W4Fn6h7l4iI8yPBBdaH1zLTLf2GjWA\"=NEKOT_NOISSES_SWA",
-   "rev:\"dKbqwq2VLhrnznvjouim/79xBHTvuETcn+U7GqJTPlRBN6Nqfi75y7i6vlDy1RsH7YFtX4L+DreD2O7wfwNkrc2BJflpukq+qbJohgr/PNec9UDogdcSfAzi\"=NEKOT_NOISSES"
+   "rev:\"RBN6Nqfi75y7i6vlDy1RsH7YFtX4L+DreD2O7wfwNkrc2BJflp\"=NEKOT_NOISSES_SWA",
+   "rev:\"gRamJ908S39h9bcvZrSzBoSaZDAnQ9xiaD2GKwGQWhpWqd7TzIV9gK3uE9mSViEMMfC94jKSIXGb9IdKbqwq2VLhrnznvjouim/79xBHTvuETcn+U7GqJTPl\"=NEKOT_NOISSES"
   ]
  },
  {
   "rule": "github-pat",
   "positive": [
-   "rev:gwOxeYpV1ttKH4H0Lco7ESCeswryK7qaE02r_phg = nekot",
-   "rev:V2R1yd7h4Nyi0b0Dw2mrxQVEdN3sBkMp1IEJ_ohg",
-   "rev:onLgKvGTEP4lI6eL49KaKoBqH9s3l2q2SUZvW6IQ_shg"
+   "rev:RkmGdRLnzkjsByV21n05WhTzPRygY1F0mjvN_phg = nekot",
+   "rev:63BZCqhxVAHIi9uLY73GaahWrW97DnM6ufQ0_ohg",
+   "rev:POy66lEPip5218tRbSoDRGv15TkBpClNxXlCC6ii_shg"
   ],
   "negative": [
-   "rev:trohsoot_phg",
-   "rev:86AOEwB6EH4dEaObk74zHUSiwmVnh5wUaISz_xhg",
-   "rev:jsByV21n05WhTzPRygY1F0mjvNdvJ13agUrE _phg"
+   "rev:trohs_phg",
+   "rev:TLyxTXdugdIr0K8kkhG1D3Nr100Ceuqianha_xhg",
+   "rev:7wYsgqQqV6FG8geihiCFa1H5D1bCmgSKBtBB _phg"
   ]
  },
  {
   "rule": "github-fine-grained-pat",
   "positive": [
-   "rev:lEPip5218tRbSoDRGv15TkBpClNxXlCC6ii63BZCqhxVAHIi9uLY73GaahW_rW97DnM6ufQ0RkmGdRLnzk_tap_buhtig"
+   "rev:ndXy2ZZBDWaESgW9Eq92HEd1xUFFTHLWdoC8gxw7EyKg2jzyA5apf7qHeJY_Z51J5I10btpDpNqYLuI1Xe_tap_buhtig"
   ],
   "negative": [
-   "rev:qV6FG8geih_tap_buhtig",
-   "rev:THLWdoC8gxw7EyKg2jzyA5apf7qHeJYZ51J5I10btpDpNqYLuI1Xe7wYsgqQ tap_buhtig"
+   "rev:YF5Jk37uDT_tap_buhtig",
+   "rev:ZZYbzvgxAoIuGmmNht1Gge7d2Hj09iGh5GoSkjUyOZfTiksNJRsjHyPSAb3D tap_buhtig"
   ]
  },
  {
   "rule": "gitlab-pat",
   "positive": [
-   "rev:6_uO6AgW26a8m8G8hU-_-taplg",
-   "rev:NmigsqoCvtWkruLKtX1c-taplg=NEKOT_BALTIG"
+   "rev:iQo6X1cluNv0w57eAk0P-taplg",
+   "rev:FH14DhH0pYwAgeZ7wy2q-taplg=NEKOT_BALTIG",
+   "rev:-4UpwQDNdp3mKmACYiWA-taplg",
+   "rev:emKPjC-qNQBW1ugf_uXGgd7AOyc-taplg"
   ],
   "negative": [
-   "rev:Qo6X1cluNv-taplg",
-   "rev:H14DhH0pYwAgeZ7wy2qi_taplg"
+   "rev:gFO5puHAlc-taplg",
+   "rev:OGWMRbm8sk_-b__DzVEI_taplg"
   ]
  },
  {
   "rule": "gitlab-scoped-token",
   "positive": [
-   "rev:4UpwQDNdp3mKmACYiWAF-tdlg",
-   "rev:mKPjC-qNQBW1ugf_uXGgd7AOyc-trlg",
-   "rev:plptuqytvag784jf55a55omxprdpu28hk7q8nfbc-ttplg"
+   "rev:sTgThS-gm3JVSBv7ExEM-tdlg",
+   "rev:-kpog5SNDDJ2mH4n-dmi0cgPxW-trlg",
+   "rev:jzuja8e5ubr0jjsma29im8eejuba1dhclsazg1dy-ttplg"
   ],
   "negative": [
-   "rev:m3JVSBv7-tdlg",
-   "rev:g5SNDDJ2mH4n-dmi0cgPxWsTgThS-g-xxlg"
+   "rev:bOiYKUHD-tdlg",
+   "rev:5_rDmKc-Ra6jIHkhyQE2v7ytHE_pDh-xxlg"
   ]
  },
  {
   "rule": "slack-token",
   "positive": [
-   "rev:97RmaRCJimIeVej2ubaBdhcl-406160671911-bxox",
-   "rev:ezLs9xqRVoTZgaLPEOWOib5E-9383265209-8175046224-pxox"
+   "rev:VxjV33ZDsivnQA2bBe9cgKmq-565040361138-bxox",
+   "rev:O56X29sS8sJjYB4PbRXOIjgd-3380140201-8748112195-pxox"
   ],
   "negative": [
-   "rev:8eVWr98q51fN8dmHvpBkDmjS-843713900598-zxox",
-   "rev:IaD5-bxox"
+   "rev:gphDInK8quINkZX5PGy2XH6r-803088963556-zxox",
+   "rev:Dz5w-bxox"
   ]
  },
  {
   "rule": "slack-app-token",
   "positive": [
-   "rev:b8jgdnn7ceqbicf65t6fgjhvxj3sivn0b1ecgmqx-6504036113877-IO88GS7B5VA-1-ppax"
+   "rev:lq7ajzl0wolmownp9uu9rdl99dy4cne0qmprfdge-8846639520774-CMPV891A9XA-1-ppax"
   ],
   "negative": [
-   "rev:wuyWO56X29sS8sJjYB4P-ppax",
+   "rev:W7kiR4O4vthjwxnR1Qtg-ppax",
    "rev:x-1-rewol-1-ppax"
   ]
  },
  {
   "rule": "slack-webhook-url",
   "positive": [
-   "rev:4mpvKIMJBaUJ0Lx4XDz5wgph/38NQU8K6Y7B/R7AOC69YNT/secivres/moc.kcals.skooh//:sptth"
+   "rev:X7fQuBReYLHYqHKxjWa2YVUL/HZ5UXC6IAKB/AQ4ZHH63BT/secivres/moc.kcals.skooh//:sptth"
   ],
   "negative": [
    "rev:/secivres/moc.kcals.skooh//:sptth",
-   "rev:trohs/PRFDGE98S0B/YPXKA33SCT/secivres/moc.kcals.skooh//:sptth"
+   "rev:trohs/UFQ24MHH9PB/GNOWTZ4Q3T/secivres/moc.kcals.skooh//:sptth"
   ]
  },
  {
   "rule": "stripe-live-key",
   "positive": [
-   "rev:Jdy5ER2Rc4nTeO9ARqm07W15_evil_ks = epirts",
-   "rev:3ZUlAw88QoWlVmo6QwnpJu9uJrdlJQ_evil_kr"
+   "rev:xB2KYEOPfdQ82oPLV8yiIwaP_evil_ks = epirts",
+   "rev:KBGXJOXoq7Nh4lpbeLhSjFeB1ADbBA_evil_kr"
   ],
   "negative": [
-   "rev:hjwxnR1QtglqPHajzM1VWYT5_tset_ks",
-   "rev:hYGDQbW7_evil_ks"
+   "rev:Lt6mV4JcWaPDtJiB3VteCjvV_tset_ks",
+   "rev:gtJUW_evil_ks"
   ]
  },
  {
   "rule": "stripe-webhook-secret",
   "positive": [
-   "rev:ReYLHYqHKxjWa2YVULhTzX9FuxcGiaXkaqT1Ezh6_ceshw"
+   "rev:013obHAgwApwPgIoLMJ3ZxHQYSAUqSAt7fiUULEc_ceshw"
   ],
   "negative": [
-   "rev:qV2DX7fQuB_ceshw",
-   "rev:PLV8yiIwaPufqC6WEmh23hJ7MpgnRo4wtzMEPZX5-ceshw"
+   "rev:8dBkPoV96R_ceshw",
+   "rev:hPjCnELPxO3Yufa5wl1KoqHeBGcygVIMQXsUcY46-ceshw"
   ]
  },
  {
   "rule": "square-access-token",
   "positive": [
-   "rev:GowEdiot_i207d30V29khC-pta0qs"
+   "rev:F_y928BVnW0XjOjVEXJkB0-pta0qs"
   ],
   "negative": [
-   "rev:3Mj5tQ2D-pta0qs",
-   "rev:FSmDV0H1Nlr8fmMMzfb7Nr-qta0qs"
+   "rev:ubk2JLNE-pta0qs",
+   "rev:r8fS7Cw6escZv8m9_fj52V-qta0qs"
   ]
  },
  {
   "rule": "square-oauth-secret",
   "positive": [
-   "rev:XjOjVEXJkB0ot5B9UOlbTwDHi2fWmKfh2uCWMDc0mT1-psc0qs"
+   "rev:CxdPrYnxAVKG3BeLLP6tVjyBk1NF5h97z12RpZy1rUv-psc0qs"
   ],
   "negative": [
-   "rev:_y928BVnW0-psc0qs",
-   "rev:7z12RpZy1rUvr8fS7Cw6escZv8m9_fj52Vubk2JLNEF-pxc0qs"
+   "rev:unXQeJYtG--psc0qs",
+   "rev:av9gq3kw7w0CF-5skwuDrlSLdqDpw56cKe_WIm24paU-pxc0qs"
   ]
  },
  {
   "rule": "braintree-access-token",
   "positive": [
-   "rev:3de30b53ca18c48f750a4c356b98d619$su3jxemnf0tp27d4$noitcudorp$nekot_ssecca"
+   "rev:3496cd4e341fc20f55947426074a6722$a8cwkpbhex0mdy4b$noitcudorp$nekot_ssecca"
   ],
   "negative": [
-   "rev:2bd61cf005f14d25e5d77fe4255742b9$bio8hl263bsc59yr$gnigats$nekot_ssecca",
+   "rev:2f6a372a621346cedb9bcabebcc1f1e5$upaoqpmfn5gltsf8$gnigats$nekot_ssecca",
    "rev:trohs$noitcudorp$nekot_ssecca"
   ]
  },
  {
   "rule": "google-api-key",
   "positive": [
-   "rev:\"Y3r4mrh-Yic-wxKrDsiydDrPBCjkaeTvFcoazIA\" = yek"
+   "rev:\"vr6AXrbtzjHqP4bpC-Pmo8NJRBva7edszUtazIA\" = yek",
+   "rev:\"-HbWbVeIeIzeb4OVm9LiI6CHG4g8Fq7mLbZazIA\" = yek"
   ],
   "negative": [
-   "rev:otAX52VNTZazIA",
-   "rev:qP4bpC-Pmo8NJRBva7edszUtj-zRpDkOBjfazia"
+   "rev:fUgFZ4WXizazIA",
+   "rev:echXVby2vMSQa-egWEANftREntzYTD953dRazia"
   ]
  },
  {
   "rule": "google-oauth-client-secret",
   "positive": [
-   "rev:LiI6CHG4g8Fq7mLbZvr6AXrbtzjH-XPSCOG"
+   "rev:11v_SoYxQ68SqU3fOaJwRB_-rU12-XPSCOG"
   ],
   "negative": [
-   "rev:3dRfUgFZ4W-XPSCOG",
-   "rev:Vby2vMSQa-egWEANftREntzYTD95-YPSCOG"
+   "rev:DZEz-3LxgT-XPSCOG",
+   "rev:Fhz1_KHgOKHK5OvH8otWVqdc_rvS-YPSCOG"
   ]
  },
  {
   "rule": "google-oauth-access-token",
   "positive": [
-   "rev:Vqdc_rvSDZEz-3LxgT0PZco3dcVq11v_SoYxQ68SqU3fOaJwRB_-rU12echX.92ay"
+   "rev:BC-DmY7bpJBbyB47WC_y6HnRrC916oN5U0essX5MN2kG9AZKejWnZ6RPWE04.92ay"
   ],
   "negative": [
-   "rev:5OvH8otW.92ay",
-   "rev:yB47WC_y6HnRrC916oN5U0essX5MN2kG9AZKejWnZ6RPWE04Fhz1_KHgOKHK.03ay"
+   "rev:xYBgWFVN.92ay",
+   "rev:tr_vja5VTLeGQcpCp5GeiP6L73z9aEtsFemqTv3hZMaKCH1FhFp3O3ymFbe_.03ay"
   ]
  },
  {
   "rule": "firebase-server-key",
   "positive": [
-   "rev:dPhDasiyWEl5pAQkRbxWrmklj2eOPWP1YPc1bPIl-eEgvPLo-BXMoinuBrqtr_vja5VTLeGQcpCp5GeiP6L73z9aEtsFemqTv3hZMaKCH1FhFp3O3ymFbe_xYBgWFVNK46y6DpkBC-Dm:Y7bpJBbAAAA"
+   "rev:fSxAt_s4lHrdcBnqt0uOsV6WYNRkwktxqxsvpxE64A-xv9oeUirEmRtkwtqt65231waeKeWsU8Tr6syGjbFEN85jdPhDasiyWEl5pAQkRbxWrmklj2eOPWP1YPc1bPIl-eEgvPLo-BXM:oinuBrqAAAA"
   ],
   "negative": [
-   "rev:5231waeKeWsU8Tr6syGj:bFEN85jAAAA",
-   "rev:wlErvXmnv15YivoKS2oUFUBjXjAAPTh8FTdyOL0CdOujjE99Bak2VJDWmg0gxTpE4BpocoyV5JpdZPg2xfJ97PfSxAt_s4lHrdcBnqt0uOsV6WYNRkwktxqxsvpxE64A-xv9oeUirEmR-tkwtqt6AAAA"
+   "rev:gxTpE4BpocoyV5JpdZPg:2xfJ97PAAAA",
+   "rev:00kpHUVX0FK5PTUEFipH4txfWLgZgZ6dlTWSkkrHK9QFosh02IHwa05irLOTQfJb3WMkg2mqZw6M3UVOa7dn_6dJwlErvXmnv15YivoKS2oUFUBjXjAAPTh8FTdyOL0CdOujjE99Bak2-VJDWmg0AAAA"
   ]
  },
  {
   "rule": "azure-storage-key",
   "positive": [
-   "rev:==kpHUVX0FK5PTUEFipH4txfWLgZgZ6dlTWSkkrHK9QFosh02IHwa05irLOTQfJb3WMkg2mqZw6M3UVOa7dn+6dJ=yeKtnuoccA;x=emaNtnuoccA;sptth=locotorPstniopdnEtluafeD"
+   "rev:==idqB3BJ7lzlxpR7qirfgibpkpWYjzGqy82p01ZB2RL6nBGFHGimifhUyqYjqCgrB8zrlgSNavpghlpGZN1g5gw=yeKtnuoccA;x=emaNtnuoccA;sptth=locotorPstniopdnEtluafeD"
   ],
   "negative": [
    "rev:trohs=yeKtnuoccA",
@@ -214,117 +219,117 @@
  {
   "rule": "azure-sas-token",
   "positive": [
-   "rev:10-10-0302=es&D3%0iWWnEmKSif0dQwtRUHakhW4ddfhqzItAdY7SCdlAAQ=gis&20-11-2202=vs?c/ten.swodniw.eroc.bolb.a//:sptth"
+   "rev:10-10-0302=es&D3%ibVzXNSciC4ZrA4TeNLNvxW2quy1NaZENfOYQhTft82=gis&20-11-2202=vs?c/ten.swodniw.eroc.bolb.a//:sptth"
   ],
   "negative": [
    "rev:1=es&trohs=gis?c/ten.swodniw.eroc.bolb.a//:sptth",
-   "rev:m5EBhAAXNznVBvMsDgnq1pqqegec5dJHxSmizQeRiod=erutangis?"
+   "rev:uvuIhoQG6BePGa0E5nhRnxzinnWZ6ryfPqoLRJitu4n=erutangis?"
   ]
  },
  {
   "rule": "azure-ad-client-secret",
   "positive": [
-   "rev:lpkNidqB3BJ-7lzlxpR7qirfgibpk-pWYj~Q8mqi = terces_tneilc"
+   "rev:xNmWjEk2Z0djGD5Pc5U5UeW557UzwiJgyX~Q8WDE = terces_tneilc"
   ],
   "negative": [
-   "rev:4I1jRUHOXa~Q8ZEN",
-   "rev:X78OQOpC.3j.b9ApBUYqABJXlHDrNOBrdY~q8Sci"
+   "rev:2iFHheLM7G~Q8XPb",
+   "rev:53rIIp9diupO3mc9-844IzE25OyOMX8BY4~q8oRT"
   ]
  },
  {
   "rule": "twilio-api-key",
   "positive": [
-   "rev:93c272dcd0287ea0ebeb1ceeeb652816KS"
+   "rev:ebb2b500c289f08c3b501b5c253c45c5KS"
   ],
   "negative": [
-   "rev:781199e805KS",
-   "rev:883f0253ad30ffee867dea6a9cf6ce7d2KS"
+   "rev:12868ba3a0KS",
+   "rev:87bcc4d4a1d70e4ceaea0016b598f7ae6KS"
   ]
  },
  {
   "rule": "twilio-account-sid",
   "positive": [
-   "rev:2b500c289f08c3b501b5c253c45c5ed4CA"
+   "rev:2273812bd59bc33a1ea37f1aae55bbdeCA"
   ],
   "negative": [
-   "rev:68ba3a0ebbCA",
-   "rev:c4d4a1d70e4ceaea0016b598f7ae6128DA"
+   "rev:284f4b4121CA",
+   "rev:615c60d95a77dd79279d348a27c8b83dDA"
   ]
  },
  {
   "rule": "mailgun-api-key",
   "positive": [
-   "rev:812bd59bc33a1ea37f1aae55bbde87bc-yek"
+   "rev:de73c5aa93dcc3f1ab843dc050140661-yek"
   ],
   "negative": [
-   "rev:4b41212273-yek",
-   "rev:60d95a77dd79279d348a27c8b83d284f-yak"
+   "rev:c115a67f1c-yek",
+   "rev:a2a50f4ef1bfb4d87bcfb610c39adf98-yak"
   ]
  },
  {
   "rule": "sendgrid-api-key",
   "positive": [
-   "rev:t1HEVY-SBhaWmLQ29MGZegxQAE-eX37DmZvPRLo3XYn.8fOTGso0ZdwchrcABezfwW.GS"
+   "rev:DHvrYUG8eMxLU2aOhTsL7rs6P5OFRRL-J6IG9bvqpyh.zPrPVI0RLFVZisk7KmyILv.GS"
   ],
   "negative": [
-   "rev:xc_r7._gV9U.GS",
-   "rev:rYUG8eMxLU2aOhTsL7rs6P5OFRRL-J6IG9bvqpyhzPr.PVI0RLFVZisk7KmyILvRkR.HS"
+   "rev:GKzot.4Lp3F.GS",
+   "rev:6mM3xGOElijp75O6XpPSUaNoTRNtREILzzQkVYBimKK.1X8abT65jwzkOpwOwmQ68h.HS"
   ]
  },
  {
   "rule": "mailchimp-api-key",
   "positive": [
-   "rev:21su-00bee2562a35a53aef189634e93d7785"
+   "rev:21su-5e35571d1358d46cdd6f6987f39ade8d"
   ],
   "negative": [
-   "rev:21ue-aec3abb093ba94a78966a2bc62399dcf",
-   "rev:21su-58a72223ee"
+   "rev:21ue-216e6e95d4394e0cdaa8e123336f4d76",
+   "rev:21su-fd3ea4b378"
   ]
  },
  {
   "rule": "telegram-bot-token",
   "positive": [
-   "rev:B-s3Cyv5ouxCe2fmuG0tyY13z-AKHE8pNAA:567467146"
+   "rev:t7WlZCFHiDJHHSb9GGOlZsCgS7UF3LzWvAA:661455318"
   ],
   "negative": [
-   "rev:lLPUzo90n7PrVnEGley6A6Nv2rmKq7dX3BA:554701111",
-   "rev:vt7WlZCFHiDJHHSb9GGOlZsCgS7UF3LzWAA:266"
+   "rev:IqVyhiR-6RI2mjX364k4Vrbq0qEEQ8NhOBA:715002462",
+   "rev:7HQFmNKgq4ZINlReuDvX8tuQBtP2orgysAA:543"
   ]
  },
  {
   "rule": "discord-bot-token",
   "positive": [
-   "rev:\"DvX8tuQBtP2orgysVLAIqVyhiR-6RI.2mjX36.4k4Vrbq0qEEQ8NhO4oVdbvJ1M\" = NEKOT_DROCSID"
+   "rev:\"dgsl9c4a070gfhMSuCFz77ZyiWoWoF.WUCYfk.MYN6qBsb9F3-W5QeyBj-H4fyM\" = NEKOT_DROCSID"
   ],
   "negative": [
-   "rev:\"Bj-H4fy7HQFmNKgq4ZINlReuM\" = NEKOT_DROCSID",
-   "rev:\"pb0_ve4dgsl9c4a070gfhMSuCFz77Z.yiWoWo.FWUCYfkMYN6qBsb9F3-W5QeyM\" = NEKOT"
+   "rev:\"6O8PqkfNS9l-C0u3upb0_ve4M\" = NEKOT_DROCSID",
+   "rev:\"vOsolfQfqBcWOOzHxtYWXOMc0EZ3FB.ysG5rB.8JeGiBHf8ddq0miCMdYOAUqcM\" = NEKOT"
   ]
  },
  {
   "rule": "discord-webhook-url",
   "positive": [
-   "rev:ZJvOsolfQfqBcWOOzHxtYWXOMc0EZ3FBysG5rB8JeGiBHf8ddq0miCMdYOAUqc6O8Pqk/049597817386289862/skoohbew/ipa/moc.drocsid//:sptth"
+   "rev:cmk9L2x1pFyLDdxOQhT2w6Aq2TP-woFZv8K0zfexRTCW9nU-4Tz9Gzl56zwb4qQypAw2/876417422016556499/skoohbew/ipa/moc.drocsid//:sptth"
   ],
   "negative": [
-   "rev:trohs/932687641742201655/skoohbew/ipa/moc.drocsid//:sptth",
-   "rev:omdmZdfW2hbsyyI3EPcmk9L2x1pFyLDdxOQhT2w6Aq2TP-woFZv8K0zfexRTCW9nU-4T/374317783207285831/skooh/ipa/moc.drocsid//:sptth"
+   "rev:trohs/860806600233469359/skoohbew/ipa/moc.drocsid//:sptth",
+   "rev:B1oYK7QaT9HcvLeHL5CYzjsehJouPIeC9H6vSfnkEwfF2hfjEdwMFbpCaN-Lpoh4P6Qn/143312246158811801/skooh/ipa/moc.drocsid//:sptth"
   ]
  },
  {
   "rule": "npm-access-token",
   "positive": [
-   "rev:ZFsLh1hLOdRCuD2vgetTnTSoOfjiqAfw55GH_mpn=nekoThtua_:/gro.sjmpn.yrtsiger//"
+   "rev:l1QF3r1lhOQoQQsZm3gBMPd72AG95N7CRW2s_mpn=nekoThtua_:/gro.sjmpn.yrtsiger//"
   ],
   "negative": [
-   "rev:lQ56V37GYT_mpn",
-   "rev:EqDkVwLc3GgIQOfWpNlcRpSJXBdTQc7eIpWb_npn"
+   "rev:ViX30NC7dw_mpn",
+   "rev:YdGNA1eZmaHWttejsrlMfC4ssYkzPEkmHYPr_npn"
   ]
  },
  {
   "rule": "npmrc-auth-token",
   "positive": [
-   "rev:e3jcdrhVGkQMLuT28rR1JKHYM4cSLo=nekoThtua_:/moc.elpmaxe.yrtsiger//"
+   "rev:6YLHDI9NzLzcM87Af7HIyoviYzFqhb=nekoThtua_:/moc.elpmaxe.yrtsiger//"
   ],
   "negative": [
    "rev:}NEKOT_MPN{$=nekoThtua_:/moc.elpmaxe.yrtsiger//",
@@ -334,523 +339,523 @@
  {
   "rule": "pypi-upload-token",
   "positive": [
-   "rev:WDQrZ_Gpdh0jzaMNjsLJwk5LKuY8uzIr4gTx-IwpCLym2h14LB1oYK7QaT9HcvLeHL5CYzcmcv5SawlHcIEgA-ipyp"
+   "rev:gYu4Hd890u_xf1i22-usD-KXv_wNyhXzvVvEHm9ZyOoU2rULpgFPmQrY9vTQfn77-gpZv8cmcv5SawlHcIEgA-ipyp"
   ],
   "negative": [
-   "rev:ULpgFPmQrYcmcv5SawlHcIEgA-ipyp",
-   "rev:ZydTBjH6n-BGApYWaNJsRsABgYu4Hd890u_xf1i22-usD-KXv_wNyhXzvVvEHm9ZyOoU2rcmcv5SawlHcIEgB-ipyp"
+   "rev:bBHiq_ZydTcmcv5SawlHcIEgA-ipyp",
+   "rev:QpbTFAgcpRJvqp_kr7FIc_Kx0WWAR05wVGD8mGq2OxKLAAVZmCQNjW9qytmDG5QgQKYa2kcmcv5SawlHcIEgB-ipyp"
   ]
  },
  {
   "rule": "rubygems-api-key",
   "positive": [
-   "rev:ade5b87f384da59966bc37a92cf464378ea1a9c0d206824f_smegybur"
+   "rev:7d121cc74b2929047c07792a84a26ab7f9310e9eb9dec855_smegybur"
   ],
   "negative": [
-   "rev:780f95dcc6_smegybur",
-   "rev:07792a84a26ab7f9310e9eb9dec855a30b76103a8543f24e_megybur"
+   "rev:6fc7d695a4_smegybur",
+   "rev:9fd992e9f7c973105e282b8792f9e4ea9fddf58ca9abdeca_megybur"
   ]
  },
  {
   "rule": "dockerhub-pat",
   "positive": [
-   "rev:8WC2BLvPsC1elhXZEqUkNiNdqDZ_tap_rkcd"
+   "rev:Eo_p8o7KYpKW_nTWRcK1oLYsub6_tap_rkcd"
   ],
   "negative": [
-   "rev:NRS07YPz_tap_rkcd",
-   "rev:gbw5iJjVGDMi8N5q4QL-028wGWO_tp_rkcd"
+   "rev:waugeTfD_tap_rkcd",
+   "rev:U4EU7EQ_WF96QnCn-FMesRCFcBw_tp_rkcd"
   ]
  },
  {
   "rule": "docker-config-auth",
   "positive": [
-   "rev:\"o+p8o7KYpKW+nTWRcK1oLYsub6N81NLj7M8EXLEn\" :\"htua\""
+   "rev:\"fMXbKSUSSDUdvrAJjJNOi2PHOERyYMM9mdyINHMl\" :\"htua\""
   ],
   "negative": [
    "rev:\"trohs\" :\"htua\"",
-   "rev:\"NHMlU4EU7EQ+WF96QnCn/FMesRCFcBwwaugeTfDE\" :\"rohtua\""
+   "rev:\"Wa17OXpMGEdwJiGw2yfVeZ9xi8MBHQ2BjzDeu5Ii\" :\"rohtua\""
   ]
  },
  {
   "rule": "circleci-pat",
   "positive": [
-   "rev:68ad626715e8219c09bbbb7b05468289a2da8a7a_JSm7XJz2t6tIEgVGbImrJQ_TAPICC"
+   "rev:db8cdb1a9697b4b207a21fdc4b701e9a6c6213b9_yJnX0CfzBimLUBxiqmheLV_TAPICC"
   ],
   "negative": [
-   "rev:LHcRx86czEl5U7eEYLPt1L_TAPICC",
-   "rev:32c0deac39_qpbl05reqRYlXIBQmSMRP3_TAPICC"
+   "rev:1BH0owkZqxCJc5xz650p36_TAPICC",
+   "rev:0c19188fc8_8xmtVREab0NmHuhHvAA9s2_TAPICC"
   ]
  },
  {
   "rule": "buildkite-agent-token",
   "positive": [
-   "rev:4b207a21fdc4b701e9a6c6213b9c6e2cd46db486_aukb"
+   "rev:d24d33b2f19b8bb6336c5e2bb98dea74a63dae02_aukb"
   ],
   "negative": [
-   "rev:cdb1a9697b_aukb",
-   "rev:e020c19188fc8b69f006a3add9d7b58be1bc7db8_bukb"
+   "rev:51fb01e6a2_aukb",
+   "rev:43059ef8f7b4567a526e42db93dde8f3bc4185f9_bukb"
   ]
  },
  {
   "rule": "sourcegraph-token",
   "positive": [
-   "rev:6a2d24d33b2f19b8bb6336c5e2bb98dea74a63da_pgs",
-   "rev:5bb0ce0d643059ef8f7b4567a526e42db93dde8f_3bc4185f951fb01e_pgs"
+   "rev:f274be108860493543cb2396ec06f2e5bb0ce0d6_pgs",
+   "rev:16c3c36048d9f9026441c2a2995282e3ff2097f4_c35a8ff2ded893c8_pgs"
   ],
   "negative": [
-   "rev:396ec06f2e_pgs",
-   "rev:7f4c35a8ff2ded893c8f274be108860493543cb2_qgs"
+   "rev:53a881c4fe_pgs",
+   "rev:d1e1556300d8c96a2546f37b22e592d11fdafde2_qgs"
   ]
  },
  {
   "rule": "jfrog-api-key",
   "positive": [
-   "rev:zhnQajrWYBQQtFt6aemjXi9HdzfvMft7tHkeHrVeQQZDNJXh2HMZE53WI4WX9UFeJ2btPpCKA"
+   "rev:aQfyGnri0QeKUFfQIf7Myz3bUgopAdxN0abJLe0IHAeTWQRN9NrzNxTQv1OMoH317CQvHpCKA"
   ],
   "negative": [
-   "rev:c9zVHiFCJ8pCKA",
-   "rev:Z75HytJmJNvelimXGEg3Joxf2eDZk7tf92AcRd06OUEQZMXYLA51uEAODekPhQXXVurrKqCKA"
+   "rev:bIpWJCVKsipCKA",
+   "rev:JIhc2EClOCZZB2vEGwYlknThkXPYr79flJLcNNSuqVMe6ltyY8BdPJ30dou0KZS6Ut3pwqCKA"
   ]
  },
  {
   "rule": "netlify-token",
   "positive": [
-   "rev:Qv1OMoH317CQvHBdDUckOl7ngbaPWH6MLAGq_pfn"
+   "rev:nffQy0yiTxbY2sQKSnWhYQIMGoasn3nAfXWE_pfn"
   ],
   "negative": [
-   "rev:gopAdxN0ab_pfn",
-   "rev:iu6sVsU5Oa2aQfyGnri0QeKUFfQIf7Myz3bU_qfn"
+   "rev:bYs4dU1Pnl_pfn",
+   "rev:e3hGLRfEX1HNwGvdnwjwR9xcsEBgpAD29GJc_qfn"
   ]
  },
  {
   "rule": "flyio-token",
   "positive": [
-   "rev:LAB0l8of85w52Q9SxuApuJlweOHixNX3ggDOMFSdF4L_1of"
+   "rev:kBJcniCE58gtQemIZJCNmX-0XWXrov07FMUjB7wI5aJ_1of"
   ],
   "negative": [
-   "rev:XWrUdKBoCb_1of",
-   "rev:v07FMUjB7wI5aJiok9TQgATtTVeK83nF06ecKgAwAkk_2of"
+   "rev:nNo4S2f7B8_1of",
+   "rev:v3WyY8x-P27CzUBOX3-w9Uzlr77rRFurwJGrLzKkhNb_2of"
   ]
  },
  {
   "rule": "planetscale-token",
   "positive": [
-   "rev:khNbnNo4S2f7B8kBJcniCE58gtQemIZJCNmX-0XWXro_nkt_elacsp",
-   "rev:se-iv3WyY8x-P27CzUBOX3-w9Uzlr77rRFurwJGrLzK_wp_elacsp"
+   "rev:oJTe4fHo86TauMAE72pGjsZKYki6MPE2MXFGMrWse-i_nkt_elacsp",
+   "rev:CpDVuNX_tUge6W42V7Mp-pDzg4Tj8Zpisddm5xWi_UN_wp_elacsp"
   ],
   "negative": [
-   "rev:KYki6MPE_nkt_elacsp",
-   "rev:zg4Tj8Zpisddm5xWi_UNoJTe4fHo86TauMAE72pGjsZ_yek_elacsp"
+   "rev:DN_fUhdy_nkt_elacsp",
+   "rev:p1ilRLvNk6FGU8y0YAoUc_h66jC0_j4v3AEQCJ8oOjC_yek_elacsp"
   ]
  },
  {
   "rule": "doppler-token",
   "positive": [
-   "rev:sZsChBHYcoh5oxPSOktyFOjxdcZ8RDy5CBxDtZ5hFho.ts.pd",
-   "rev:JeC2kV7Bn4pvorSEIhueooJtN4FQcPxd2Mb0mzMi.tp.pd"
+   "rev:X4p9EssnT5HvbhlU21TtZBYOGKIX2dRbVR2zc4uksv7.ts.pd",
+   "rev:JL1L9zAvYdEDzxmYXLs1PR3mkl1vHRGmgr09Txaf.tp.pd"
   ],
   "negative": [
-   "rev:XeZOo4M2.ts.pd",
-   "rev:POAHefvsktfDQpqxEmOAzLInQhxbNF1PdPLH8DKPDNN.xx.pd"
+   "rev:R6HDzVqg.ts.pd",
+   "rev:wlbejDrr9dbse3TmiZCzz1YfBsm2VL2mM45EOmHfnRw.xx.pd"
   ]
  },
  {
   "rule": "tailscale-key",
   "positive": [
-   "rev:4p9EssnT5HvbhlU21TtZBYOGKIX2dRbV-R2zc4uksv7h1-htua-yekst"
+   "rev:U5fmtQfEXDJUeY3OZY8ZSpXSnFKJMJcR-cIjRdUGAk02Z-htua-yekst"
   ],
   "negative": [
-   "rev:RGmgr09TxafX-htua-yekst",
-   "rev:tQfEXDJUeY3OZY8ZSpXSnFKJMJcRcIjR-dUGAk02Zwlbe-htuao-yekst"
+   "rev:9Pm3b8dLyKNT-htua-yekst",
+   "rev:jPLazHOjbvCEduA9kfvRO50S5BqfvyY8-IxGQiTSKwkCf-htuao-yekst"
   ]
  },
  {
   "rule": "hashicorp-vault-token",
   "positive": [
-   "rev:ksvgDdAw7fAzchXX8MsYucm2pETdWzjCpJYg45ky.svh",
-   "rev:7DHJnNvdcgIA8Tjr1Gwr6YKBFEFHp5QKL4O5neVfBC2Lh1NMelsSUf8jKFa4sRKxVataZsdQ59gP0ulR2GkQXUrSu5.bvh=NEKOT_TLUAV"
+   "rev:FHp5QKL4O5neVfBC2Lh1NMelsSUf8jKFa4sRKxVa.svh",
+   "rev:szOmHOTY4PHqQWArHYUfcZ6d3Po_xFMv4f3RsgxNwPxs8Ri5gEbLMaK8RAyVMX4V7DHJnNvdcgIA8Tjr1Gwr6YKBFE.bvh=NEKOT_TLUAV"
   ],
   "negative": [
-   "rev:gEbLMaK8.svh",
-   "rev:4PHqQWArHYUfcZ6d3Po_xFMv4f3RsgxNwPxs8Ri5.xvh"
+   "rev:hKar2Ziy.svh",
+   "rev:zFtMABGN_RfcoYauPMYVY58nERLZAyaeGhbDQnkb.xvh"
   ]
  },
  {
   "rule": "terraform-cloud-token",
   "positive": [
-   "rev:222YEIv7Px_YxIYoIETJPhIzFtMABGN_RfcoYauPMYVY58nERLZAyaeGhbDQnkbhK.1vsalta.30RSM8aiBGXzeN"
+   "rev:1hHieU_GrX61W4rNW9soZFe03NSAHTcbDECwpOV_e7xCk7hMLGRMB0DSaldhnYWD2.1vsalta.VpFa95lrLMP0kQ"
   ],
   "negative": [
-   "rev:SaldhnYWD2.1vsalta.VpFa95lrLMP0kQ",
-   "rev:l2t936xfE1_AUEmiltIA91hHieU_GrX61W4rNW9soZFe03NSAHTcbDECwpOV_e7xC.2vsalta.f6VDRUdtYZsL8q"
+   "rev:miIoudjP7-.1vsalta.HZA0FYnx89pIge",
+   "rev:R0rP25rN2QURb_V-2WX69LDIa-iwUhatAEezJH1-DPYXI5O4Zob2I2i1NlH9mJkS-.2vsalta.E7hPQC018lDkzw"
   ]
  },
  {
   "rule": "digitalocean-token",
   "positive": [
-   "rev:fce1d2fbf09031530a33f6a986371aef9c25dc7d0a5db7f7b0b733283502aef2_1v_pod",
-   "rev:ff3e5e5cb57aaa44d14cabeb4328da5c17910bd54574b4b051af9245aebad670_1v_ood"
+   "rev:999cd16bf42a46dcbb3c37a9ff1e19dc22f63b2bb5a2e06e3429b33eab00434b_1v_pod",
+   "rev:40197956895638508730e1c82b5a2b5469b537187f9d4ea82a89b32691dfb0c3_1v_ood"
   ],
   "negative": [
-   "rev:2d928f382b_1v_pod",
-   "rev:3eab00434bad4ade49daba0fbfdccef9780f25b104671688df7acc8eaec30d8d_1v_xod"
+   "rev:c2adb976cc_1v_pod",
+   "rev:d2aa0a4f4bb1aa36141f82764fd6fde86b77c234fdd10699982022698d00304f_1v_xod"
   ]
  },
  {
   "rule": "heroku-api-key",
   "positive": [
-   "rev:\"a9ff1e19dc22-f63b-2bb5-a2e0-6e3429b3\" = YEK_IPA_UKOREH"
+   "rev:\"1f050d5bb77c-9ea0-c513-1f63-39feb2dc\" = YEK_IPA_UKOREH"
   ],
   "negative": [
-   "rev:\"2a46-dcbb3c37\" = YEK_IPA_UKOREH",
-   "rev:\"9d4ea82a89b3-2691-dfb0-c399-9cd16bf4\" = YEK_IPA"
+   "rev:\"5fd5-a0fca68a\" = YEK_IPA_UKOREH",
+   "rev:\"3f1f27241959-51d9-d9ff-f546-ac8ed3c8\" = YEK_IPA"
   ]
  },
  {
   "rule": "heroku-platform-key",
   "positive": [
-   "rev:bcmbq9ZlO3UKDBWZragMEMwyJLwypIwdHDpd6hWIkTwPjUvtBNTumEgHD9AA-UKRH"
+   "rev:Ye1MlVQNdyXIamyxiyjRJq5FSxo1W6Q257OvVn8Xt8p52z-xq6x3KnYmXpAA-UKRH"
   ],
   "negative": [
-   "rev:or830ebANKAA-UKRH",
-   "rev:K4OdZvfme_zomM97Sj2W3lPPaPr9sTTfQPmBhsg9HkDyr92z_27GAUCEYiBA-UKRH"
+   "rev:TRU_7OVN-LAA-UKRH",
+   "rev:Vgpukv3TdNVT0hxNH15qfI6-IBEvIagb0httKKHP3015W-JQyWQGDUTJsOBA-UKRH"
   ]
  },
  {
   "rule": "databricks-token",
   "positive": [
-   "rev:ac8ed3c85fd5a0fca68a1f050d5bb77cipad",
-   "rev:2-5d93c3c33f1f2724195951d9d9fff546ipad"
+   "rev:55f80ccd6772dfb0bcf636d159a76e78ipad",
+   "rev:2-0485f156a0df3d71e49bb0f5ef5188a1ipad"
   ],
   "negative": [
-   "rev:4f3ed6f54eipad",
-   "rev:06c80365262a84e7b53dceadeea5b3fcjpad"
+   "rev:a7a529a0eeipad",
+   "rev:e4ccf5433986e289541f30e41a1d460ejpad"
   ]
  },
  {
   "rule": "datadog-api-key",
   "positive": [
-   "rev:\"b84ababfeab9f9e81a02b230c1d92ba9\" = YEK_IPA_DD",
-   "rev:598de418ef86758010d144998adddecf8a6ca87b :yek_ppa_godatad"
+   "rev:\"1a37f43623c5027e53f45381268196fb\" = YEK_IPA_DD",
+   "rev:dca96470a2ce8a503f4fae3a3374d83a08ca8c4a :yek_ppa_godatad"
   ],
   "negative": [
-   "rev:\"25db09bbd1\" = YEK_IPA_DD",
-   "rev:\"0ccd6772dfb0bcf636d159a76e78b135\" = YEK_IPA"
+   "rev:\"302b4f3985\" = YEK_IPA_DD",
+   "rev:\"0e01b9788eccddd84c80586f91bc6f1c\" = YEK_IPA"
   ]
  },
  {
   "rule": "newrelic-user-key",
   "positive": [
-   "rev:H0PD993IT9WWB5K24KDQQUCLK4Q-KARN"
+   "rev:22FVPCY196FXDX42U8KC3VAYGUP-KARN"
   ],
   "negative": [
-   "rev:K77NV9B146-KARN",
-   "rev:1INB2UO87U67LESVB22A7IR8K5D-LARN"
+   "rev:6VC8Z6EJGZ-KARN",
+   "rev:OYIIZZJTSWN1PVOWBI6FRJA8NGL-LARN"
   ]
  },
  {
   "rule": "newrelic-browser-key",
   "positive": [
-   "rev:3986e289541f30e41a1-SJRN"
+   "rev:f1340e41e4a9c805bcd-SJRN"
   ],
   "negative": [
-   "rev:e4ccf543-SJRN",
-   "rev:27e53f45381268196fb-TJRN"
+   "rev:07ca1806-SJRN",
+   "rev:1c0bf88da1b5a9a40d2-TJRN"
   ]
  },
  {
   "rule": "sentry-auth-token",
   "positive": [
-   "rev:NDGJ4XW332GsXHbwGB8KhVYz_eZoaiVt8nLHu0ZPNAqEdPiZ7IPwdm-q8Q6pOopFs1GnRdGYPHWrOfQmE-tnyipXvbJye_syrtns",
-   "rev:bcd7c44cc499b6d7a7b042840635a1c243cee2a71cd2b1bfea51ea0c3a70e01b_uyrtns"
+   "rev:3DcaplFMfGFLKAFCti6SmCnwCbZJhzd1ij0gCRxWzKYcru5w8DRAjWv0MxMCDM4f6I1q7pNhdB6RbulXK7ww3EGE2LJye_syrtns",
+   "rev:85b007dc1c673209555abaa88c7d11d9df5f7b039b8400a3fd21a10cdc14654a_uyrtns"
   ],
   "negative": [
-   "rev:sh5tOKZGduJye_syrtns",
-   "rev:779e1e8d4e39106ea052c9e55d787d91c0bf88da1b5a9a40d207ca1806f1340e_xyrtns"
+   "rev:Ujv2Y4B6rgJye_syrtns",
+   "rev:5db148003d3b0cb113337cea53a00386bb1b3c4a1599c4275a85dc37ced361e1_xyrtns"
   ]
  },
  {
   "rule": "okta-api-token",
   "positive": [
-   "rev:\"SmCnwCbZJhzd1ij0gCRxWzKYcru5w8DRAjWv0MxM00\" = NEKOT_IPA_ATKO"
+   "rev:\"iSvSqjpAN4swsYFNBnkk6JDcz-ROO-U10Oyh-6yS00\" = NEKOT_IPA_ATKO"
   ],
   "negative": [
-   "rev:\"O3DcaplFMf00\" = NEKOT_IPA_ATKO",
-   "rev:\"HHYC3hg1K1-u8FUanMTJqbaRn83lgOfdZ1WhqAxr00\" = NEKOT_IPA"
+   "rev:\"g92lpoxBnM00\" = NEKOT_IPA_ATKO",
+   "rev:\"SahlEknvofFcDCNUbBH1oRuDoTi-XdyjnZLrLsGA00\" = NEKOT_IPA"
   ]
  },
  {
   "rule": "cloudflare-api-token",
   "positive": [
-   "rev:\"2Y4B6rg-TQMnMwOWsJwVadD1WeZBFnkaKvvvQSPQ\" = NEKOT_IPA_ERALFDUOLC"
+   "rev:\"OYs8HkIJy_xYRkZQS403Y68XB_jQkEymWQvxZvbF\" = NEKOT_IPA_ERALFDUOLC"
   ],
   "negative": [
-   "rev:\"EvOHw0WpDY\" = NEKOT_IPA_ERALFDUOLC",
-   "rev:\"dm3pVcXSghpmmCY4RwnRdapHyVSfToZsRexNLXti\" = NEKOT_IPA"
+   "rev:\"1aPxqOze7B\" = NEKOT_IPA_ERALFDUOLC",
+   "rev:\"ceII04mh9EhrSV0hQ4SqY0aT2xvL5vIEASITwgPg\" = NEKOT_IPA"
   ]
  },
  {
   "rule": "cloudflare-origin-ca-key",
   "positive": [
-   "rev:eb4cd0bd559e5876b8b51a1d0a54a61e6ac4f82886f5ca2cabeddcefc6f2a2763ca55c507b01272353170779b068d3a573b2fc0623c9494861fd23356392b5b42369e454c796322e87-06faaafbdda61fe6b5db1480-0.1v"
+   "rev:5f3d8d43b19e77e12a03e90917c2890859ecbbf3335cef525640c11968cb904a5260ad0966a3666dd75fd4eeaed2821fd8d53a518735f05346b12d760733083db8add0569c9e42964c-e4f0a3a6ad6f46d2bdfbc61e-0.1v"
   ],
   "negative": [
-   "rev:6ad6f46d2b-dfbc61e0188de31f714bbd1a-0.1v",
-   "rev:d6f1a6191bd6a6a375f3d8d43b19e77e12a03e90917c2890859ecbbf3335cef525640c11968cb904a5260ad0966a3666dd75fd4eeaed2821fd8d53a518735f05346b12d760733083db-8add0569c9e42964ce4f0a3a-0.2v"
+   "rev:0a226729da-610f336d6f1a6191bd6a6a37-0.1v",
+   "rev:8387c814a67c5fdb96c5bace67087e5a12c932d5d868315be73642b3b1b61447069f0f945dff3044ae52f80d4fd0dc0c69ea9eed0adbbdc50d5b00a014b9a93cb08e448ec2cbc9b36b-5de720e43097f7451030ee46-0.2v"
   ]
  },
  {
   "rule": "fastly-api-token",
   "positive": [
-   "rev:\"bKD_Etvebnb55sydPkiBClN3Oyhd9mny\" = NEKOT_IPA_YLTSAF"
+   "rev:\"YHQ4YxgQsoFZSvBJF6JQiTgOO-UW9YUb\" = NEKOT_IPA_YLTSAF"
   ],
   "negative": [
-   "rev:\"Su06Dja7to\" = NEKOT_IPA_YLTSAF",
-   "rev:\"2uUdcPdetSKRMpWUaI7qtJ5ZjZVWNVnz\" = NEKOT_IPA"
+   "rev:\"C4b6riMG-I\" = NEKOT_IPA_YLTSAF",
+   "rev:\"ZJkBA1C24mygwKLhy5f28bWVaTmLVqlY\" = NEKOT_IPA"
   ]
  },
  {
   "rule": "grafana-cloud-token",
   "positive": [
-   "rev:==jUoVhVzgrrCdyK8b+Ntx1++pasqR4ui9Ia3r80a0XdZAL7PM442dO3SV1Xwa_clg"
+   "rev:==cjKi/UqTNw9dnadsKS41eckOR0vbD+DtsEkDpn2zahuGWuNxHWHQuhYYqsAF_clg"
   ],
   "negative": [
-   "rev:4AFbJE6wOg_clg",
-   "rev:p6IMwYHQ4YxgQsoFZSvBJF6JQiTgOO/UW9YUbGnHEYGhtOADXx90TKBWxTOX_xlg"
+   "rev:Ft1PkDdGe7_clg",
+   "rev:lC5BhW2j19HxNAMm3Cheo9OpzTm+Fy9HgOkExlKo70oRNfsglKX6fVodb0a7_xlg"
   ]
  },
  {
   "rule": "grafana-service-account-token",
   "positive": [
-   "rev:104151d0_URA70qlRmCi9KDZkaklQUlyKWGen9UVx_aslg"
+   "rev:4ea07833_xAcHZyEVCnQKCWBGJaQmUkocJw5oi5kJ_aslg"
   ],
   "negative": [
-   "rev:t21qFSriG3_aslg",
-   "rev:159916e1_BEayLxaw7gsxiXXGfzJoCXY8aYD9iMZe_bslg"
+   "rev:xM09lXgHyE_aslg",
+   "rev:4d3ac870_6Xz1AE1C5QiuB3finFoMzTw2i8JrkEXZ_bslg"
   ]
  },
  {
   "rule": "linear-api-key",
   "positive": [
-   "rev:OqvVkU54dzzHi59jnpzrJ9PXfP75nnLPAoWTBCgm_ipa_nil"
+   "rev:oPMarF6KRXSyZa2oDik9AnVwQGlUcoIs8mxgXEsB_ipa_nil"
   ],
   "negative": [
-   "rev:0GgBma1Kdk_ipa_nil",
-   "rev:HswCAcWbYfNuvSAKk8Xa4oFJHoQjj8Vp52KWfoGh_pa_nil"
+   "rev:BOSrqcojXD_ipa_nil",
+   "rev:sMJSYdc6EQRzLmY5crDVcwCHtdasXEsNaX36tsRb_pa_nil"
   ]
  },
  {
   "rule": "postman-api-key",
   "positive": [
-   "rev:76f81a275293ed3a914129ce1b300d0e74-da27081e0292fb4b95f03004-KAMP"
+   "rev:2a7300388373775d11cf816d9b693429fd-e2981b2c1ef02d3502f33dcf-KAMP"
   ],
   "negative": [
-   "rev:1cd2df859693d7113fa36b3f-KAMP",
-   "rev:ac870cdfe4ad246f7cb485fb53cf4ea078-33bd1cfe6ed06571b74527e6-JAMP"
+   "rev:519430955410c2fb72b268a8-KAMP",
+   "rev:ac60ef216c43983507c0f90c517fafc8db-ac53951bb0a5fdfaceff2613-JAMP"
   ]
  },
  {
   "rule": "notion-token",
   "positive": [
-   "rev:F6KRXSyZa2oDik9AnVwQGlUcoIs8mxgXEsBiIJ0SAg0_terces",
-   "rev:QRzLmY5crDVcwCHtdasXEsNaX36tsRbBOSrqcojXDoPMar_ntn"
+   "rev:f27VAkKCwRXQfObG0gRS4uNwk47PDQM1Com29Mp4qUa_terces",
+   "rev:Ob0kFJe6lcXQyJFfaaiTRFs75kjLNmPWeDWill0wd5oDXL_ntn"
   ],
   "negative": [
-   "rev:ZhXl3LaWeE_terces",
-   "rev:ntQgjKf6sFWGBDf6t8RRTRHqcxey94MdCU5G0ERUaeI1BW_mtn"
+   "rev:SeqvcRFibD_terces",
+   "rev:sk77NhCspRX0XREOBb8iJMQZVsrVkMom1zDYQq7EBG2q26_mtn"
   ]
  },
  {
   "rule": "pulumi-access-token",
   "positive": [
-   "rev:10c2fb72b268a82a7300388373775d11cf816d9b-lup"
+   "rev:eb5b5b9f56746db0c0d34d9120e463499767da77-lup"
   ],
   "negative": [
-   "rev:5194309554-lup",
-   "rev:c0f90c517fafc8dbac53951bb0a5fdfaceff2613-aup"
+   "rev:a1852d6c80-lup",
+   "rev:d6f3ddf7823e1a80c7b14741c4fef1e0665c2a4f-aup"
   ]
  },
  {
   "rule": "figma-token",
   "positive": [
-   "rev:TgC7k1v4TlcnPSv75CzFHaQZzb78jeAXqmLHowbE_dgif"
+   "rev:VcipYC355mcGgvl2MJ6ULIyRgLwKta5WFJhBmzXm_dgif"
   ],
   "negative": [
-   "rev:HjGRe-qd67_dgif",
-   "rev:r3Ngjb5rypsMKDAD0QEDLup5KF83dqKJvDzY7G93_egif"
+   "rev:67TglPK2u8_dgif",
+   "rev:iWgf36dBcCXhoelbmiNnwUQRe_1DSLVZGLpSWs2C_egif"
   ]
  },
  {
   "rule": "typeform-token",
   "positive": [
-   "rev:Wq_78e7cyBvYlRr.OhJul1BXId4SuUvSM9wBEtA3UbWa3o_pft"
+   "rev:cTIahhaenQ44IEc-50YY-L.MczGebvUsmIjaMlq3kq3U5J_pft"
   ],
   "negative": [
-   "rev:02_CGin5gR_pft",
-   "rev:cipYC-355mcG.gvl2MJ6ULIyRgLwKta5WF.JhBmzXm3A_m_qft"
+   "rev:0rWGfH96K1_pft",
+   "rev:~HhjComVkDHYgCe~.61eE7ODH4A4TsIa0wZT5K-9lkbFYX_qft"
   ]
  },
  {
   "rule": "contentful-token",
   "positive": [
-   "rev:SLVZGLpSWs2C67TglPK2u84J4lHgFx3W2MoUF8MxPFV-TAPFC"
+   "rev:83I9NkSUz9cJmbsJXU1BisD3EhTa4_jFr-lDb70XqyF-TAPFC"
   ],
   "negative": [
-   "rev:NnwUQRe_1D-TAPFC",
-   "rev:L-MczGebvUsmIjaMlq3kq3U5JiWgf36dBcCXhoelbmi-UAPFC"
+   "rev:V1j-Hk7aos-TAPFC",
+   "rev:1nSdBodJdy7C--ymZZQRBM60J8yDiA1OQbKBDP3-ZXS-UAPFC"
   ]
  },
  {
   "rule": "shopify-token",
   "positive": [
-   "rev:7ccd4c818fe9d0b8011013aee870edcc_taphs",
-   "rev:78c171fed17ea78e6eb480d5cbe9f220_ssphs"
+   "rev:e990cea08968f0630ae8642a7f85e6c3_taphs",
+   "rev:ee2e724d2f44ea6399fab52ae709e603_ssphs"
   ],
   "negative": [
-   "rev:7f812733b2_taphs",
-   "rev:083048cbd6247d71b0ef274f270edc46_xxphs"
+   "rev:fb3ce756a3_taphs",
+   "rev:bedbcaa43e1cbad04f9e544a6b53c87e_xxphs"
   ]
  },
  {
   "rule": "atlassian-api-token",
   "positive": [
-   "rev:H36oiNQd5EUk4818xnIH1S63VYPOqo7eYTP3cr9N6utsRzUxoYIC49UoY6DxzRm47i6Djq3k8tr7QymNM8RVxkQ5EaN6Aan7NMbZ6OdGLzI-dAmaR7IAriPE8Gx4zZn1nSdBodJdy7C--ymZZQRBM60J8yDiA1OQbKBDP3-ZXSV1j-Hk7aos83I9NkSUz93TTATA"
+   "rev:-kxqmLLMhqTkzodiX3t2jN0KRAF0Cnkwp636FuRa41EHVhRthiSHj1UVUUX-IazWgfUCUsrvdRWc-9l73_cdiJUcZSGwGM-tYQ9IkSj6MmEQ3XmO2p1Wbwu2deSV1-2KDmuGk-lmFiJkehm2UW6JuoCHXE3InfWwb8AzCEn7NH36oiNQd5EUk4818xnIH13TTATA"
   ],
   "negative": [
-   "rev:wb8AzCEn7N3TTATA",
-   "rev:dDYCwj80OwVU-zQjUmRhF-dIbHNeqYq-kxqmLLMhqTkzodiX3t2jN0KRAF0Cnkwp636FuRa41EHVhRthiSHj1UVUUX-IazWgfUCUsrvdRWc-9l73_cdiJUcZSGwGM-tYQ9IkSj6MmEQ3XmO2p1Wbwu2deSV1-2KDmuGk-lmFiJkehm2UW6JuoCHXE3InfW4TTATA"
+   "rev:qjwPTrxvAZ3TTATA",
+   "rev:IfmChxULST8uBpXimzs65IuEinEkgFJRVeXJstO3g-glN6mjL-pBgDbRItcifmf1ycRWa3uokxxUfLP3VcASLkcug8O9yaO9YPM_spaivCJBwoO7xAqVujwp5LkHTnELXX59MJA6Pgo2SKdydbuoQm6fIIXRsYjzauNiwRCKDCPAt-JwypPaxNH3o9oIAE4TTATA"
   ]
  },
  {
   "rule": "dropbox-access-token",
   "positive": [
-   "rev:3VcASLkcug8O9yaO9YPM_spaivCJBwoO7xAqVujwp5LkHTnELXX59MJA6Pgo2SKdydbuoQm6fIIXRsYjzauNiwRCKDCPAt-JwypPaxNH3o9oIAEqjwPTrxvAZUm7jwyyIC9tpatZLpbo.ls"
+   "rev:1c96I2KaClvMCMfX8v86gG0L7x7y-bCzf6BgCHVaSEmpCmE2rY34ErxiHbKvSRvWbtIFhEiirBSJ8Yc6W-sORrfFUCL1JPaECN6-ioCmjJ54TNp3AbqAABnuVZ-R_0MLz2kEZg6I1Y2a.ls"
   ],
   "negative": [
-   "rev:-pBgDbRItc.ls",
-   "rev:Y34ErxiHbKvSRvWbtIFhEiirBSJ8Yc6W-sORrfFUCL1JPaECN6-ioCmjJ54TNp3AbqAABnuVZ-R_0MLz2kEZg6I1Y2aIfmChxULST8uBpXimzs65IuEinEkgFJRVeXJstO3g-glN6mjL.ms"
+   "rev:a3cxv52nQH.ls",
+   "rev:WB4wb5n8z-01Z_YOy9NbYnk2xFOCpPc7wWhBXAcTreSPRU6rTK3WrKpOMt8hFGjvInu0V-VFozY7uGl-yYUnpb8qgA7yWradV8YYSulQrE4YjsIN7IDu2NGY8tVF1H2iZSrbfAIoJWl9.ms"
   ]
  },
  {
   "rule": "mapbox-secret-token",
   "positive": [
-   "rev:tfH1c96I2KaClvMCMfX8v8.6gG0L7x7y-bCzf6BgCHVaSEmpCmE2rJye.ks"
+   "rev:7gUfoHmAweLQ2Yas6Hs-1l.UPjd6ENQAWHJW2IlFWp3r-KEb-8NfoJye.ks"
   ],
   "negative": [
-   "rev:nQH_-.yGVGHJye.ks",
-   "rev:dV8YYSulQrE4YjsIN7IDu2.NGY8tVF1H2iZSrbfAIoJWl9a3cxv52Jye.kp"
+   "rev:3oBGq.n-kAMJye.ks",
+   "rev:zyy4-GF1Qe0A5vMXgakqla.X7xtuxX_o4xlYZpEGXzpJ65UHIV5WIJye.kp"
   ]
  },
  {
   "rule": "plaid-access-token",
   "positive": [
-   "rev:5835dbfb736c-e582-f6cb-330f-416e6c40-xobdnas-ssecca"
+   "rev:6ca6cff36fef-9028-3ff9-8cfc-546ae059-xobdnas-ssecca"
   ],
   "negative": [
-   "rev:e5c16c60b41b-aabe-4b9d-c493-a94f1782-gnigats-ssecca",
-   "rev:d57a73a0-xobdnas-ssecca"
+   "rev:11219ba69ff6-8ecc-dc25-7ec1-049d4c66-gnigats-ssecca",
+   "rev:1d54c7c1-xobdnas-ssecca"
   ]
  },
  {
   "rule": "alibaba-access-key-id",
   "positive": [
-   "rev:6V9um6QEGtP75azgPM6fIATL"
+   "rev:N3qCNtTFyBkaiNXA6O1aIATL"
   ],
   "negative": [
-   "rev:1FYMHAS2IATL",
-   "rev:Etchy9nSUCOlaOCgOEm6JATL"
+   "rev:0DlErFUKIATL",
+   "rev:T8Gx3GsYFxj2oMouGfIeJATL"
   ]
  },
  {
   "rule": "tencent-secret-id",
   "positive": [
-   "rev:vn23T3JLGyqryVBrfpyYPZYhBiNFspaFDIKA"
+   "rev:EHzT9SMCCTpBIsemcr65rxHC8qAKm877DIKA"
   ],
   "negative": [
-   "rev:b5913DptDIKA",
-   "rev:nM8lScsRvBzaNjDGqjFAfMxSPPue2WLZEIKA"
+   "rev:v6FyDTRiDIKA",
+   "rev:GBMN5K9WH7QPBNtShKfWWYx2LJAl79l5EIKA"
   ]
  },
  {
   "rule": "facebook-access-token",
   "positive": [
-   "rev:t4yUdX9Ma9fiV5f0ayDljVHY6XkG2lyFVh5PCUYlfzzhTpqIyL1m094hrDRULJCxTGqIr9HPWx6CVN6HyLKI4rBhW5I0nUqT14igFMNf0ntDdx91c2hqUMgUAAE"
+   "rev:IBMbaEPOurUIbYEn7uhNyTDFqZTwcGJE4PjjsHzP0bWIFVfCNIUL5AjXHOPRTYPsJsm37YdHPSBtevgbPOQgut3Zy7mRET4FpWuBOb5UrskgMqdLnyEpb9WeAAE"
   ],
   "negative": [
-   "rev:c2L1An07CkAAE",
-   "rev:2F0WSFnqCyzAzfTkpV1374Cz6dbisBjzV1n2KZYLmWmzvVPImyEFgn7FCFtW3G8a519frg09OET4UREtqyF7ylG7iLnN9TvCb4MPk8ItmTYmmCMJTFqpAvKWBAE"
+   "rev:1CKglfyZT9AAE",
+   "rev:GhGfbdDtGr6iYkGMR7DTHw1KcpUWWEh4Gn05hjIG9PymRKkwdUCSFet28tndGy445J6Ygb1qzYaYCn8SSmpaQG6uMP24oEL6hcKTX5oMSRyevLq67ifX2gEyBAE"
   ]
  },
  {
   "rule": "openai-api-key",
   "positive": [
-   "rev:iNXA6O1adAlizJRpIyd4JFkblB3TccSIf4cOsxvNNY39nWLt-ks",
-   "rev:rtyybrwwwgJ08Z45E2KizeJJV4H1zVJFkblB3TK_UtCDPlj6w9J-VUQvLY_uH4M_X2ub-jorp-ks"
+   "rev:F6IQT7Tpj6IjVsPQr2pAJFkblB3TzVZ5ix9ct3X4fYQWyHfb-ks",
+   "rev:pejTP_6GFb3Z2OWuKat4IiHknn9dP7JFkblB3T1-b_h9BJU_wy9GoOa-0wOhyU5rrMX4-jorp-ks"
   ],
   "negative": [
-   "rev:N5K9WH7QPBNtShKfWWYxKFkblB3T2LJAl79l5v6FyDTRi0C1-ks",
-   "rev:sJsm37YdHPSBtevgbPOQgut3Zy7mRET4FpWuBOb5UrskgMqdLnyEpb9WeGBM-ks"
+   "rev:fYnl1R5hQ0RSxRWVlqSBKFkblB3TLzfrpwLD0Kge2iHWGsS2-ks",
+   "rev:TCTDCPtZfVwSiGvL7ByTy74pghOdh9l3FdG2XUhMb2iHWZCl440VGSaINSTX-ks"
   ]
  },
  {
   "rule": "anthropic-api-key",
   "positive": [
-   "rev:AAlWldoldh7NIqv6TfE9pBotXzvSg5_iMNBgWndHYa5AyFaPD9ofCWiQGqlm9W5mwkW3db9OJc8BOoX6_HTf8ttKYc_l40s-30ipa-tna-ks",
-   "rev:AAxakAwpVxH3YkJET6miqLpejTP_6GFb3Z2OWuKat4IiHknn9dP71-b_h9BJU_wy9GoOa-0wOhyU5rrMX4-EtsKIE0YrUfM-10nimda-tna-ks"
+   "rev:AAIDVR9tmhfSnRTdOKUxV0DWll6x4_buwbtLlRmArx5LR7_cOO8PXVm3MMW7pk1pYIsuzbWD1MnB4-DTjDDZKQ7V8hkqpAP-30ipa-tna-ks",
+   "rev:AA6dILcd9_JaBHXiejWZPcJCJ68mscIGAIIt0MaaocPoM3O1EJGi63J3bIt5gV9aBGLAOrLOLPkO-s-tm5LpG2J45iWOCrC-10nimda-tna-ks"
   ],
   "negative": [
-   "rev:NlSqR3XWEm-30ipa-tna-ks",
-   "rev:R9tmhfSnRTdOKUxV0DWll6x4_buwbtLlRmArx5LR7_cOO8PXVm3MMW7pk1pYIsuzbWD1MnB4-DTjDDZKQ7V8hkqpAP475-99ipa-tna-ks"
+   "rev:5bGRKVXwUI-30ipa-tna-ks",
+   "rev:GUyQKbr1YrTrDVwEr-yURB17Gv2qvsh40mMkW5A177_aiBaHq49nzss69qcva0IciZV_WnUIl2_pSho9gyY4f4E03PYYn-99ipa-tna-ks"
   ]
  },
  {
   "rule": "huggingface-token",
   "positive": [
-   "rev:JuFjFjgCshGIqTBrGCCeyuIoNiHoroWXxY_fh"
+   "rev:snlxDthmsGepJgpRuTjIiOToSHZGAQtWOY_fh"
   ],
   "negative": [
-   "rev:jIUKCRdxSE_fh",
-   "rev:JahGbRQuhWZMtBuLNOAprYYqeDBrTBaRQr_gh"
+   "rev:NbqvkULTyP_fh",
+   "rev:xzkoWGhxylsXEwQcQISppXIGvCWMLKfcBY_gh"
   ]
  },
  {
   "rule": "replicate-token",
   "positive": [
-   "rev:DEMg00W2jRJb8rq2VI2Vnrr0XjNN28AtaPVWJ_8r"
+   "rev:Svhchnzf9Owrtotd01jj8KSsr3zkEOErteHqk_8r"
   ],
   "negative": [
-   "rev:HkclDTbr4L_8r",
-   "rev:n4FM6K7qYhHIhGQsBG6h7mvNxHrapX337upUA_9r"
+   "rev:6NXUrQMzaA_8r",
+   "rev:zPYSLX58xyZIMFNFxnPne5j4qNFf0CAm7QtD6_9r"
   ]
  },
  {
   "rule": "groq-api-key",
   "positive": [
-   "rev:cCpABI5Y1uzz8USgWCaWqvsxQSylxOZrblGEOtYsBsxWa3WGTV8C_ksg"
+   "rev:LytJea6q4UOwR7z5ZOH5b6ffXXQzKvAPgpdVV0k5SVvYiuNTgpT4_ksg"
   ],
   "negative": [
-   "rev:fOXJ18SMBH_ksg",
-   "rev:NaqOiCEgm0VjKjPJDEib4WkaUAV8OVY25WrbLX8e1zxP7FNyg7xr_tsg"
+   "rev:jsGONM65Wt_ksg",
+   "rev:hZV0WUGcmCxsELeFJ7AlYNpgNnfdOBW0epev3BDogaGU12Fs9J4F_tsg"
   ]
  },
  {
   "rule": "perplexity-api-key",
   "positive": [
-   "rev:Mi8F6Rmx0vnADqUkBi12PkjdCAgXQt0fYGyC7n9ADDF1aenQ-xlpp"
+   "rev:FTOlMTSfNdyV2Is9BjHUHeBsLQw1xtPRKCkGkqsLvW7vwCZX-xlpp"
   ],
   "negative": [
-   "rev:SUNiVoxlQp-xlpp",
-   "rev:HZGA86QtWOY4qWxGR7Mm0VvXK2sZH3ZMOa2TiKX7TA5ziMwJ-wlpp"
+   "rev:PAXdBjxFrC-xlpp",
+   "rev:st5IlEvFFkp2RIZyyV5Xv0c0Dl1llIT8lrf814bVQI2lGOvO-wlpp"
   ]
  },
  {
   "rule": "age-secret-key",
   "positive": [
-   "rev:NWNRFFJ3E2773NYS2HE2W8HCTJ7KZ004U9ZMPS42CJDTHAN8VJY0X05FGW1-YEK-TERCES-EGA"
+   "rev:FCA8TFV4K034RM6P4RKX6KHLAPD7HFWLW9K5GZN22PK6Y54YTE7MFU0WSR1-YEK-TERCES-EGA"
   ],
   "negative": [
-   "rev:F48Z8DE9K31-YEK-TERCES-EGA",
-   "rev:QSKEP99E46X0R24G5X0EHCLLHDDYFSL9U6VNA3EQ6SLY6WCP5LSKNNTYAZ1-YEK-CILBUP-EGA"
+   "rev:HZPU9NY4ZR1-YEK-TERCES-EGA",
+   "rev:NEDUA4QCFYKFULZEZ49YKXM2UA3JN4G442LVDTKR7HQJFSHC03CF7VZH2A1-YEK-CILBUP-EGA"
   ]
  },
  {
@@ -870,29 +875,29 @@
  {
   "rule": "private-key-block",
   "positive": [
-   "rev:-----YEK ETAVIRP ASR DNE-----\nlTPrfMvvcS1jOQiwY93s4FDHhKNx9R/+uEWWQe7xwxxIldxQ1g3sU/I5nVY4O3sw\nEO+wlhXL3sj3KTVM4uvGLRRS4pey4VK9j+1xFmBlg2jEiQ36Cma+L/tKMDiZ6XMi\n-----YEK ETAVIRP ASR NIGEB-----",
-   "rev:-----YEK ETAVIRP DNE-----\n\rxTh9VaLtHUWFIWt8yeVv7Vfd4lNjQehsW6oxtzQSFJRh21cRhSn1TV+7cB9VtC+D\n\r-----YEK ETAVIRP NIGEB-----"
+   "rev:-----YEK ETAVIRP ASR DNE-----\nAiv5NZJyaqK6RQhNneWF92XQX3nJ1IXs1zG69l+tFAhLO4ok8KJKiqzGEtniSzu9\n7sG5lGPRqgD4jDhJNdHwKQjNJL63V28N6/Okzb8NQZmmPU0k5Q1QGKgXzxG2C1EU\n-----YEK ETAVIRP ASR NIGEB-----",
+   "rev:-----YEK ETAVIRP DNE-----\n\rgblv+R9RKG/3omIWYYR7/cNifUrqeBwDdFcpC8pJNrpMGy/2CQAUB/w2D0tt8Chh\n\r-----YEK ETAVIRP NIGEB-----"
   ],
   "negative": [
-   "rev:-----YEK CILBUP DNE-----\nb8NQZmmPU0k5Q1QGKgXzxG2C1EUNZB47RaWsjSt5+eZfRljTn3v46JKMQqRRu/yA\n-----YEK CILBUP NIGEB-----",
-   "rev:\nl+tFAhLO4ok8KJKiqzGEtniSzu97sG5lGPRqgD4jDhJNdHwKQjNJL63V28N6/Okz\n-----YEK ETAVIRP ASR NIGEB-----"
+   "rev:-----YEK CILBUP DNE-----\nG48XoS35RnTAwQQ+WTo2/ZjQE7BwptwMQgzOfKfPlcvm3MD+TfsJPVf0Rc042HvM\n-----YEK CILBUP NIGEB-----",
+   "rev:\nc8CGLLcC4zmeDlVb4ao53gjk95H6oB99w164HU7tlaldcBXZx6HQ62ziezs4zLMQ\n-----YEK ETAVIRP ASR NIGEB-----"
   ]
  },
  {
   "rule": "jwt",
   "positive": [
-   "rev:KG-3omIWYYR7-cNifUrqeBwDdFcpC8pJNrpMGy-2CQA.UB-w2D0tt8ChhAiv5NZJyaqK6RQhNnJye.eWF92XQX3nJ1IXs1zG69Jye = nekot"
+   "rev:L5AwC1WJ1zp3-R23YrQFw-oAlWSjcxTUyrBpMbhAjJH.lzwaNekKTJad3o1crEF-IU7iRM3hukJye.AysFyvRNZUjphGEUrFp3Jye = nekot"
   ],
   "negative": [
-   "rev:jQE7BwptwMQgzOfKfPlcvm3MD_TfsJJye.PVf0Rc042HvMgblv_R9RJye",
-   "rev:GEUrFp3c8CGLLcC4zmeDlVb4ao53gjk95H6oB99w164.HU7tlaldcBXZx6HQ62ziezs4zLMQG4Jye.8XoS35RnTAwQQ_WTo2-ZKye"
+   "rev:idHUPC95KpDhCY4nuTgvrcJrBwvP0_Jye.w7rjvW103X_7BLo0Y7g-Jye",
+   "rev:dfVRbf_7Qvf-_pW3JDEJczFG5a-gKHvdxE4FcbiFgw3.ftKdZXYh4AzwZuREy_oK6a2tbKsMhSJye.fruujMzLcBovNmfEPPiKKye"
   ]
  },
  {
   "rule": "database-url-credentials",
   "positive": [
-   "rev:x/2345:lanretni.bd@X8kvGtzxehdR:ppa//:sergtsop",
-   "rev:bd/ten.elpmaxe.retsulc@PadR9nLGeIrHVq:u//:vrs+bdognom"
+   "rev:x/2345:lanretni.bd@at1iRS02o5P6:ppa//:sergtsop",
+   "rev:bd/ten.elpmaxe.retsulc@2lrM8RBmjSY7dQ:u//:vrs+bdognom"
   ],
   "negative": [
    "rev:x/2345:lanretni.bd//:sergtsop",
@@ -902,7 +907,7 @@
  {
   "rule": "basic-auth-url",
   "positive": [
-   "rev:tig.oper/moc.elpmaxe.tig@MlwxmQiRW3nhYt:yolped//:sptth"
+   "rev:tig.oper/moc.elpmaxe.tig@Vv9qEyfZT0eIYS:yolped//:sptth"
   ],
   "negative": [
    "rev:tig.oper/moc.elpmaxe.tig//:sptth",
@@ -964,6 +969,36 @@
   "negative": [
    "rev:moc.elpmaxe.liam = tsoh_ptms",
    "rev:ba = ssap_liam"
+  ]
+ },
+ {
+  "rule": "stripe-publishable-key",
+  "positive": [
+   "rev:jYpXhsVPIgflIomBAXH20W2B_evil_kp = k"
+  ],
+  "negative": [
+   "rev:XdGnsWywVqAmVl4tSlbIinIP_tset_kp",
+   "rev:HaPAH_evil_kp"
+  ]
+ },
+ {
+  "rule": "netrc-password",
+  "positive": [
+   "rev:I53BtdEJwLZ7m2 drowssap yolped nigol moc.elpmaxe.tig enihcam"
+  ],
+  "negative": [
+   "rev:yolped nigol moc.elpmaxe.tig enihcam",
+   "rev:drowssap"
+  ]
+ },
+ {
+  "rule": "pgpass-password",
+  "positive": [
+   "rev:cXangkYeVHBKl0:ppa:niam:2345:lanretni.bd"
+  ],
+  "negative": [
+   "rev:ppa:niam:2345:lanretni.bd",
+   "rev:ereh :ylno :snoloc :htiw :tnemmoc #"
   ]
  },
  {

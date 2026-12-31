@@ -16,6 +16,7 @@ from app.codeguard.model import EngineFinding, SourceFile
 from app.secretscan.detect import Hit
 from app.secretscan.detect import scan_text as core_scan
 from app.secretscan.ignore import IgnoreSet, inline_allowed
+from app.secretscan.mask import mask_line
 from app.secretscan.placeholders import ENV_READ, PLACEHOLDER, TEST_PATH
 from app.secretscan.rules import shannon
 
@@ -65,15 +66,6 @@ def fingerprint(value: str) -> str:
     return hashlib.sha256(FP_SALT + value.encode("utf-8", errors="replace")).hexdigest()[:16]
 
 
-def _mask(line: str, hit: Hit) -> str:
-    """The flagged source line with the secret replaced by a fixed token (never partially shown)."""
-    if hit.via:
-        return f"[encoded value withheld: {hit.via}]"
-    if hit.value and hit.value in line:
-        return line.replace(hit.value, "[REDACTED]").strip()[:200]
-    return "[REDACTED]"
-
-
 def _priority(hit: Hit) -> int:
     return int(hit.legacy_id[-3:]) if hit.legacy_id and hit.legacy_id in _GENERIC else 0
 
@@ -81,24 +73,38 @@ def _priority(hit: Hit) -> int:
 def _hits(
     sf: SourceFile, ignore: IgnoreSet | None, stats: dict[str, int] | None
 ) -> list[tuple[Hit, str]]:
-    """Core hits for one file as (hit, source line), after one-credential-per-line precedence."""
+    """Core hits for one file as (hit, masked source line).
+
+    One credential per line: a lower-precision family yields to a more specific hit, and that is
+    decided before ignore rules apply, so ignoring the specific rule does not surface a generic one.
+    """
     outcome = core_scan(sf.path, sf.text)
-    lines = sf.text.split("\n")
+    lines = sf.text.lstrip("\ufeff").split("\n")
     if stats is not None:
-        stats["long_lines"] = stats.get("long_lines", 0) + outcome.skipped_long_lines
-        stats["decode_budget"] = stats.get("decode_budget", 0) + int(outcome.decode_budget_exhausted)
+        for key, n in (("long_lines", outcome.skipped_long_lines),
+                       ("decode_budget", int(outcome.decode_budget_exhausted)),
+                       ("decode_skipped", outcome.decode_skipped)):
+            stats[key] = stats.get(key, 0) + n
+    by_line: dict[int, list[Hit]] = {}
+    for hit in outcome.all_hits:
+        by_line.setdefault(hit.line, []).append(hit)
+    reported: set[int] = set()
     kept: list[tuple[Hit, str]] = []
     for hit in sorted(outcome.hits, key=lambda h: (h.line, _priority(h), h.column)):
+        if hit.legacy_id in _GENERIC and hit.line in reported:
+            continue
+        reported.add(hit.line)
         line = lines[hit.line - 1].rstrip("\r") if hit.line <= len(lines) else ""
         if inline_allowed(line) or (
-            ignore is not None and ignore.suppresses(sf.path, hit.rule_id, hit.line, legacy_id=hit.legacy_id)
+            ignore is not None
+            and ignore.suppresses(
+                sf.path, hit.rule_id, hit.line, legacy_id=hit.legacy_id, aliases=(report_id(hit),)
+            )
         ):
             if stats is not None:
                 stats["ignored"] = stats.get("ignored", 0) + 1
             continue
-        if hit.legacy_id in _GENERIC and any(h.line == hit.line for h, _ in kept):
-            continue
-        kept.append((hit, line))
+        kept.append((hit, mask_line(line, by_line[hit.line])))
     return kept
 
 
@@ -106,8 +112,8 @@ def scan_text(sf: SourceFile) -> list[tuple[SecretPattern, int, str, str, str, s
     """Raw matches: (pattern, line_no, value, severity, confidence, masked_line); values stay in memory."""
     return [
         (SecretPattern(report_id(h), kind_of(h), h.severity, h.confidence), h.line, h.value,
-         h.severity, h.confidence, _mask(line, h))
-        for h, line in _hits(sf, None, None)
+         h.severity, h.confidence, code)
+        for h, code in _hits(sf, None, None)
     ]  # fmt: skip
 
 
@@ -124,7 +130,7 @@ def analyze(
         if sf.language == "template":
             continue  # server-side views are read only by the stored-taint pass
         checkpoint()
-        for hit, line in _hits(sf, ignore, stats):
+        for hit, code in _hits(sf, ignore, stats):
             rid, kind = report_id(hit), kind_of(hit)
             fp = fingerprint(hit.value)
             seen_fp.setdefault(fp, []).append(f"{sf.path}:{hit.line}")
@@ -134,7 +140,7 @@ def analyze(
                 severity=hit.severity, confidence=hit.confidence, path=sf.path, line=hit.line,
                 cwe=[798, 259] if "assword" in kind else [798],
                 owasp=["A07:2021-Identification and Authentication Failures"], category="secrets",
-                code=_mask(line, hit),
+                code=code,
                 remediation="Revoke and rotate the credential, remove it from the repository (and history), and load it from a secrets manager or environment variable.",
                 secure_example='value = os.environ["SERVICE_API_KEY"]',
                 impact="Anyone with read access to the repository can use the credential until it is rotated.",

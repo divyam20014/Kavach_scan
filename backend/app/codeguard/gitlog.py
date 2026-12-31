@@ -61,6 +61,7 @@ class HistoryResult:
     truncated: bool = False
     warnings: list[str] = field(default_factory=list)
     ignored: int = 0
+    long_lines: int = 0
 
 
 def _blobs(entries: Iterable[tuple[Commit, str, str, int]]) -> list[tuple[Commit, str, list[tuple[int, str]]]]:
@@ -119,19 +120,25 @@ def analyze(log_text: str, head_fingerprints: set[str] | None = None,
             if m:
                 old_line, new_line = int(m.group(1)), int(m.group(2))
             continue
-        if raw.startswith("+") and len(raw) < MAX_LINE:
+        if raw.startswith("+") and len(raw) >= MAX_LINE:
+            res.long_lines += 1
+            new_line += 1
+        elif raw.startswith("+"):
             added.append((commit, path, raw[1:], new_line))
             new_line += 1
             if AUTH_ADDED_BACK.match(raw):
                 added_auth.add((commit.sha, path))
-        elif raw.startswith("-") and len(raw) < MAX_LINE:
+        elif raw.startswith("-") and len(raw) >= MAX_LINE:
+            res.long_lines += 1
+            old_line += 1
+        elif raw.startswith("-"):
             removed.append((commit, path, raw[1:]))
             removed_blobs.append((commit, path, raw[1:], old_line))
             old_line += 1
             if AUTH_REMOVED.match(raw):
                 pending_auth.append((commit, path, raw[1:].strip()))
     # log lists newest first; iterate oldest first so the *introducing* commit is reported
-    for commit, p, texts in _blobs(reversed(added)):
+    for commit, p, texts in reversed(_blobs(added)):
         for hit in core_scan(p, "\n".join(t for _, t in texts)).hits:
             file_line = texts[min(hit.line, len(texts)) - 1][0]
             if inline_allowed(texts[min(hit.line, len(texts)) - 1][1]):
@@ -141,9 +148,12 @@ def analyze(log_text: str, head_fingerprints: set[str] | None = None,
                 res.ignored += 1
                 continue
             fp = fingerprint(hit.value)
+            if hit.rule_id == "private-key":
+                # a header names no key: tell keys apart by where they sit, never by the header text
+                fp = fingerprint(f"{p}\n{file_line}\n{hit.value}")
             if fp in seen:
                 continue
-            in_head = fp in head
+            in_head = fp in head or fingerprint(hit.value) in head
             kind = kind_of(hit)
             f = EngineFinding(
                 rule_id="CG-GIT-001", engine="git_history",
@@ -174,6 +184,10 @@ def analyze(log_text: str, head_fingerprints: set[str] | None = None,
         if rem is not None and f.extra["still_in_head"] == "false":
             f.extra["removed_in_commit"] = rem.sha
             f.trace.append(TraceStep(f.path, 0, "note", f"removed again in commit {rem.sha[:10]} but still in history", rem.subject[:120]))
+    if res.long_lines:
+        res.warnings.append(
+            f"{res.long_lines} history line(s) longer than {MAX_LINE} characters were not scanned"
+        )
     res.findings.extend(list(seen.values())[:MAX_FINDINGS])
     for commit, p, line in pending_auth:
         key = (commit.sha, p)
