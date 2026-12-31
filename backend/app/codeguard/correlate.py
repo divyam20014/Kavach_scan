@@ -23,6 +23,9 @@ class Suppressed:
     path: str
     line: int
     reason: str
+    source: str = "ignore"
+    rule: str = ""
+    fingerprint: str = ""
 
 
 @dataclass
@@ -46,13 +49,18 @@ def _sev_up(sev: str) -> str:
 _FIXTURE_PATH = re.compile(
     r"(?i)(?:^|/)(?:tests?|spec|specs|__tests__|__mocks__|fixtures?|e2e|cypress|testdata)(?:/|$)|(?:^|/)test_\w+\.py$|"
     r"(?:^|/)conftest\.py$|\.(?:spec|test)\.[cm]?[jt]sx?$|_test\.(?:go|py)$")
-_FIXTURE_ENGINES = frozenset({"secrets", "git_history", "sensitive_data"})
-_FIXTURE_RULES = frozenset({"CG-CRYPTO-010"})  # hard-coded cryptographic key
+SECRET_ENGINES = frozenset({"secrets", "git_history", "sensitive_data"})
+SECRET_RULES = frozenset({"CG-CRYPTO-010"})  # hard-coded cryptographic key
+FIXTURE_PATH = _FIXTURE_PATH
+
+
+def is_secret_finding(f: EngineFinding) -> bool:
+    return f.engine in SECRET_ENGINES or f.rule_id in SECRET_RULES
 
 
 def _mark_fixtures(findings: list[EngineFinding]) -> None:
     for f in findings:
-        if not (f.engine in _FIXTURE_ENGINES or f.rule_id in _FIXTURE_RULES) or not _FIXTURE_PATH.search(f.path):
+        if not is_secret_finding(f) or not _FIXTURE_PATH.search(f.path):
             continue
         f.extra["context"] = "test-fixture"
         if f.severity in SEVERITIES and SEVERITIES.index(f.severity) < SEVERITIES.index("low"):
