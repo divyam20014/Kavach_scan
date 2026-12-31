@@ -1198,7 +1198,7 @@ export interface CodeGuardSummary {
   findings_created: number;
   findings_reobserved: number;
   duplicates_merged: number;
-  suppressed: { rule_id: string; path: string; line: number; reason: string }[];
+  suppressed: { rule_id: string; path: string; line: number; reason: string; source?: string; rule?: string; fingerprint?: string }[];
   endpoints: number;
   rules_enabled: number;
   exclusions: string[];

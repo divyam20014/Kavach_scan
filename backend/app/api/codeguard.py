@@ -182,6 +182,16 @@ def test_rule(body: RuleTestRequest) -> dict[str, Any]:
             "note": "This definition was only tested; it was not saved or enabled for scans."}
 
 
+def _triage_hidden(project_id: str, repo: Repository, scan_id: str) -> set[str]:
+    """Fingerprints that triage set aside in that scan (they are in the summary's suppressed list)."""
+    try:
+        data = json.loads(repo.read_scan_output(project_id, scan_id, "codeguard_summary.json"))
+    except (RecordNotFoundError, ValueError, OSError):
+        return set()
+    items = data.get("suppressed", []) if isinstance(data, dict) else []
+    return {str(s["fingerprint"]) for s in items if isinstance(s, dict) and s.get("source") == "triage" and s.get("fingerprint")}
+
+
 @router.get("/projects/{project_id}/codeguard/compare")
 def compare_scans(project_id: str, repo: Repository, base: Annotated[str, Query(min_length=1, max_length=64)],
                   head: Annotated[str, Query(min_length=1, max_length=64)]) -> dict[str, Any]:
@@ -195,10 +205,12 @@ def compare_scans(project_id: str, repo: Repository, base: Annotated[str, Query(
         return {f["fingerprint"]: f for f in data.get("findings", [])}
 
     a, b = load(base), load(head)
+    hidden = _triage_hidden(project_id, repo, head)
     def brief(f: dict[str, Any]) -> dict[str, Any]:
         return {k: f[k] for k in ("fingerprint", "rule_id", "title", "severity", "confidence", "path", "line")}
 
     new = [brief(b[k]) for k in b if k not in a]
-    fixed = [brief(a[k]) for k in a if k not in b]
-    return {"base": base, "head": head, "new": new, "fixed": fixed, "unchanged": len(set(a) & set(b)),
-            "summary": {"new": len(new), "fixed": len(fixed), "unchanged": len(set(a) & set(b))}}
+    fixed = [brief(a[k]) for k in a if k not in b and k not in hidden]  # hidden by triage is not fixed
+    unchanged = len(set(a) & set(b))
+    return {"base": base, "head": head, "new": new, "fixed": fixed, "unchanged": unchanged,
+            "summary": {"new": len(new), "fixed": len(fixed), "unchanged": unchanged, "hidden_by_triage": len([k for k in a if k not in b and k in hidden])}}

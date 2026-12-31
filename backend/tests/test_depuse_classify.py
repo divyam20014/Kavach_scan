@@ -100,7 +100,7 @@ def _scan(tmp_path: Path, files: dict[str, str], advisories):  # type: ignore[no
     keys = trust(tmp_path / "data" / "advisory" / "trusted_keys.txt", public)
     store = AdvisoryStore(tmp_path / "data")
     store.install(zip_dir(snap, tmp_path / "snap.zip"), keys)
-    return engine.run_scan(repo, ["dependencies"], advisories=store)
+    return engine.run_scan(repo, ["dependencies"], advisories=store, triage=False)
 
 
 def _by_pkg(res):  # type: ignore[no-untyped-def]

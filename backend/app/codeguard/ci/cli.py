@@ -19,6 +19,7 @@ def add_arguments(p: argparse.ArgumentParser) -> None:
     p.add_argument("--min-confidence", default="potential", help="lowest confidence that counts: confirmed|probable|potential|needs_review (default: potential)")
     p.add_argument("--engines", help="comma-separated engine names (default: all)")
     p.add_argument("--exclude", action="append", default=[], help="path prefix to skip (repeatable)")
+    p.add_argument("--no-triage", action="store_true", help="report every finding: do not hide test, docs, generated-code and unused-dependency findings")
     p.add_argument("--allow-incomplete", action="store_true", help="exit 0 when the gate passes even though an engine failed")
     p.add_argument("--sarif", metavar="FILE", help="write SARIF 2.1.0")
     p.add_argument("--markdown", metavar="FILE", help="write a Markdown summary for a PR comment or job summary")
@@ -36,7 +37,8 @@ def run(args: argparse.Namespace) -> int:
     try:
         engines = tuple(e.strip() for e in args.engines.split(",") if e.strip()) if args.engines else engine.DEFAULT_ENGINES
         result = ci.run(Path(args.path), engines=engines, exclude=tuple(args.exclude), baseline=Path(args.baseline) if args.baseline else None,
-                        fail_on=args.fail_on, min_confidence=args.min_confidence, allow_incomplete=args.allow_incomplete, context=context)
+                        fail_on=args.fail_on, min_confidence=args.min_confidence, allow_incomplete=args.allow_incomplete, context=context,
+                        triage=not args.no_triage)
     except ci.CiError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return ci.EXIT_USAGE

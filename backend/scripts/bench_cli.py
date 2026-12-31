@@ -122,7 +122,7 @@ def _seed_deps(args: argparse.Namespace) -> tuple[str, dict[str, object]]:
         keys = trust(work / "data" / "advisory" / "trusted_keys.txt", public)
         store = AdvisoryStore(work / "data")
         store.install(zip_dir(snap, work / "snap.zip"), keys)
-        res = engine.run_scan(dest, ["dependencies"], advisories=store)
+        res = engine.run_scan(dest, ["dependencies"], advisories=store, triage=False)
     got = {
         f.extra["package"].lower(): f.extra.get("dep_use")
         for f in res.findings

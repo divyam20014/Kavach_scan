@@ -297,7 +297,13 @@ def _run_kavach(
         from app.codeguard import engine  # lazy: the harness is importable without the app
 
         res = engine.run_scan(
-            root, engines, sbom=False, git_log=lambda: None, catalog=catalog, advisories=advisories
+            root,
+            engines,
+            sbom=False,
+            git_log=lambda: None,
+            catalog=catalog,
+            advisories=advisories,
+            triage=False,  # recorded rows are scored on the full list
         )
     except Exception as exc:  # noqa: BLE001  (any engine crash is a result, not a harness crash)
         return RunResult("kavach", "failed", seconds=time.monotonic() - start, detail=repr(exc))

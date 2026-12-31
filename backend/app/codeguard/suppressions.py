@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -51,6 +52,7 @@ class Entry:
 @dataclass
 class Loaded:
     entries: list[Entry] = field(default_factory=list)
+    keep: list[Entry] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -68,8 +70,12 @@ def load(root: Path, today: date | None = None) -> Loaded:
     except (OSError, ValueError) as exc:
         out.warnings.append(f"{FILE_NAME}: unreadable ({exc.__class__.__name__}); no suppressions applied")
         return out
+    if isinstance(doc, dict):
+        _load_keep(doc.get("triage_keep"), out)
     items = doc.get("suppressions") if isinstance(doc, dict) else None
     if not isinstance(items, list):
+        if isinstance(doc, dict) and "suppressions" not in doc and "triage_keep" in doc:
+            return out
         out.warnings.append(f"{FILE_NAME}: expected an object with a 'suppressions' list; no suppressions applied")
         return out
     for i, raw in enumerate(items, start=1):
@@ -104,6 +110,49 @@ def load(root: Path, today: date | None = None) -> Loaded:
                 continue
         out.entries.append(Entry(reason, str(raw.get("owner") or "").strip(), fp, rule, pats, expires))
     return out
+
+
+def _load_keep(items: object, out: Loaded) -> None:
+    """`triage_keep`: findings that automatic triage must not hide. A reason is optional."""
+    if items is None:
+        return
+    if not isinstance(items, list):
+        out.warnings.append(f"{FILE_NAME}: 'triage_keep' must be a list; ignored")
+        return
+    for i, raw in enumerate(items, start=1):
+        where = f"{FILE_NAME} triage_keep entry {i}"
+        if not isinstance(raw, dict):
+            out.warnings.append(f"{where}: not an object; ignored")
+            continue
+        fp = str(raw.get("fingerprint") or "").strip().lower()
+        rule = str(raw.get("rule_id") or "").strip()
+        paths = raw.get("paths")
+        pats = tuple(str(p) for p in paths) if isinstance(paths, list) else ()
+        if fp:
+            if len(fp) < MIN_FP_PREFIX or any(c not in "0123456789abcdef" for c in fp):
+                out.warnings.append(f"{where}: fingerprint must be at least {MIN_FP_PREFIX} hex characters; ignored")
+                continue
+        elif not (rule and pats and all(p.strip() and p.strip() not in ("*", "**") for p in pats)):
+            out.warnings.append(f"{where}: needs a fingerprint, or a rule_id with specific paths; ignored")
+            continue
+        out.keep.append(Entry(str(raw.get("reason") or "").strip(), str(raw.get("owner") or "").strip(), fp, rule, pats))
+
+
+def keeper(loaded: Loaded) -> Callable[[EngineFinding], bool]:
+    """True for a finding that a `triage_keep` entry names (counts the use of the entry)."""
+
+    def keep(f: EngineFinding) -> bool:
+        hit = next((e for e in loaded.keep if e.matches(f)), None)
+        if hit is None:
+            return False
+        hit.used += 1
+        return True
+
+    return keep
+
+
+def stale_keep(loaded: Loaded) -> list[str]:
+    return [f"{FILE_NAME}: triage_keep {e.label()} matched no finding; remove it if the code changed" for e in loaded.keep if not e.used]
 
 
 def apply(findings: list[EngineFinding], loaded: Loaded) -> tuple[list[EngineFinding], list[Suppressed], list[str]]:

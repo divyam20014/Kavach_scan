@@ -99,9 +99,12 @@ export function CodeGuardSummaryPanel({ scan, ready }: { scan: ScanJob; ready: b
           {s.history_note && <Text size="sm" c="dimmed">{s.history_note}</Text>}
           {s.suppressed.length > 0 && (
             <Card withBorder component="section" aria-labelledby="cg-sup-h">
-              <Title order={2} size="h4" id="cg-sup-h" mb="sm">Suppressed in source ({s.suppressed.length})</Title>
+              <Title order={2} size="h4" id="cg-sup-h" mb="sm">Hidden or suppressed ({s.suppressed.length})</Title>
+              {s.suppressed.some((x) => x.source === "triage") && (
+                <Text size="sm" c="dimmed" mb="xs">Rows marked TRI were set aside by triage as certain noise. Scan again with triage off to get the full list, or add a triage_keep entry to .codeguard-suppressions.json to keep one visible.</Text>
+              )}
               <List size="sm">
-                {s.suppressed.map((x, i) => <List.Item key={i}>{x.rule_id} at {x.path}:{x.line} — {x.reason}</List.Item>)}
+                {s.suppressed.map((x, i) => <List.Item key={i}>{x.rule ? `${x.rule}: ` : ""}{x.rule_id} at {x.path}:{x.line} — {x.reason}</List.Item>)}
               </List>
             </Card>
           )}

@@ -107,7 +107,7 @@ def juice_key_hits(root: Path) -> int:
 
 def scan_corpus(name: str, root: Path) -> CorpusResult:
     t = time.monotonic()
-    res = engine.run_scan(root, ENGINES, sbom=False, git_log=lambda: None)
+    res = engine.run_scan(root, ENGINES, sbom=False, git_log=lambda: None, triage=False)
     summary = res.intel.summary if res.intel else {}
     out = CorpusResult(
         name, total=len(res.findings), by_rule=dict(Counter(f.rule_id for f in res.findings)),

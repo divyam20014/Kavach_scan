@@ -61,7 +61,7 @@ def test_dependency_use_classification(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     cases = seed_dependency_use_repo(repo)
     store = _snapshot_store(tmp_path, cases)
-    res = codeguard.run_scan(repo, ["dependencies"], advisories=store)
+    res = codeguard.run_scan(repo, ["dependencies"], advisories=store, triage=False)
     got = {
         f.extra["package"].lower(): f.extra["dep_use"]
         for f in res.findings
