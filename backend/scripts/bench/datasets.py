@@ -9,6 +9,7 @@ import base64
 import json
 import random
 import string
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -155,17 +156,131 @@ def _providers(rng: random.Random) -> list[tuple[str, str, str]]:
             'SENDGRID = "{s}"',
             f"SG.{_rnd(rng, _URLSAFE, 22)}.{_rnd(rng, _URLSAFE, 43)}",
         ),
+        *_more_providers(rng),
+    ]
+
+
+def _more_providers(rng: random.Random) -> list[tuple[str, str, str]]:
+    """Further providers, encoded variants and a second key block (all synthetic)."""
+    hx = "0123456789abcdef"
+    azs = _ALNUM + "_~.-"
+    planted_token = "ghp_" + _rnd(rng, _ALNUM, 36)
+    return [
+        ("ci/gitlab.yml", "GITLAB_TOKEN: {s}", "glpat-" + _rnd(rng, _URLSAFE, 20)),
+        ("web/hooks.py", 'WHSEC = "{s}"', "whsec_" + _rnd(rng, _ALNUM, 40)),
+        ("pkg/.npmrc", "//registry.npmjs.org/:_authToken={s}", "npm_" + _rnd(rng, _ALNUM, 36)),
+        ("pkg/pypirc.cfg", "password: {s}", "pypi-AgEIcHlwaS5vcmc" + _rnd(rng, _URLSAFE, 70)),
+        ("ci/docker.sh", "export DOCKER_PAT={s}", "dckr_pat_" + _rnd(rng, _URLSAFE, 27)),
+        ("infra/vault.env", "VAULT_TOKEN={s}", "hvs." + _rnd(rng, _URLSAFE, 60)),
+        ("infra/do.tf", 'token = "{s}"', "dop_v1_" + _rnd(rng, hx, 64)),
+        ("data/dbx.py", 'DBX = "{s}"', "dapi" + _rnd(rng, hx, 32)),
+        ("obs/newrelic.yml", "api_key: {s}", "NRAK-" + _rnd(rng, _UPPER, 27)),
+        ("obs/sentry.env", "SENTRY_AUTH_TOKEN={s}", "sntryu_" + _rnd(rng, hx, 64)),
+        ("shop/app.rb", "TOKEN = '{s}'", "shpat_" + _rnd(rng, hx, 32)),
+        (
+            "ai/openai.py",
+            'client = OpenAI(api_key="{s}")',
+            "sk-" + _rnd(rng, _ALNUM, 20) + "T3BlbkFJ" + _rnd(rng, _ALNUM, 20),
+        ),
+        ("ai/claude.py", 'KEY = "{s}"', "sk-ant-api03-" + _rnd(rng, _URLSAFE, 93) + "AA"),
+        ("ai/hf.py", 'HF = "{s}"', "hf_" + _rnd(rng, string.ascii_letters, 34)),
+        ("pm/linear.ts", "const k = '{s}';", "lin_api_" + _rnd(rng, _ALNUM, 40)),
+        ("pm/postman.json", '"key": "{s}"', "PMAK-" + _rnd(rng, hx, 24) + "-" + _rnd(rng, hx, 34)),
+        (
+            "obs/grafana.ini",
+            "token = {s}",
+            "glsa_" + _rnd(rng, _ALNUM, 32) + "_" + _rnd(rng, hx, 8),
+        ),
+        ("web/oauth.json", '"client_secret": "{s}"', "GOCSPX-" + _rnd(rng, _URLSAFE, 28)),
+        (
+            "chat/slack.py",
+            'URL = "{s}"',
+            "https://hooks.slack.com/services/T"
+            + _rnd(rng, _UPPER, 9)
+            + "/B"
+            + _rnd(rng, _UPPER, 10)
+            + "/"
+            + _rnd(rng, _ALNUM, 24),
+        ),
+        (
+            "chat/discord.py",
+            'HOOK = "{s}"',
+            "https://discord.com/api/webhooks/"
+            + _rnd(rng, string.digits, 18)
+            + "/"
+            + _rnd(rng, _URLSAFE, 68),
+        ),
+        (
+            "chat/telegram.py",
+            'BOT = "{s}"',
+            _rnd(rng, string.digits, 9) + ":AA" + _rnd(rng, _URLSAFE, 33),
+        ),
+        (
+            "sec/age.txt",
+            "{s}",
+            "AGE-SECRET-KEY-1" + _rnd(rng, "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L", 58),
+        ),
+        (
+            "db/conn.py",
+            'DSN = "{s}"',
+            "postgres://app:" + _rnd(rng, _ALNUM, 14) + "@db.internal:5432/main",
+        ),
+        ("mail/mg.py", 'MG = "{s}"', "key-" + _rnd(rng, hx, 32)),
+        (
+            "paas/heroku.env",
+            "HEROKU_API_KEY={s}",
+            "-".join(_rnd(rng, hx, n) for n in (8, 4, 4, 4, 12)),
+        ),
+        ("paas/fly.toml", 'token = "{s}"', "fo1_" + _rnd(rng, _URLSAFE, 43)),
+        ("cloud/azure.cs", 'var s = "{s}";', _rnd(rng, azs, 3) + "8Q~" + _rnd(rng, azs, 34)),
+        # encoded: a Kubernetes Secret, a bare base64 value, a percent-encoded query
+        ("k8s/secret.yaml", "  token: {s}", base64.b64encode(planted_token.encode()).decode()),
+        (
+            "k8s/ci.env",
+            "CI_BLOB={s}",
+            base64.b64encode(('password="' + _rnd(rng, _ALNUM, 16) + '"').encode()).decode(),
+        ),
+        (
+            "web/link.txt",
+            "https://app.example.com/cb?creds={s}",
+            urllib.parse.quote('password="' + _rnd(rng, _ALNUM, 16) + '"', safe=""),
+        ),
+        (
+            "keys/ec.yaml",
+            "  key: |\n    -----BEGIN EC PRIVATE KEY-----",
+            "-----BEGIN EC PRIVATE KEY-----",
+        ),
     ]
 
 
 _DECOYS = [
     "AWS_ACCESS_KEY_ID=AKIAXXXXXXXXXXXXXXXX",
+    "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE",
+    "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
     'password = "changeme"',
+    'password = "<password>"',
     'api_key = "your-api-key-here"',
+    'token = "xxxxxxxxxxxxxxxxxxxxxxxx"',
     "checksum=9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "md5=d41d8cd98f00b204e9800998ecf8427e",
+    "commit 3f786850e387550fdab836ed7e6dc881de23001b",
     "request_id=123e4567-e89b-12d3-a456-426614174000",
     "token: ${GITHUB_TOKEN}",
+    "Authorization: Bearer ${TOKEN}",
+    "DB_PASSWORD=${DB_PASSWORD}",
     "secret = os.environ['APP_SECRET']",
+    'api_key = os.getenv("API_KEY")',
+    "-----BEGIN PUBLIC KEY-----",
+    "-----BEGIN CERTIFICATE-----",
+    "stripe_test = sk_" + "test_4eC39HqLyjWDarjtT1zdp7dc",
+    "slack = xoxb-your-token-here",
+    "gh = ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "JWT_SECRET=change_me",
+    "dsn = postgres://user:password@localhost:5432/db",
+    "integrity sha512-"
+    "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cQ==",
+    "logo = data:image/png;base64,"
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
 ]
 
 
@@ -178,14 +293,16 @@ def seed_secrets_repo(dest: Path, seed: int = 1) -> list[AnswerItem]:
             f"# {_rnd(rng, string.ascii_lowercase, 8)} {_rnd(rng, string.ascii_lowercase, 6)}"
             for _ in range(rng.randint(2, 6))
         ]
-        planted = template.format(s=secret)
-        lines = [*filler, planted]
+        lines = [*filler, *template.format(s=secret).split("\n")]
+        planted_line = len(filler) + template.count("\n") + 1
         if secret.startswith("-----BEGIN"):
-            lines += [_b64(rng, 48) for _ in range(3)] + ["-----END RSA PRIVATE KEY-----"]
+            indent = "    " if rel.endswith(".yaml") else ""
+            lines += [indent + _b64(rng, 48) for _ in range(3)]
+            lines.append(indent + secret.replace("BEGIN", "END"))
         lines += [f"# {_rnd(rng, string.ascii_lowercase, 10)}" for _ in range(rng.randint(1, 3))]
         path = dest / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
-        key.append(AnswerItem(area="secrets", path=rel, line=len(filler) + 1, vuln_class="secret"))
+        key.append(AnswerItem(area="secrets", path=rel, line=planted_line, vuln_class="secret"))
     (dest / "decoys.env").write_bytes(("\n".join(_DECOYS) + "\n").encode("utf-8"))
     return key

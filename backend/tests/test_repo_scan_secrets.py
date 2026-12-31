@@ -24,7 +24,7 @@ def test_detects_an_aws_access_key(tmp_path: Path) -> None:
 
 def test_detects_a_github_token_and_a_pem_private_key(tmp_path: Path) -> None:
     (tmp_path / "secrets.txt").write_text(
-        "token = ghp_" + "a" * 36 + "\n"
+        "token = ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8" + "\n"
         "-----BEGIN RSA PRIVATE KEY-----\nMIIB...\n-----END RSA PRIVATE KEY-----\n"
     )
     findings, _ = scan(tmp_path)

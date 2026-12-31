@@ -41,7 +41,7 @@ FRONTEND_LIMIT, FRONTEND_BURST = 10, 80
 API_LIMIT, API_BURST = 5, 50
 BURST_WORKERS = 4
 LOGIN_ATTEMPTS = 12
-PASSWORD_PLACEHOLDER = "{password}"  # noqa: S105 - a template marker
+PASSWORD_PLACEHOLDER = "{password}"  # noqa: S105 - a template marker  # kavach:allow
 MAX_UPLOAD_LIMIT_MB = 25
 _LIMITED = frozenset({429, 503})
 
