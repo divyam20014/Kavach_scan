@@ -21,9 +21,9 @@ rules:
   - pattern: document.URL
   - pattern: document.referrer
   pattern-sinks:
-  - pattern: $DB.query($Q)
-  - pattern: $DB.execute($Q)
-  - pattern: $DB.raw($Q)
+  - pattern: $DB.query($Q, ...)
+  - pattern: $DB.execute($Q, ...)
+  - pattern: $DB.raw($Q, ...)
   pattern-sanitizers:
   - pattern: parseInt(...)
   - pattern: Number(...)

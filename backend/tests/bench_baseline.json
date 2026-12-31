@@ -1,5 +1,14 @@
 {
   "datasets": {
+    "seeded-rules": {
+      "answer_total": 48,
+      "area": "sast",
+      "per_kloc": 178.7003610108303,
+      "precision": 0.8888888888888888,
+      "recall": 1.0,
+      "reported": 99,
+      "seconds": 1.0167490001767874
+    },
     "seeded-secrets": {
       "answer_total": 41,
       "area": "secrets",

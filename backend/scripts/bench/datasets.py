@@ -306,3 +306,45 @@ def seed_secrets_repo(dest: Path, seed: int = 1) -> list[AnswerItem]:
         key.append(AnswerItem(area="secrets", path=rel, line=planted_line, vuln_class="secret"))
     (dest / "decoys.env").write_bytes(("\n".join(_DECOYS) + "\n").encode("utf-8"))
     return key
+
+
+# Hand-written cases that are NOT taken from the rule fixtures, so recall is not only a restatement
+# of the rules' own examples. Data file: cases (path, code, flagged line, CWE) and decoys.
+_RULE_CASES_FILE = Path(__file__).with_name("rule_cases.json")
+
+
+def seed_rules_repo(dest: Path, seed: int = 1) -> list[AnswerItem]:
+    """Plant one case per shipped rule (its own positive example), a few independent hand-written
+    cases, and decoys; return the answer key. Deterministic for a seed."""
+    from app.ruleengine.engine import default_rules  # lazy: the harness imports without the app
+
+    rng = random.Random(seed)  # noqa: S311  (deterministic filler, not cryptography)
+    key: list[AnswerItem] = []
+
+    def comment(lang_ext: str) -> str:
+        mark = "#" if lang_ext == "py" else "//"
+        words = " ".join(_rnd(rng, string.ascii_lowercase, n) for n in (8, 6))
+        return f"{mark} {words}\n"
+
+    def write(rel: str, body: str, ext: str) -> int:
+        n = rng.randint(2, 6)
+        text = "".join(comment(ext) for _ in range(n)) + body
+        path = dest / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+        return n
+
+    for rule in default_rules():
+        ext = "py" if "python" in rule.languages else "js"
+        fx = rule.positive[0]
+        n = write(f"rules/{rule.id}.{ext}", fx.code, ext)
+        key.append(AnswerItem("sast", f"rules/{rule.id}.{ext}", n + 1, f"cwe-{rule.cwe[0]}"))
+        write(f"decoys/{rule.id}.{ext}", rule.negative[0].code, ext)
+    extra = _read_json(_RULE_CASES_FILE)
+    for c in extra["cases"]:
+        rel, ext = c["path"], "py" if c["path"].endswith(".py") else "js"
+        n = write(rel, c["code"], ext)
+        key.append(AnswerItem("sast", rel, n + int(c["line"]), f"cwe-{c['cwe']}"))
+    for d in extra["decoys"]:
+        write(d["path"], d["code"], "py" if d["path"].endswith(".py") else "js")
+    return key

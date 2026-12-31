@@ -24,9 +24,9 @@ rules:
   - pattern: request.cookies.get(...)
   - pattern: input(...)
   pattern-sinks:
-  - pattern: $C.execute($Q)
+  - pattern: $C.execute($Q, ...)
   - pattern: $C.executescript($Q)
-  - pattern: $C.raw($Q)
+  - pattern: $C.raw($Q, ...)
   - pattern: $C.executemany($Q, ...)
   pattern-sanitizers:
   - pattern: int(...)
