@@ -1,0 +1,39 @@
+[
+ {
+  "rule": "aws-access-key-id",
+  "positive": [
+   "rev:\"MLK2DHBN5WX3ZQ7JAIKA\" = yek_swa",
+   "rev:MLK2DHBN5WX3ZQ7JAISA"
+  ],
+  "negative": [
+   "rev:BN5WX3ZQ7JAIKA",
+   "rev:mlk2dhbn5wx3zq7jaika",
+   "rev:ZZZZMLK2DHBN5WX3ZQ7JAIKA"
+  ]
+ },
+ {
+  "rule": "github-pat",
+  "positive": [
+   "rev:8R7q6P5o4N3m2L1k0J9i8H7g6F5e4D3c2B1a_phg = nekot",
+   "rev:8R7q6P5o4N3m2L1k0J9i8H7g6F5e4D3c2B1a_ohg"
+  ],
+  "negative": [
+   "rev:trohsoot_phg",
+   "rev:8R7q6P5o4N3m2L1k0J9i8H7g6F5e4D3c2B1a_xhg",
+   "rev:8R7q6P5o4N3m2L1k0J9i8H7g6F5e4D3c2B1a _phg"
+  ]
+ },
+ {
+  "rule": "private-key",
+  "positive": [
+   "rev:-----YEK ETAVIRP ASR NIGEB-----",
+   "rev:-----YEK ETAVIRP HSSNEPO NIGEB-----",
+   "rev:-----YEK ETAVIRP NIGEB-----"
+  ],
+  "negative": [
+   "rev:-----YEK CILBUP NIGEB-----",
+   "rev:-----ETACIFITREC NIGEB-----",
+   "rev:YEK ETAVIRP NIGEB"
+  ]
+ }
+]

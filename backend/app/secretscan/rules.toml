@@ -1,0 +1,27 @@
+# Secret detection rules. Strict format: see app/secretscan/rules.py. Every rule needs vectors in
+# tests/secretscan_vectors/ (one positive, two negative). Values in vectors are synthetic.
+
+[[rules]]
+id = "aws-access-key-id"
+description = "AWS access key id"
+regex = '''\b((?:AKIA|ASIA|AGPA|AIDA|AROA|ANPA|ANVA|AIPA|ABIA|ACCA)[A-Z0-9]{16})\b'''
+keywords = ["akia", "asia", "agpa", "aida", "aroa", "anpa", "anva", "aipa", "abia", "acca"]
+legacy_id = "CG-SEC-001"
+reference = "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_identifiers.html#identifiers-unique-ids"
+
+[[rules]]
+id = "github-pat"
+description = "GitHub personal access, OAuth, user, server or refresh token"
+regex = '''\b(gh[pousr]_[A-Za-z0-9]{36,255})\b'''
+keywords = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"]
+legacy_id = "CG-SEC-003"
+reference = "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-authentication-to-github#githubs-token-formats"
+
+[[rules]]
+id = "private-key"
+description = "Private key block header"
+regex = '''(-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----)'''
+keywords = ["-----begin"]
+severity = "critical"
+legacy_id = "CG-SEC-007"
+reference = "https://www.rfc-editor.org/rfc/rfc7468#section-10"
