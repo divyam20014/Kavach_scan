@@ -103,6 +103,13 @@ class SummaryTable:
         self._imports[path] = dict(imports)
         self._cache.clear()
 
+    def items(self, path: str) -> list[Summary]:
+        """The unambiguous summaries of one file (what `add` kept)."""
+        return list(self._tables.get(_norm(path), {}).values())
+
+    def imports_of(self, path: str) -> dict[str, str]:
+        return self._imports.get(_norm(path), {})
+
     def __len__(self) -> int:
         return sum(len(t) for t in self._tables.values())
 

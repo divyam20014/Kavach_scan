@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from app.codeguard.model import EngineFinding, SourceFile, TraceStep
-from app.ruleengine import grammar
+from app.ruleengine import grammar, project, summary
 from app.ruleengine.match import Budget, BudgetExceeded, Match, TreeIndex, prepare
 from app.ruleengine.rules import Rule, RuleFileError, check_fixtures, evaluate, load_pack
 from app.secretscan.mask import mask_secrets
@@ -25,6 +25,7 @@ PACK_DIR = Path(__file__).parent / "rules"
 MAX_FILE_BYTES = 1024 * 1024
 FILE_SECONDS = 10.0
 PARSE_SECONDS = 5.0
+MAX_SUMMARIES = 20_000
 ID_PREFIX = "KV-R-"
 LONG_TEXT = 8000  # mask_secrets leaves longer text alone, so such text is never shown
 NAMED = {
@@ -40,6 +41,7 @@ class RuleRunResult:
     files_analyzed: int = 0
     skipped: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    summaries: int = 0
 
 
 @lru_cache(maxsize=1)
@@ -91,7 +93,13 @@ def _finding(
         else "sha:" + hashlib.sha256(matched.encode("utf-8", "replace")).hexdigest()[:20]
     )
     anchor = f"{rule.id}|{scope}|{shown}" + (f"|#{occurrence}" if occurrence else "")
-    trace = [TraceStep(path, ln, kind, _show(desc, 160), "") for ln, kind, desc in m.trace]
+    trace = [
+        TraceStep(step[3] if len(step) > 3 else path, step[0], step[1], _show(step[2], 160), "")
+        for step in m.trace
+    ]
+    via = "|via:" + ",".join(f"{s.path}:{s.description}" for s in trace if s.kind == "call")
+    if any(s.kind == "call" for s in trace):
+        anchor += via
     extra = {"rule_version": "1", "rule_source": rule.source}
     if m.trace:
         extra["flow"] = "taint"
@@ -116,14 +124,123 @@ def _finding(
     )
 
 
+def _parse(sf: SourceFile, language: str) -> tuple[Any, bytes, TreeIndex]:
+    source = prepare(sf.text)
+    tree = grammar.parse(language, source, timeout=PARSE_SECONDS)
+    return tree, source, TreeIndex(tree, Budget(max_nodes=3_000_000, max_seconds=PARSE_SECONDS))
+
+
+def _summaries(
+    files: list[SourceFile],
+    taint_rules: list[Rule],
+    res: RuleRunResult,
+    checkpoint: Callable[[], None],
+) -> dict[str, project.SummaryTable]:
+    """Pass 1: what each function does with its arguments, for every taint rule, across files.
+
+    Trees are released after each file. A file that cannot be summarised is still matched in pass
+    2, just without help from other files, and is counted here."""
+    tables = {r.id: project.SummaryTable() for r in taint_rules}
+    todo: dict[str, tuple[SourceFile, str, list[Rule]]] = {}
+    failed: dict[str, int] = {}
+    total = 0
+    capped = False
+
+    def fail(reason: str) -> None:
+        failed[reason] = failed.get(reason, 0) + 1
+
+    for sf in files:
+        language = grammar.language_for(sf.path)
+        rules = [
+            r
+            for r in taint_rules
+            if language and r.applies_to(language) and r.applies_to_path(sf.path)
+        ]
+        if language is None or not rules:
+            continue
+        checkpoint()
+        if len(sf.text) > MAX_FILE_BYTES:
+            continue  # pass 2 reports it
+        imports = project.file_imports(language, sf.text)
+        try:
+            tree, source, index = _parse(sf, language)
+        except (grammar.GrammarUnavailable, grammar.ParseTimeout, BudgetExceeded):
+            fail("file could not be parsed in time")
+            continue
+        todo[sf.path] = (sf, language, rules)
+        for r in rules:
+            items: list[summary.Summary] = []
+            if total >= MAX_SUMMARIES:
+                capped = True
+            else:
+                budget = Budget(index=index, max_nodes=3_000_000, max_seconds=FILE_SECONDS)
+                try:
+                    items = summary.summarize_file(r.taint, language, tree, source, budget, sf.path)
+                except BudgetExceeded:
+                    fail("summarising went over its limits")
+                except Exception:  # noqa: BLE001 - one file must not stop the pass
+                    fail("summarising failed")
+                items = items[: MAX_SUMMARIES - total]
+            tables[r.id].add(sf.path, items, imports)
+            total += len(items)
+    _refine(tables, todo, checkpoint)
+    res.summaries = total
+    note = (
+        f"{total} function summaries; {sum(failed.values())} files not summarised"
+        + (f" ({'; '.join(f'{n}: {why}' for why, n in failed.items())})" if failed else "")
+        + "; call chains deeper than " + str(summary.MAX_CALL_DEPTH) + " are not followed"
+        + ("; stopped at the limit of 20,000 summaries" if capped else "")
+    )  # fmt: skip
+    res.warnings.append(note)
+    return tables
+
+
+def _refine(
+    tables: dict[str, project.SummaryTable],
+    todo: dict[str, tuple[SourceFile, str, list[Rule]]],
+    checkpoint: Callable[[], None],
+) -> None:
+    """Let summaries see those of the files they import, a few rounds, until nothing changes."""
+    changed: dict[str, set[str]] = {rid: set(todo) for rid in tables}
+    for _ in range(summary.MAX_CALL_DEPTH - 1):
+        nxt: dict[str, set[str]] = {rid: set() for rid in tables}
+        for path, (sf, language, rules) in todo.items():
+            for r in rules:
+                table = tables[r.id]
+                outer = {k: v for k, v in table.view(path).items() if v.path != path}
+                if not outer or not any(v.path in changed[r.id] for v in outer.values()):
+                    continue
+                checkpoint()
+                new: list[summary.Summary] | None = None
+                try:
+                    tree, source, index = _parse(sf, language)
+                    budget = Budget(index=index, max_nodes=3_000_000, max_seconds=FILE_SECONDS)
+                    new = summary.summarize_file(
+                        r.taint, language, tree, source, budget, path, outer=outer
+                    )
+                except Exception:  # noqa: BLE001, S110 - keep the previous summaries
+                    pass
+                if new is not None and new != table.items(path):
+                    table.add(path, new, table.imports_of(path))
+                    nxt[r.id].add(path)
+        changed = nxt
+        if not any(changed.values()):
+            break
+
+
 def analyze(
     files: list[SourceFile],
     rules: list[Rule] | None = None,
     checkpoint: Callable[[], None] = lambda: None,
+    cross_function: bool = True,
 ) -> RuleRunResult:
     pack = default_rules() if rules is None else rules
     res = RuleRunResult()
     reasons: dict[str, int] = {}
+    tables: dict[str, project.SummaryTable] = {}
+    taint_rules = [r for r in pack if r.mode == "taint" and r.taint is not None]
+    if cross_function and taint_rules:
+        tables = _summaries(files, taint_rules, res, checkpoint)
 
     def skip(path: str, reason: str) -> None:
         res.skipped.append(f"{path}: {reason}")
@@ -166,7 +283,10 @@ def analyze(
                 )
                 break
             try:
-                matches = evaluate(rule, language, tree, source, Budget(index=index))
+                table = tables.get(rule.id)
+                view = table.view(sf.path) if table is not None else None
+                extra = (view,) if view else ()  # an empty view is the same as none
+                matches = evaluate(rule, language, tree, source, Budget(index=index), *extra)
             except BudgetExceeded as exc:
                 skip(sf.path, f"rule matching went over its limits ({exc})")
                 continue

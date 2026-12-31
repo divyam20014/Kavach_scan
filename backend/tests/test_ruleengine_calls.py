@@ -23,7 +23,7 @@ def test_taint_through_a_helper_is_reported_at_the_call_with_a_trace() -> None:
     code = RUN + "def view(request):\n    run(request.args.get('c'))\n"
     ms = flows(code)
     assert [m.start_line for m in ms] == [4]
-    kinds = [k for _, k, _ in ms[0].trace]
+    kinds = [s[1] for s in ms[0].trace]
     assert kinds[0] == "source" and "call" in kinds and kinds[-1] == "sink"
 
 

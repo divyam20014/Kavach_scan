@@ -70,6 +70,11 @@ class TaintSpec:
     sanitizers: tuple[Any, ...] = ()
 
 
+def _tag(steps: Any, path: str) -> tuple[Any, ...]:
+    """Steps that came from a function in `path`: a fourth item names that file."""
+    return tuple(s if len(s) > 3 else (*s, path) for s in steps)
+
+
 def _snippet(node: Any, limit: int = SNIPPET_CAP) -> str:
     """Whitespace-collapsed text of a node. Callers mask it before cutting it short."""
     return " ".join(node.text[: limit * 2].decode("utf-8", "replace").split())[:limit]
@@ -205,7 +210,7 @@ class _Flow:
         name = _snippet(call.child_by_field_name("function") or call, 80)
         if callee.returns_source is not None:
             step = (call.start_point[0] + 1, "call", f"{name}() returns a value from a source")
-            return (*callee.returns_source, step)
+            return (*_tag(callee.returns_source, callee.path), step)
         for i, expr in self._arguments(call, callee.params):
             if i in callee.returns_params:
                 hit = self.tainted(expr, env)
@@ -239,7 +244,7 @@ class _Flow:
                         steps = [
                             *hit,
                             (line, "call", f"passes a tainted value to {name}"),
-                            *trace[1:],
+                            *_tag(trace[1:], callee.path),
                         ]
                         self.out.append(
                             Match(line, n.end_point[0] + 1, n.start_byte, n.end_byte, {}, n, steps)

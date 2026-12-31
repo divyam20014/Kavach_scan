@@ -103,7 +103,7 @@ def parse(language: str, source: bytes, timeout: float | None = None) -> Tree:
     def read(
         offset: int, _point: object
     ) -> bytes:  # a callable source, so the callback is honoured
-        return source[offset:]
+        return source[offset : offset + 65536]
 
     def stop(*_state: object) -> bool:
         return time.monotonic() > deadline
@@ -116,7 +116,10 @@ def parse(language: str, source: bytes, timeout: float | None = None) -> Tree:
         raise
     if tree is None:
         raise ParseTimeout(f"parsing took longer than {timeout:g} s")
-    return tree
+    # A tree parsed from a callable source reads its node text back through that callable, which
+    # makes every `node.text` many times slower. The first parse proved the file parses in time;
+    # parse it again from the bytes so the tree the analysis walks is fast.
+    return parser.parse(source)
 
 
 def available() -> dict[str, str]:
