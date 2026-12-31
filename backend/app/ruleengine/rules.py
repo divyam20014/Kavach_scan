@@ -509,7 +509,7 @@ def evaluate(rule: Rule, language: str, tree: Any, source: bytes, budget: Budget
     if rule.mode == "taint":
         from app.ruleengine import taint
 
-        return taint.run(rule.taint, language, tree, source, budget)  # type: ignore[attr-defined]
+        return taint.run(rule.taint, language, tree, source, budget)  #
     return eval_query(rule.query, language, tree, source, budget)
 
 
