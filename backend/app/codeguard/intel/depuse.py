@@ -258,3 +258,200 @@ def index_imports(files: list[SourceFile]) -> ImportIndex:
         if dynamic:
             idx.dynamic_files.add(f.path)
     return idx
+
+
+# --- classification ---------------------------------------------------------------------------
+
+LOCKFILES = frozenset(
+    "package-lock.json yarn.lock pnpm-lock.yaml npm-shrinkwrap.json poetry.lock pipfile.lock "
+    "go.sum cargo.lock gemfile.lock composer.lock packages.lock.json gradle.lockfile "
+    "pdm.lock uv.lock conda-lock.yml".split()
+)  # fmt: skip
+SUPPORTED = {"pypi": "pypi", "python": "pypi", "npm": "npm", "node": "npm", "javascript": "npm"}
+STATES = ("imported", "not_imported_in_scope", "transitive", "dev_only", "unknown")
+
+
+@dataclass(frozen=True)
+class DepUse:
+    state: str
+    evidence: tuple[Use, ...]
+    reason: str
+
+
+def _base(path: str) -> str:
+    return path.rsplit("/", 1)[-1].lower()
+
+
+_REQ_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+
+
+def _req_names(text: str) -> set[str]:
+    out: set[str] = set()
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith(("#", "-")):
+            continue
+        m = _REQ_NAME.match(s)
+        if m:
+            out.add(_norm(m.group(1)))
+    return out
+
+
+def _pep508_name(spec: object) -> str | None:
+    m = _REQ_NAME.match(spec) if isinstance(spec, str) else None
+    return _norm(m.group(1)) if m else None
+
+
+def _parse_manifest(path: str, text: str) -> tuple[str, dict[str, bool]] | None:
+    """(ecosystem, {normalised name: declared only for development}) or None if it is not a manifest."""
+    import json
+    import tomllib
+
+    base = _base(path)
+    if base == "package.json":
+        doc = json.loads(text)
+        out: dict[str, bool] = {}
+        if not isinstance(doc, dict):
+            raise ValueError("package.json is not an object")
+        for key, dev in (("dependencies", False), ("optionalDependencies", False),
+                         ("peerDependencies", False), ("devDependencies", True)):  # fmt: skip
+            block = doc.get(key)
+            for name in block if isinstance(block, dict) else ():
+                out[name] = out.get(name, True) and dev
+        return "npm", out
+    if re.fullmatch(r"[\w.-]*requirements[\w.-]*\.(txt|in)", base):
+        dev = bool(re.search(r"dev|test|lint|ci", base))
+        return "pypi", {n: dev for n in _req_names(text)}
+    if base == "pyproject.toml":
+        doc = tomllib.loads(text)
+        out = {}
+
+        def put(name: str | None, dev: bool) -> None:
+            if name:
+                out[name] = out.get(name, True) and dev
+
+        proj = doc.get("project", {})
+        for spec in proj.get("dependencies", []):
+            put(_pep508_name(spec), False)
+        for group, specs in proj.get("optional-dependencies", {}).items():
+            for spec in specs:
+                put(_pep508_name(spec), bool(re.search(r"dev|test|lint|doc", group)))
+        for specs in doc.get("dependency-groups", {}).values():
+            for spec in specs:
+                put(_pep508_name(spec) if isinstance(spec, str) else None, True)
+        poetry = doc.get("tool", {}).get("poetry", {})
+        for name in poetry.get("dependencies", {}):
+            put(_norm(name), False)
+        for name in poetry.get("dev-dependencies", {}):
+            put(_norm(name), True)
+        for gname, grp in poetry.get("group", {}).items():
+            for name in grp.get("dependencies", {}):
+                put(_norm(name), gname != "main")
+        return "pypi", out
+    if base == "pipfile":
+        doc = tomllib.loads(text)
+        out = {_norm(n): False for n in doc.get("packages", {})}
+        for n in doc.get("dev-packages", {}):
+            out.setdefault(_norm(n), True)
+        return "pypi", out
+    return None
+
+
+def _declared(manifest_text: dict[str, str]) -> tuple[dict[str, dict[str, dict[str, bool]]], bool]:
+    """{ecosystem: {manifest path: {name: dev}}}, and whether any manifest failed to parse."""
+    out: dict[str, dict[str, dict[str, bool]]] = {}
+    broken = False
+    for path, text in manifest_text.items():
+        try:
+            parsed = _parse_manifest(path, text)
+        except Exception:  # noqa: BLE001 - hostile manifests must not abort a scan
+            broken = True
+            continue
+        if parsed:
+            out.setdefault(parsed[0], {})[path] = parsed[1]
+    return out, broken
+
+
+def _key(eco: str, name: str) -> str:
+    return name if eco == "npm" else _norm(name)
+
+
+def classify(
+    package: str,
+    ecosystem: str,
+    source_file: str,
+    index: ImportIndex,
+    manifest_text: dict[str, str],
+    *,
+    _declared_cache: tuple[dict[str, dict[str, dict[str, bool]]], bool] | None = None,
+) -> DepUse:
+    eco = SUPPORTED.get(ecosystem.lower())
+    if source_file.lower().endswith((".js", ".ts", ".mjs", ".cjs")):
+        return DepUse("unknown", (), "a bundled copy of the library, not a declared dependency")
+    if eco is None:
+        return DepUse("unknown", (), f"import analysis is not available for {ecosystem}")
+    declared, broken = _declared_cache or _declared(manifest_text)
+    key = _key(eco, package)
+    decl = [(p, m[key]) for p, m in declared.get(eco, {}).items() if key in m]
+    if _base(source_file) in LOCKFILES and not decl:
+        if broken:
+            return DepUse("unknown", (), "a manifest could not be parsed")
+        return DepUse(
+            "transitive", (), "found only in a lockfile, not declared by any manifest in the scan"
+        )
+    declared_dev = bool(decl) and all(dev for _, dev in decl)
+    if not decl and not _parse_manifest_kind(_base(source_file)):
+        return DepUse("unknown", (), "the declaring file is not a known manifest")
+    guess = import_names(eco, package)
+    assert guess is not None
+    wanted = {n.split(".", 1)[0].lower() for n in guess.names}
+    uses = [u for m, us in index.by_module.items() if m.lower() in wanted for u in us]
+    live = [u for u in uses if not u.dev]
+    if live:
+        return DepUse("imported", tuple(live[:3]), "imported by non-test code")
+    if declared_dev:
+        return DepUse("dev_only", tuple(uses[:3]), "declared as a development dependency only")
+    if uses:
+        return DepUse("dev_only", tuple(uses[:3]), "imported only from tests or scripts")
+    if not guess.certain:
+        return DepUse("unknown", (), "the import name is a guess and no import matched")
+    if index.dynamic_files:
+        return DepUse("unknown", (), "the project imports modules by a computed name")
+    return DepUse("not_imported_in_scope", (), "no import of this package in the scanned source")
+
+
+def _parse_manifest_kind(base: str) -> bool:
+    return base in ("package.json", "pyproject.toml", "pipfile") or bool(
+        re.fullmatch(r"[\w.-]*requirements[\w.-]*\.(txt|in)", base)
+    )
+
+
+def annotate(
+    findings: list[object],
+    files: list[SourceFile],
+    manifest_text: dict[str, str] | None = None,
+) -> dict[str, int]:
+    """Set extra["dep_use"], ["dep_use_evidence"] and ["dep_use_reason"] on dependency findings."""
+    counts = dict.fromkeys(STATES, 0)
+    index = index_imports(files)
+    texts = manifest_text or {}
+    cache = _declared(texts)
+    for f in findings:
+        extra = getattr(f, "extra", None)
+        if getattr(f, "engine", "") != "dependencies" or not isinstance(extra, dict):
+            continue
+        pkg = extra.get("package")
+        if not pkg:
+            continue
+        code = getattr(f, "code", "") or ""
+        source = getattr(f, "path", "")
+        if code.endswith("(bundled copy)"):
+            res = DepUse("unknown", (), "a bundled copy of the library, not a declared dependency")
+        else:
+            res = classify(pkg, str(extra.get("ecosystem", "")), source, index, texts,
+                           _declared_cache=cache)  # fmt: skip
+        extra["dep_use"] = res.state
+        extra["dep_use_evidence"] = ", ".join(f"{u.path}:{u.line}" for u in res.evidence)
+        extra["dep_use_reason"] = res.reason
+        counts[res.state] += 1
+    return counts
