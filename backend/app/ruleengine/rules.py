@@ -548,14 +548,21 @@ def eval_query(q: Any, language: str, tree: Any, source: bytes, budget: Budget) 
     return cands
 
 
-def evaluate(rule: Rule, language: str, tree: Any, source: bytes, budget: Budget) -> list[Match]:
+def evaluate(
+    rule: Rule,
+    language: str,
+    tree: Any,
+    source: bytes,
+    budget: Budget,
+    summaries: dict[str, Any] | None = None,
+) -> list[Match]:
     """Matches of `rule` in one parsed file (`language` is the file's grammar name)."""
     if not rule.applies_to(language):
         return []
     if rule.mode == "taint":
         from app.ruleengine import taint
 
-        return taint.run(rule.taint, language, tree, source, budget)  #
+        return taint.run(rule.taint, language, tree, source, budget, summaries)
     return eval_query(rule.query, language, tree, source, budget)
 
 

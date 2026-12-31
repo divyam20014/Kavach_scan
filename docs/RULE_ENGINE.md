@@ -69,11 +69,21 @@ A `metavariable-*` clause must name a metavariable that a positive pattern of th
 * A sink match is a finding when one of its bound metavariables (or, with none, any part of it) is tainted, looking only at the call's arguments or the assigned value, never at the receiver. A parametrised call such as `cursor.execute(sql, (user,))` is clean because only the first bound argument is checked.
 * The finding's trace lists the source line, each assignment on the way and the sink.
 
-Not supported: flow between functions or files, propagator patterns, field-sensitive tracking, and `autofix`.
+Not supported: propagator patterns, field-sensitive tracking, and `autofix`.
+
+## Cross-function taint
+
+`analyze(files, rules, checkpoint, cross_function=True)` runs in two passes. Pass 1 summarises every function of every taint rule: which parameters reach a sink inside it, which flow to its return value, and whether it returns a source's value whatever it is given. Pass 2 matches as before, and a call to a summarised function carries taint as its summary says: a tainted argument at a sink parameter is a finding at the call, with the callee's steps appended (a step in another file carries that file's path). `cross_function=False` gives the Phase 4 behaviour exactly.
+
+What is resolved: a bare name defined once in the same file; `self.method(...)`/`this.method(...)` to `Class.method`; a name bound by an import that points at a file in the scan (`from pkg.mod import f`, `import pkg.mod as m` then `m.f()`, `from . import mod`, JavaScript `import { f } from './x'`, `const { f } = require('./x')`, `import * as m`), found by module path, trying `.py`, `__init__.py`, `.js`, `.ts`, `.tsx`, `.jsx` and `index.*`. Arguments map by position (stopping at a starred argument or parameter) and by keyword.
+
+What is not: a name defined more than once in a file (ambiguous: no call resolves to it), a name that exists only in an unrelated file, a package `__init__` re-export, default imports, a module outside the scan, callbacks passed as arguments, class hierarchies and dynamic dispatch (`obj.method()` on an unknown object), and calls through more than `MAX_CALL_DEPTH` (4) functions. A sanitizer inside a helper clears the value, as it does inline.
+
+Limits: summaries are computed only for files that could hold a source or sink of the rule, the files they import (up to four levels) and the files that import them; at most 20,000 summaries per scan, 12 parameters per function; a function nested over 200 blocks is skipped. The engine adds a warning line `N function summaries; M files not summarised (...)` and says when the limit was reached. Fingerprints of findings that go through a call include the call steps, so two callee sinks on one line stay distinct.
 
 ## Limits and safety
 
-* Each rule/file pair has a budget of 1,000,000 steps and 2 s; a file as a whole gets 10 s of rule time and 5 s of parsing. A file over 1 MiB is not parsed. The syntax tree is indexed once per file, so a rule only visits nodes of its own pattern's type. Everything skipped is counted in the engine's warnings (with the reason) and listed in the run result, never dropped silently. An unexpected error in one rule loses only that rule's results for that file.
+* Each rule/file pair has a budget of 1,000,000 steps and 2 s; a file as a whole gets 20 s of rule time (summaries and rules together) and 5 s of parsing. A file over 1 MiB is not parsed. The syntax tree is indexed once per file, so a rule only visits nodes of its own pattern's type. Everything skipped is counted in the engine's warnings (with the reason) and listed in the run result, never dropped silently. An unexpected error in one rule loses only that rule's results for that file.
 * The matcher walks the tree iteratively, so very deep or very wide expressions cannot overflow the stack; the taint pass limits block nesting to 200 levels.
 * A file with syntax errors is still matched on the parts that parse. A BOM and CRLF line endings are handled.
 * A credential that appears in a matched line, anchor or trace is shown as `[REDACTED]`; text is masked in full before it is shortened, and a line of 8,000 characters or more is not shown at all.

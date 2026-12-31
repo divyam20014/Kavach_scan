@@ -686,3 +686,7 @@ Implemented: one shared detection core (`app/secretscan/`, about 100 rules in `r
 ## Roadmap Phase 4: rule engine (2026-12-31)
 
 Implemented: the `rules` CodeGuard engine (`app/ruleengine/`): tree-sitter grammar registry, pattern parser and structural matcher (metavariables, ellipsis, combinators), strict YAML rule loader with a fixture gate, intra-file taint mode, a 35-rule starter pack for Python and JavaScript/TypeScript, benchmark dataset `seeded-rules` and gates. Tests: `tests/test_ruleengine_*.py`. See `docs/RULE_ENGINE.md` and TBD-135 to TBD-139. Not built: other languages, cross-function or cross-file taint, autofix, operator-supplied rule files in the data directory, a rule editor in the UI.
+
+## Roadmap Phase 5: correlation and reachability (2026-12-31)
+
+Implemented: cross-engine merge of duplicate findings (`correlate.merge_engines`), dependency-use annotation (`codeguard/intel/depuse.py`: `imported`, `not_imported_in_scope`, `transitive`, `dev_only`, `unknown`, wired into the dependency engine), and cross-function and cross-file taint in the rule engine (`ruleengine/summary.py`, `project.py`, two-pass `analyze`, `cross_function` keyword). Benchmark datasets `seeded-crossfn` and `seeded-deps`, gates in `tests/test_phase5_gates.py`. Also: `grammar.parse` re-parses after its timed parse so the tree walked by the analysis is fast. See `docs/REACHABILITY.md`, `docs/RULE_ENGINE.md` and TBD-140 to TBD-142. Not built: symbol-level reachability, severity changes (Phase 6), other languages, resolving transitive dependencies to their parents.

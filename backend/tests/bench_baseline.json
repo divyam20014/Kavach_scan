@@ -1,5 +1,21 @@
 {
   "datasets": {
+    "seeded-crossfn": {
+      "answer_total": 20,
+      "area": "sast",
+      "per_kloc": 205.1282051282051,
+      "precision": 0.6,
+      "recall": 0.95,
+      "reported": 40,
+      "seconds": 1.5938842000905424
+    },
+    "seeded-deps": {
+      "accuracy": 1.0,
+      "answer_total": 21,
+      "area": "sca",
+      "correct": 21,
+      "wrong_not_imported": 0
+    },
     "seeded-rules": {
       "answer_total": 49,
       "area": "sast",

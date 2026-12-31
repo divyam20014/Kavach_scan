@@ -24,6 +24,8 @@ from bench.datasets import (  # noqa: E402
     Dataset,
     count_kloc,
     load_datasets,
+    seed_crossfn_repo,
+    seed_dependency_use_repo,
     seed_rules_repo,
     seed_secrets_repo,
 )
@@ -48,6 +50,14 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--tools", default=",".join(TOOLS))
     p.add_argument("--seed-secrets", action="store_true", help="add the generated secrets dataset")
     p.add_argument("--seed-rules", action="store_true", help="add the generated rules dataset")
+    p.add_argument(
+        "--seed-crossfn", action="store_true", help="add the cross-function taint dataset"
+    )
+    p.add_argument(
+        "--seed-deps",
+        action="store_true",
+        help="classify dependency use on a generated project and record the seeded-deps row",
+    )
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--rules-dir", type=Path, help="local Semgrep rule files")
     p.add_argument(
@@ -85,7 +95,57 @@ def _datasets(args: argparse.Namespace, areas: list[str]) -> tuple[list[Dataset]
         dest = args.out / f"seeded-rules-{args.seed}"
         key = seed_rules_repo(dest, args.seed)
         found.append(Dataset("seeded-rules", "sast", dest, key, count_kloc(dest)))
+    if args.seed_crossfn:
+        dest = args.out / f"seeded-crossfn-{args.seed}"
+        key, _decoys = seed_crossfn_repo(dest, args.seed)
+        found.append(Dataset("seeded-crossfn", "sast", dest, key, count_kloc(dest)))
     return [d for d in found if d.area in areas], skipped
+
+
+def _seed_deps(args: argparse.Namespace) -> tuple[str, dict[str, object]]:
+    """Classify dependency use on the generated project; returns (markdown, baseline row)."""
+    import tempfile
+
+    from app.advisory.store import AdvisoryStore
+    from app.codeguard import engine
+    from tests.advisory_helpers import advisory, make_snapshot, pkg, trust, zip_dir
+
+    dest = args.out / f"seeded-deps-{args.seed}"
+    cases = seed_dependency_use_repo(dest, args.seed)
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        advs = [
+            advisory(f"GHSA-{i:04d}", pkg(eco, name, "0", "999.0.0"))
+            for i, (eco, name, _v, _s) in enumerate(cases)
+        ]
+        snap, public = make_snapshot(work / "snap", advs)
+        keys = trust(work / "data" / "advisory" / "trusted_keys.txt", public)
+        store = AdvisoryStore(work / "data")
+        store.install(zip_dir(snap, work / "snap.zip"), keys)
+        res = engine.run_scan(dest, ["dependencies"], advisories=store)
+    got = {
+        f.extra["package"].lower(): f.extra.get("dep_use")
+        for f in res.findings
+        if f.engine == "dependencies"
+    }
+    right = sum(1 for _e, n, _v, want in cases if got.get(n.lower()) == want)
+    wrong_not_imported = sum(
+        1
+        for _e, n, _v, want in cases
+        if got.get(n.lower()) == "not_imported_in_scope" and want != "not_imported_in_scope"
+    )
+    text = (
+        f"## seeded-deps (sca dependency use)\n\n{right}/{len(cases)} classified as planted; "
+        f"{wrong_not_imported} wrongly 'not_imported_in_scope'.\n"
+    )
+    row = {
+        "area": "sca",
+        "answer_total": len(cases),
+        "correct": right,
+        "wrong_not_imported": wrong_not_imported,
+        "accuracy": round(right / len(cases), 4),
+    }
+    return text, row
 
 
 def _run_dataset(
@@ -152,8 +212,14 @@ def main(argv: list[str] | None = None) -> int:
         args = parser.parse_args(argv)
         tools = _split(args.tools, TOOLS, "tool", parser)
         areas = _split(args.areas, AREAS, "area", parser)
-        if not args.corpora and not args.seed_secrets and not args.seed_rules:
-            parser.error("give --corpora DIR, or --seed-secrets / --seed-rules for a generated set")
+        if not (
+            args.corpora
+            or args.seed_secrets
+            or args.seed_rules
+            or args.seed_crossfn
+            or args.seed_deps
+        ):
+            parser.error("give --corpora DIR, or a --seed-* flag for a generated set")
     except SystemExit as exc:
         return int(exc.code or 0)
     try:
@@ -166,6 +232,11 @@ def main(argv: list[str] | None = None) -> int:
     docs: list[dict[str, object]] = []
     baseline: dict[str, object] = {}
     partial = False
+    if args.seed_deps:
+        args.out.mkdir(parents=True, exist_ok=True)
+        deps_text, deps_row = _seed_deps(args)
+        sections.append(deps_text)
+        baseline["seeded-deps"] = deps_row
     for ds in datasets:
         rows, runs, not_run, unique = _run_dataset(ds, tools, args)
         secs = {r.tool: r.seconds for r in runs if r.status == "ok"}

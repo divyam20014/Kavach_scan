@@ -314,7 +314,40 @@ def _run_dependencies(ctx: _Ctx, st: EngineStatus) -> list[EngineFinding]:
             explanation="Exact name/version match against the imported advisory catalog. Presence of a vulnerable version, not exploitation.",
             extra={"package": d.pkg_name, "version": d.pkg_version, "ecosystem": d.ecosystem, "catalog": f"{d.catalog_id} {d.catalog_version}",
                    "catalog_date": d.catalog_date}, anchor=f"{d.cve_id}|{d.pkg_name}|{d.pkg_version}|{d.source_file}"))
+    _annotate_dependency_use(ctx, st, out)
     return out
+
+
+def _annotate_dependency_use(ctx: _Ctx, st: EngineStatus, findings: list[EngineFinding]) -> None:
+    """Say how the scanned code uses each vulnerable dependency (annotation only; severity is untouched)."""
+    from app.codeguard.intel import depuse
+
+    if not findings:
+        return
+    root = Path(ctx.inv.root)
+    texts: dict[str, str] = {}
+    for rel in {*ctx.inv.manifests, *(f.path for f in findings)}:
+        try:
+            p = root / rel
+            if p.is_file() and p.stat().st_size <= 2 * 1024 * 1024:
+                texts[rel] = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+    blind = {"vue", "svelte", "typescript-module", "astro", "jupyter"} & set(ctx.inv.unsupported)
+    unread = [s for s in ctx.inv.skipped if "exceeds" in s or "unreadable" in s]
+    incomplete = (
+        "some source files were not indexed (" + ", ".join(sorted(blind)) + ")" if blind
+        else "some source files were too large or unreadable and were not indexed" if unread
+        else ""
+    )  # fmt: skip
+    try:
+        n = depuse.annotate(findings, ctx.inv.files, texts, incomplete=incomplete)
+    except Exception as exc:  # noqa: BLE001 - annotation must never cost the scan its findings
+        st.warnings.append(f"dependency use was not assessed ({exc.__class__.__name__})")
+        return
+    st.warnings.append(
+        f"dependency use: {n['imported']} imported, {n['not_imported_in_scope']} not imported, "
+        f"{n['transitive']} transitive, {n['dev_only']} dev only, {n['unknown']} unknown")
 
 
 def _snapshot_engine_finding(d: Any) -> EngineFinding:

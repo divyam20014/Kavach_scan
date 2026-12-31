@@ -90,20 +90,23 @@ def _load(language: str) -> Language:
         return lang
 
 
+SMALL_SOURCE = 128 * 1024
+
+
 def parse(language: str, source: bytes, timeout: float | None = None) -> Tree:
     """Parse `source`; syntax errors still give a tree (check `root_node.has_error`).
 
     With `timeout` (seconds), parsing stops and `ParseTimeout` is raised when it takes longer.
     """
     parser = Parser(_load(language))
-    if timeout is None:
+    if timeout is None or len(source) <= SMALL_SOURCE:  # too small to need the clock
         return parser.parse(source)
     deadline = time.monotonic() + timeout
 
     def read(
         offset: int, _point: object
     ) -> bytes:  # a callable source, so the callback is honoured
-        return source[offset:]
+        return source[offset : offset + 65536]
 
     def stop(*_state: object) -> bool:
         return time.monotonic() > deadline
@@ -116,7 +119,10 @@ def parse(language: str, source: bytes, timeout: float | None = None) -> Tree:
         raise
     if tree is None:
         raise ParseTimeout(f"parsing took longer than {timeout:g} s")
-    return tree
+    # A tree parsed from a callable source reads its node text back through that callable, which
+    # makes every `node.text` many times slower. The first parse proved the file parses in time;
+    # parse it again from the bytes so the tree the analysis walks is fast.
+    return parser.parse(source)
 
 
 def available() -> dict[str, str]:
