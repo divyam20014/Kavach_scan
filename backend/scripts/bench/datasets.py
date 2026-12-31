@@ -177,33 +177,79 @@ def _more_providers(rng: random.Random) -> list[tuple[str, str, str]]:
         ("obs/newrelic.yml", "api_key: {s}", "NRAK-" + _rnd(rng, _UPPER, 27)),
         ("obs/sentry.env", "SENTRY_AUTH_TOKEN={s}", "sntryu_" + _rnd(rng, hx, 64)),
         ("shop/app.rb", "TOKEN = '{s}'", "shpat_" + _rnd(rng, hx, 32)),
-        ("ai/openai.py", 'client = OpenAI(api_key="{s}")',
-         "sk-" + _rnd(rng, _ALNUM, 20) + "T3BlbkFJ" + _rnd(rng, _ALNUM, 20)),
+        (
+            "ai/openai.py",
+            'client = OpenAI(api_key="{s}")',
+            "sk-" + _rnd(rng, _ALNUM, 20) + "T3BlbkFJ" + _rnd(rng, _ALNUM, 20),
+        ),
         ("ai/claude.py", 'KEY = "{s}"', "sk-ant-api03-" + _rnd(rng, _URLSAFE, 93) + "AA"),
         ("ai/hf.py", 'HF = "{s}"', "hf_" + _rnd(rng, string.ascii_letters, 34)),
         ("pm/linear.ts", "const k = '{s}';", "lin_api_" + _rnd(rng, _ALNUM, 40)),
         ("pm/postman.json", '"key": "{s}"', "PMAK-" + _rnd(rng, hx, 24) + "-" + _rnd(rng, hx, 34)),
-        ("obs/grafana.ini", "token = {s}", "glsa_" + _rnd(rng, _ALNUM, 32) + "_" + _rnd(rng, hx, 8)),
+        (
+            "obs/grafana.ini",
+            "token = {s}",
+            "glsa_" + _rnd(rng, _ALNUM, 32) + "_" + _rnd(rng, hx, 8),
+        ),
         ("web/oauth.json", '"client_secret": "{s}"', "GOCSPX-" + _rnd(rng, _URLSAFE, 28)),
-        ("chat/slack.py", 'URL = "{s}"',
-         "https://hooks.slack.com/services/T" + _rnd(rng, _UPPER, 9) + "/B" + _rnd(rng, _UPPER, 10)
-         + "/" + _rnd(rng, _ALNUM, 24)),
-        ("chat/discord.py", 'HOOK = "{s}"',
-         "https://discord.com/api/webhooks/" + _rnd(rng, string.digits, 18) + "/"
-         + _rnd(rng, _URLSAFE, 68)),
-        ("chat/telegram.py", 'BOT = "{s}"', _rnd(rng, string.digits, 9) + ":AA" + _rnd(rng, _URLSAFE, 33)),
-        ("sec/age.txt", "{s}", "AGE-SECRET-KEY-1" + _rnd(rng, "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L", 58)),
-        ("db/conn.py", 'DSN = "{s}"', "postgres://app:" + _rnd(rng, _ALNUM, 14) + "@db.internal:5432/main"),
+        (
+            "chat/slack.py",
+            'URL = "{s}"',
+            "https://hooks.slack.com/services/T"
+            + _rnd(rng, _UPPER, 9)
+            + "/B"
+            + _rnd(rng, _UPPER, 10)
+            + "/"
+            + _rnd(rng, _ALNUM, 24),
+        ),
+        (
+            "chat/discord.py",
+            'HOOK = "{s}"',
+            "https://discord.com/api/webhooks/"
+            + _rnd(rng, string.digits, 18)
+            + "/"
+            + _rnd(rng, _URLSAFE, 68),
+        ),
+        (
+            "chat/telegram.py",
+            'BOT = "{s}"',
+            _rnd(rng, string.digits, 9) + ":AA" + _rnd(rng, _URLSAFE, 33),
+        ),
+        (
+            "sec/age.txt",
+            "{s}",
+            "AGE-SECRET-KEY-1" + _rnd(rng, "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L", 58),
+        ),
+        (
+            "db/conn.py",
+            'DSN = "{s}"',
+            "postgres://app:" + _rnd(rng, _ALNUM, 14) + "@db.internal:5432/main",
+        ),
         ("mail/mg.py", 'MG = "{s}"', "key-" + _rnd(rng, hx, 32)),
-        ("paas/heroku.env", "HEROKU_API_KEY={s}", "-".join(_rnd(rng, hx, n) for n in (8, 4, 4, 4, 12))),
+        (
+            "paas/heroku.env",
+            "HEROKU_API_KEY={s}",
+            "-".join(_rnd(rng, hx, n) for n in (8, 4, 4, 4, 12)),
+        ),
         ("paas/fly.toml", 'token = "{s}"', "fo1_" + _rnd(rng, _URLSAFE, 43)),
         ("cloud/azure.cs", 'var s = "{s}";', _rnd(rng, azs, 3) + "8Q~" + _rnd(rng, azs, 34)),
         # encoded: a Kubernetes Secret, a bare base64 value, a percent-encoded query
         ("k8s/secret.yaml", "  token: {s}", base64.b64encode(planted_token.encode()).decode()),
-        ("k8s/ci.env", "CI_BLOB={s}", base64.b64encode(("password=\"" + _rnd(rng, _ALNUM, 16) + "\"").encode()).decode()),
-        ("web/link.txt", "https://app.example.com/cb?creds={s}",
-         urllib.parse.quote('password="' + _rnd(rng, _ALNUM, 16) + '"', safe="")),
-        ("keys/ec.yaml", "  key: |\n    -----BEGIN EC PRIVATE KEY-----", "-----BEGIN EC PRIVATE KEY-----"),
+        (
+            "k8s/ci.env",
+            "CI_BLOB={s}",
+            base64.b64encode(('password="' + _rnd(rng, _ALNUM, 16) + '"').encode()).decode(),
+        ),
+        (
+            "web/link.txt",
+            "https://app.example.com/cb?creds={s}",
+            urllib.parse.quote('password="' + _rnd(rng, _ALNUM, 16) + '"', safe=""),
+        ),
+        (
+            "keys/ec.yaml",
+            "  key: |\n    -----BEGIN EC PRIVATE KEY-----",
+            "-----BEGIN EC PRIVATE KEY-----",
+        ),
     ]
 
 
@@ -231,8 +277,10 @@ _DECOYS = [
     "gh = ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
     "JWT_SECRET=change_me",
     "dsn = postgres://user:password@localhost:5432/db",
-    "integrity sha512-Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cQ==",
-    "logo = data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+    "integrity sha512-"
+    "Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cQ==",
+    "logo = data:image/png;base64,"
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
 ]
 
 
