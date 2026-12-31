@@ -58,6 +58,18 @@ def default_rules() -> list[Rule]:
     return list(_pack())
 
 
+def catalog() -> list[dict[str, Any]]:
+    """Every shipped rule-engine rule as plain data, with the id its findings carry."""
+    return sorted(
+        (
+            {"id": ID_PREFIX + r.id, "title": r.message, "severity": r.severity,
+             "confidence": r.confidence, "languages": list(r.languages), "source": "rule-engine"}
+            for r in _pack()
+        ),
+        key=lambda d: d["id"],
+    )
+
+
 def _show(text: str, limit: int) -> str:
     """Text that is safe to display: credentials masked first, then cut to `limit`."""
     if len(text) >= LONG_TEXT:

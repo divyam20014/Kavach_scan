@@ -75,6 +75,32 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--commit", help="commit id to record")
     s.add_argument("--branch", help="branch name to record")
     s.add_argument("--quiet", action="store_true", help="print only the verdict line")
+    i = sub.add_parser(
+        "init", help="write a starter .kavach.json and optional CI / pre-commit templates"
+    )
+    i.add_argument(
+        "path", nargs="?", default=".", help="repository root (default: current directory)"
+    )
+    i.add_argument(
+        "--with",
+        dest="templates",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="also write a template: ci-github, ci-gitlab or pre-commit (repeatable)",
+    )
+    i.add_argument("--force", action="store_true", help="overwrite files that already exist")
+    r = sub.add_parser("rules", help="list every shipped rule")
+    r.add_argument("--json", action="store_true", help="print JSON")
+    d = sub.add_parser(
+        "doctor", help="check the install, the config and the advisory snapshot (offline)"
+    )
+    d.add_argument(
+        "path", nargs="?", default=".", help="repository root (default: current directory)"
+    )
+    d.add_argument(
+        "--advisory-data-dir", help="Kavach data directory to check for an installed snapshot"
+    )
     return p
 
 
@@ -210,11 +236,62 @@ def scan(args: argparse.Namespace) -> int:
     return result.exit_code
 
 
+def init(args: argparse.Namespace) -> int:
+    from app.kavach import templates
+
+    unknown = [n for n in args.templates if n not in templates.FILES]
+    if unknown:
+        return _err(f"unknown template {unknown[0]!r}; choose from {', '.join(templates.FILES)}")
+    root = Path(args.path)
+    plan = [(root / config.FILE_NAME, json.dumps(templates.CONFIG, indent=2) + "\n")]
+    plan += [
+        (root / rel, text)
+        for rel, text in (templates.FILES[n] for n in dict.fromkeys(args.templates))
+    ]
+    clash = [p for p, _ in plan if p.exists()]
+    if clash and not args.force:
+        return _err(f"{clash[0]} already exists; nothing written (use --force to overwrite)")
+    try:
+        for path, text in plan:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("w" if args.force else "x", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+            print(f"wrote {path}")
+    except OSError as exc:
+        return _err(
+            f"could not write {exc.filename or 'a file'}: {exc.strerror or exc.__class__.__name__}"
+        )
+    return 0
+
+
+def rules(args: argparse.Namespace) -> int:
+    from app.codeguard import rules as cg_rules
+    from app.ruleengine import engine as rule_engine
+
+    items = sorted([*cg_rules.catalog(), *rule_engine.catalog()], key=lambda d: d["id"])
+    if args.json:
+        print(json.dumps(items, indent=2))
+        return 0
+    for i in items:
+        langs = ",".join(i["languages"])
+        print(f"{i['id']}  {i['severity']:<13} {i['confidence']:<12} {langs:<24} {i['title']}")
+    return 0
+
+
+def doctor_cmd(args: argparse.Namespace) -> int:
+    from app.kavach import doctor
+
+    code, lines = doctor.run(
+        Path(args.path), Path(args.advisory_data_dir) if args.advisory_data_dir else None
+    )
+    print("\n".join(lines))
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.command == "scan":
-        return scan(args)
-    return _err(f"{args.command} is not implemented yet")
+    handlers = {"scan": scan, "init": init, "rules": rules, "doctor": doctor_cmd}
+    return handlers[args.command](args)
 
 
 if __name__ == "__main__":

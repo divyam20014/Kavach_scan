@@ -15,6 +15,7 @@ from __future__ import annotations
 import ast
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 from app.codeguard.model import EngineFinding, SourceFile
 from app.codeguard.pyparse import parse_python
@@ -541,6 +542,18 @@ from app.codeguard.rules_jwt import JWT_RULES  # noqa: E402,I001
 RULES = RULES + EXTRA_RULES + MORE_RULES + IOS_RULES + JWT_RULES
 
 RULES_BY_ID = {r.id: r for r in RULES}
+
+
+def catalog() -> list[dict[str, Any]]:
+    """Every shipped rule as plain data (id, title, severity, confidence, languages), sorted by id."""
+    return sorted(
+        (
+            {"id": r.id, "title": r.name, "severity": r.severity, "confidence": r.confidence,
+             "languages": list(r.languages), "source": "codeguard"}
+            for r in RULES
+        ),
+        key=lambda d: d["id"],
+    )
 
 
 def _ext_language(filename: str) -> str:
