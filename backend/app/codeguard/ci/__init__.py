@@ -124,7 +124,8 @@ def _gate(threshold: str, min_conf: str, head: list[dict[str, Any]], cmp: bl.Com
 
 def run(root: Path, *, engines: tuple[str, ...] = engine.DEFAULT_ENGINES, exclude: tuple[str, ...] = (), baseline: Path | None = None,
         fail_on: str = "high", min_confidence: str = "potential", allow_incomplete: bool = False,
-        context: dict[str, str] | None = None, triage: bool = True) -> CiResult:
+        context: dict[str, str] | None = None, triage: bool = True, advisories: Any = None,
+        only_paths: frozenset[str] | None = None, dependency_hint: str = "") -> CiResult:
     if fail_on not in bl.SEV_RANK:
         raise CiError(f"--fail-on must be one of {', '.join(bl.SEV_RANK)}")
     if min_confidence not in CONF_RANK:
@@ -136,7 +137,9 @@ def run(root: Path, *, engines: tuple[str, ...] = engine.DEFAULT_ENGINES, exclud
         raise CiError(f"unknown engine(s): {', '.join(unknown)}")
     base = load_baseline(baseline) if baseline is not None else None
     ctx = context if context is not None else detect_context()
-    result = engine.run_scan(root, engines, exclude=exclude, triage=triage)
+    result = engine.run_scan(root, engines, exclude=exclude, triage=triage, advisories=advisories)
+    if only_paths is not None:  # a hook run: report only the changed files (the whole repo was still analysed)
+        result.findings = [f for f in result.findings if f.path in only_paths]
     head = [_evidence(f) for f in result.findings[:5000]]
     statuses: list[dict[str, Any]] = [{"name": s.name, "status": s.status, "findings": s.findings, "error": s.error, "warnings": s.warnings[:5]} for s in result.statuses]
     incomplete = bool(result.failed_engines)
@@ -152,8 +155,11 @@ def run(root: Path, *, engines: tuple[str, ...] = engine.DEFAULT_ENGINES, exclud
     if hidden:
         caveats.append(f"{hidden} finding(s) were hidden by triage (test, docs, generated code, unused dependencies) and do not count towards the gate; run with --no-triage to see them")
     caveats.append("history is not available in CI, so a finding that disappears and returns is reported as new, not reopened" if cmp else "no baseline was supplied")
-    caveats += [f"engine {s['name']} was skipped: {s['warnings'][0]}" if s["warnings"] else f"engine {s['name']} was skipped"
-                for s in statuses if s["status"] == "skipped"]
+    if only_paths is not None:
+        caveats.append(f"limited to {len(only_paths)} changed file(s); findings elsewhere are neither new nor fixed here")
+    suffix = f" ({dependency_hint})" if dependency_hint else ""
+    caveats += [(f"engine {s['name']} was skipped: {s['warnings'][0]}" if s["warnings"] else f"engine {s['name']} was skipped")
+                + (suffix if s["name"] == "dependencies" else "") for s in statuses if s["status"] == "skipped"]
     state = {}
     if cmp is not None:
         state = {**{f["fingerprint"]: "new" for f in [*cmp.new, *cmp.reopened]}, **{f["fingerprint"]: "unchanged" for f in cmp.existing}}
