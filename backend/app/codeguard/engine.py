@@ -33,6 +33,7 @@ from app.codeguard import (
     taint_lexical,
     taint_python,
 )
+from app.codeguard import triage as triage_mod
 from app.codeguard.intel import build as intel_build
 from app.codeguard.intel import dataflow
 from app.codeguard.intel import sbom as sbom_mod
@@ -107,6 +108,7 @@ class ScanResult:
     container_result: container.ContainerResult | None = None
     contract_result: contract.ContractResult | None = None
     logic_result: logic.LogicResult | None = None
+    triage_counts: dict[str, Any] = field(default_factory=dict)
 
     @property
     def failed_engines(self) -> list[str]:
@@ -407,7 +409,8 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
              git_log: Callable[[], str | None] | None = None, rules: tuple[Rule, ...] = RULES,
              on_stage: Callable[[str], None] = lambda _s: None, exclude: tuple[str, ...] = (),
              git_history_max_commits: int = gitlog.MAX_COMMITS, data_policy: Any = None,
-             intelligence: bool = True, sbom: bool = True, advisories: Any = None) -> ScanResult:
+             intelligence: bool = True, sbom: bool = True, advisories: Any = None,
+             triage: bool = True) -> ScanResult:
     clear_shared_symbols()
     on_stage("inventory")
     inv = build_inventory(root, checkpoint=checkpoint, exclude=exclude)
@@ -471,6 +474,20 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
             res.intel_error = f"{exc.__class__.__name__}: {str(exc)[:300]}"
             log.warning("codeguard intelligence layer failed: %s", res.intel_error)
     clear_shared_symbols()  # the table is only shared between the logic engine and the intelligence pass
+    triage_warnings: list[str] = []
+    if triage:
+        on_stage("triage")
+        files = {sf.path: sf.text[:triage_mod.HEADER_CHARS] for sf in ctx.all_files()}
+        tri = triage_mod.apply(res.findings, files=files, keep=suppressions.keeper(sup))
+        res.findings, res.triage_counts = tri.findings, tri.counts
+        res.suppressed = [*res.suppressed, *tri.suppressed]
+        c = tri.counts
+        by = ", ".join(f"{k}: {v}" for k, v in c["by_rule"].items())
+        triage_warnings.append(f"triage: {c['suppressed']} hidden ({by or 'none'}), act_now {c['act_now']}, "
+                               f"review {c['review']}, low_priority {c['low_priority']}")
+        if not c["reachability_available"]:
+            triage_warnings.append("triage ran without reachability: route-reach rules were not applied")
+        triage_warnings.extend(suppressions.stale_keep(sup))
     if sbom:
         on_stage("sbom")
         try:
@@ -480,7 +497,7 @@ def run_scan(root: Path, engines: tuple[str, ...] | list[str] = DEFAULT_ENGINES,
             log.warning("codeguard sbom failed: %s", res.sbom_error)
     res.versions = {"engine": ENGINE_VERSION, "rule_catalog": CATALOG_VERSION,
                     "rules": {r.id: r.version for r in ctx.rules}, "engines": list(engines)}
-    if inv.warnings or sup_warnings:
+    if inv.warnings or sup_warnings or triage_warnings:
         for st in res.statuses[:1]:
-            st.warnings.extend([*inv.warnings, *sup_warnings])
+            st.warnings.extend([*inv.warnings, *sup_warnings, *triage_warnings])
     return res

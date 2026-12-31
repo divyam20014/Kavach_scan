@@ -25,7 +25,12 @@ def test_triage_keep_by_fingerprint_and_by_rule_paths(tmp_path: Path) -> None:
     f = mk()
     loaded = write(
         tmp_path,
-        {"triage_keep": [{"fingerprint": f.fingerprint[:16]}, {"rule_id": "CG-Y-2", "paths": ["a/*.py"]}]},
+        {
+            "triage_keep": [
+                {"fingerprint": f.fingerprint[:16]},
+                {"rule_id": "CG-Y-2", "paths": ["a/*.py"]},
+            ]
+        },
     )
     assert not loaded.warnings and len(loaded.keep) == 2
     keeper = suppressions.keeper(loaded)
@@ -50,7 +55,9 @@ def test_unused_keep_entry_is_reported_stale(tmp_path: Path) -> None:
     loaded = write(tmp_path, {"triage_keep": [{"fingerprint": "f" * 16, "reason": "why"}]})
     keeper = suppressions.keeper(loaded)
     keeper(mk())
-    assert any("triage_keep" in w and "matched no finding" in w for w in suppressions.stale_keep(loaded))
+    assert any(
+        "triage_keep" in w and "matched no finding" in w for w in suppressions.stale_keep(loaded)
+    )
 
 
 def test_triage_records_carry_source_rule_and_fingerprint() -> None:

@@ -51,6 +51,7 @@ PARAMETERS: dict[str, tuple[type, str]] = {
     "upload_id": (str, "Scan an uploaded source archive instead of the project repository"),
     "data_policy": (dict, "Sensitive-data classification overrides: {'categories': {name: {enabled, patterns, sensitivity, label}}}"),
     "intelligence": (bool, "Build the security graph, reachability and attack paths (default true)"),
+    "triage": (bool, "Rank findings and set aside certain noise, with reasons (default true; false returns everything)"),
     "sbom": (bool, "Write a package inventory (SBOM) from supported manifests; exportable as CycloneDX/SPDX (default true)"),
 }
 GIT_LOG_MAX_BYTES = 24 * 1024 * 1024
@@ -72,6 +73,7 @@ class CodeGuardProfile(StrictModel):
     data_policy: dict[str, Any] = Field(default_factory=dict)
     intelligence: bool = True
     sbom: bool = True
+    triage: bool = True
 
 
 def validate_parameters(params: dict[str, Any], policy: ScanPolicy) -> list[str]:
@@ -312,7 +314,7 @@ class CodeGuardRunner(RepoScanRunner):
 
         stage_pct = {"inventory": 10, "injection": 25, "sast": 40, "authentication": 50, "authorization": 58,
                      "api_security": 66, "secrets": 74, "configuration": 80, "dependencies": 86, "git_history": 90,
-                     "sensitive_data": 92, "iac": 93, "container": 93, "contract": 93, "business_logic": 94, "rules": 94, "correlation": 94, "intelligence": 95, "sbom": 97}
+                     "sensitive_data": 92, "iac": 93, "container": 93, "contract": 93, "business_logic": 94, "rules": 94, "correlation": 94, "intelligence": 95, "triage": 96, "sbom": 97}
 
         def on_stage(name: str) -> None:
             ctx.stage(f"codeguard: {name}", stage_pct.get(name))
@@ -323,7 +325,7 @@ class CodeGuardRunner(RepoScanRunner):
             result = engine.run_scan(repo_path, profile.engines, checkpoint=ctx.checkpoint, catalog=self.cve_catalog, advisories=self.advisories,
                                      git_log=git_log, rules=rules, on_stage=on_stage, exclude=tuple(profile.exclude_paths),
                                      git_history_max_commits=profile.git_history_max_commits,
-                                     data_policy=profile.data_policy or None, intelligence=profile.intelligence, sbom=profile.sbom)
+                                     data_policy=profile.data_policy or None, intelligence=profile.intelligence, sbom=profile.sbom, triage=profile.triage)
         except JobStop as exc:
             stop = exc
             ctx.emit("partial", f"CodeGuard stopped early ({exc}); partial results are not persisted", level="warning")
@@ -368,6 +370,7 @@ class CodeGuardRunner(RepoScanRunner):
             "findings_created": len(writer.created), "findings_reobserved": len(writer.reobserved),
             "duplicates_merged": result.duplicates_merged,
             "suppressed": [s.__dict__ for s in result.suppressed],
+            "triage": result.triage_counts,
             "endpoints": len(result.endpoints), "versions": {k: v for k, v in result.versions.items() if k != "rules"},
             "rules_enabled": len(rules),
             "custom_rules": [{"id": r.id, "version": r.version} for r in custom if r in rules],

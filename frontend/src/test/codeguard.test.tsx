@@ -285,4 +285,23 @@ describe("CodeGuard scan result", () => {
     expect(screen.getByText(/request parameter/)).toBeInTheDocument();
     expect(screen.getByText(/uid = request/, { exact: false })).toBeInTheDocument();
   });
+
+  it("lists findings set aside by triage with their rule", async () => {
+    const done = scan({ output_refs: ["work/codeguard_summary.json", "work/codeguard_findings.json"] });
+    const summary: CodeGuardSummary = {
+      engine_version: "1.0.0", rule_catalog: "2026.12.0", engines: [], failed_engines: [], findings_total: 0,
+      findings_by_severity: {}, findings_created: 0, findings_reobserved: 0, duplicates_merged: 0,
+      suppressed: [{ rule_id: "CG-X", path: "tests/a.py", line: 3, reason: "triage TRI-01: test path", source: "triage", rule: "TRI-01" }],
+      endpoints: 0, rules_enabled: 38, exclusions: [], disabled_rules: [], history_note: "", limitations: [], completeness: "complete",
+    };
+    mockApi({
+      ...base,
+      [`GET /api/projects/${PID}/scans/${SID}`]: { body: { scan: done, active: false, terminal: true, elapsed_seconds: 1 } },
+      [`GET /api/projects/${PID}/scans/${SID}/results/codeguard_summary`]: { body: summary },
+      [`GET /api/projects/${PID}/scans/${SID}/results/codeguard_findings`]: { body: { findings: [] } },
+    });
+    renderAt(`/projects/${PID}/scans/${SID}`);
+    expect(await screen.findByText("Hidden or suppressed (1)")).toBeInTheDocument();
+    expect(screen.getByText(/TRI-01: CG-X at tests\/a\.py:3/)).toBeInTheDocument();
+  });
 });
