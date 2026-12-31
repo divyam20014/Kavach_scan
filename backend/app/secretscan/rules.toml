@@ -1,5 +1,7 @@
-# Secret detection rules. Strict format: see app/secretscan/rules.py. Every rule needs vectors in
-# tests/secretscan_vectors/ (one positive, two negative). Values in vectors are synthetic.
+# Secret detection rules. Strict format: see app/secretscan/rules.py.
+# Every rule needs vectors in tests/secretscan_vectors/ (one positive, two negative, synthetic values).
+# `reference` is the provider documentation the token format comes from; a format that could not be
+# confirmed from documentation is marked confidence = "potential".
 
 [[rules]]
 id = "aws-access-key-id"
@@ -10,12 +12,643 @@ legacy_id = "CG-SEC-001"
 reference = "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_identifiers.html#identifiers-unique-ids"
 
 [[rules]]
+id = "aws-secret-access-key"
+description = "AWS secret access key (by context)"
+regex = '''(?i)aws.{0,20}(?:secret|sk).{0,20}['"=:\s]([A-Za-z0-9/+=]{40})\b'''
+keywords = ["aws"]
+entropy = 4.0
+severity = "critical"
+legacy_id = "CG-SEC-002"
+reference = "https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html"
+
+[[rules]]
+id = "aws-session-token"
+description = "AWS temporary session token (by context)"
+regex = '''(?i)aws.{0,20}session.{0,20}token.{0,10}['"=:\s]([A-Za-z0-9/+=]{100,400})'''
+keywords = ["aws"]
+entropy = 4.0
+confidence = "potential"
+reference = "https://docs.aws.amazon.com/STS/latest/APIReference/API_Credentials.html"
+
+[[rules]]
 id = "github-pat"
 description = "GitHub personal access, OAuth, user, server or refresh token"
 regex = '''\b(gh[pousr]_[A-Za-z0-9]{36,255})\b'''
 keywords = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_"]
 legacy_id = "CG-SEC-003"
 reference = "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/about-authentication-to-github#githubs-token-formats"
+
+[[rules]]
+id = "github-fine-grained-pat"
+description = "GitHub fine-grained personal access token"
+regex = '''\b(github_pat_[A-Za-z0-9_]{50,255})\b'''
+keywords = ["github_pat_"]
+legacy_id = "CG-SEC-003"
+reference = "https://github.blog/2022-10-18-introducing-fine-grained-personal-access-tokens-for-github/"
+
+[[rules]]
+id = "gitlab-pat"
+description = "GitLab personal access token"
+regex = '''\b(glpat-[A-Za-z0-9_-]{20})\b'''
+keywords = ["glpat-"]
+reference = "https://docs.gitlab.com/ee/security/token_overview.html"
+
+[[rules]]
+id = "gitlab-scoped-token"
+description = "GitLab deploy, trigger, runner, SCIM, agent or feed token"
+regex = '''\b(gl(?:dt|ptt|rt|soat|imt|agent|cbt|ft|oas)-[A-Za-z0-9_-]{20,})\b'''
+keywords = ["gldt-", "glptt-", "glrt-", "glsoat-", "glimt-", "glagent-", "glcbt-", "glft-", "gloas-"]
+confidence = "potential"
+reference = "https://docs.gitlab.com/ee/security/token_overview.html"
+
+[[rules]]
+id = "slack-token"
+description = "Slack bot, user, app, refresh or legacy token"
+regex = '''\b(xox[abprs]-[A-Za-z0-9-]{10,})\b'''
+keywords = ["xox"]
+legacy_id = "CG-SEC-004"
+reference = "https://api.slack.com/authentication/token-types"
+
+[[rules]]
+id = "slack-app-token"
+description = "Slack app-level token"
+regex = '''\b(xapp-\d-[A-Z0-9]+-\d+-[a-z0-9]+)\b'''
+keywords = ["xapp-"]
+reference = "https://api.slack.com/authentication/token-types#app"
+
+[[rules]]
+id = "slack-webhook-url"
+description = "Slack incoming webhook URL"
+regex = '''(https://hooks\.slack\.com/services/T[A-Za-z0-9]{8,}/B[A-Za-z0-9]{8,}/[A-Za-z0-9]{20,})'''
+keywords = ["hooks.slack.com"]
+severity = "medium"
+reference = "https://api.slack.com/messaging/webhooks"
+
+[[rules]]
+id = "stripe-live-key"
+description = "Stripe live secret or restricted key"
+regex = '''\b((?:sk|rk)_live_[A-Za-z0-9]{20,})\b'''
+keywords = ["sk_live_", "rk_live_"]
+severity = "critical"
+legacy_id = "CG-SEC-005"
+reference = "https://docs.stripe.com/keys"
+
+[[rules]]
+id = "stripe-webhook-secret"
+description = "Stripe webhook signing secret"
+regex = '''\b(whsec_[A-Za-z0-9]{32,})\b'''
+keywords = ["whsec_"]
+reference = "https://docs.stripe.com/webhooks#verify-official-libraries"
+
+[[rules]]
+id = "square-access-token"
+description = "Square access token"
+regex = '''\b(sq0atp-[A-Za-z0-9_-]{22})\b'''
+keywords = ["sq0atp-"]
+reference = "https://developer.squareup.com/docs/build-basics/access-tokens"
+
+[[rules]]
+id = "square-oauth-secret"
+description = "Square OAuth application secret"
+regex = '''\b(sq0csp-[A-Za-z0-9_-]{43})\b'''
+keywords = ["sq0csp-"]
+reference = "https://developer.squareup.com/docs/oauth-api/overview"
+
+[[rules]]
+id = "braintree-access-token"
+description = "Braintree / PayPal access token"
+regex = '''\b(access_token\$(?:production|sandbox)\$[a-z0-9]{16}\$[a-f0-9]{32})\b'''
+keywords = ["access_token$"]
+reference = "https://developer.paypal.com/braintree/docs/start/authorization/"
+
+[[rules]]
+id = "google-api-key"
+description = "Google API key"
+regex = '''\b(AIza[0-9A-Za-z_\-]{35})\b'''
+keywords = ["aiza"]
+severity = "medium"
+legacy_id = "CG-SEC-006"
+reference = "https://cloud.google.com/docs/authentication/api-keys"
+
+[[rules]]
+id = "google-oauth-client-secret"
+description = "Google OAuth client secret"
+regex = '''\b(GOCSPX-[A-Za-z0-9_-]{28})\b'''
+keywords = ["gocspx-"]
+reference = "https://developers.google.com/identity/protocols/oauth2"
+
+[[rules]]
+id = "google-oauth-access-token"
+description = "Google OAuth access token"
+regex = '''\b(ya29\.[A-Za-z0-9_-]{30,})\b'''
+keywords = ["ya29."]
+confidence = "potential"
+reference = "https://developers.google.com/identity/protocols/oauth2"
+
+[[rules]]
+id = "firebase-server-key"
+description = "Firebase Cloud Messaging legacy server key"
+regex = '''\b(AAAA[A-Za-z0-9_-]{7}:[A-Za-z0-9_-]{140})\b'''
+keywords = ["aaaa"]
+confidence = "potential"
+reference = "https://firebase.google.com/docs/cloud-messaging/auth-server"
+
+[[rules]]
+id = "azure-storage-key"
+description = "Azure storage account or service bus key"
+regex = '''(?i)(?:AccountKey|SharedAccessKey)\s*=\s*([A-Za-z0-9+/=]{30,})'''
+keywords = ["accountkey", "sharedaccesskey"]
+legacy_id = "CG-SEC-010"
+reference = "https://learn.microsoft.com/azure/storage/common/storage-account-keys-manage"
+
+[[rules]]
+id = "azure-sas-token"
+description = "Azure shared access signature"
+regex = '''(?i)[?&]sig=([A-Za-z0-9%+/]{43,100}=?)(?:&|$|\s|["'])'''
+keywords = ["sig="]
+entropy = 3.5
+confidence = "potential"
+reference = "https://learn.microsoft.com/azure/storage/common/storage-sas-overview"
+
+[[rules]]
+id = "azure-ad-client-secret"
+description = "Azure AD application client secret"
+regex = '''\b([A-Za-z0-9_~.-]{3}8Q~[A-Za-z0-9_~.-]{31,34})\b'''
+keywords = ["8q~"]
+confidence = "potential"
+reference = "https://learn.microsoft.com/entra/identity-platform/howto-create-service-principal-portal"
+
+[[rules]]
+id = "twilio-api-key"
+description = "Twilio API key sid"
+regex = '''\b(SK[0-9a-f]{32})\b'''
+keywords = ["sk"]
+severity = "medium"
+confidence = "potential"
+legacy_id = "CG-SEC-012"
+reference = "https://www.twilio.com/docs/iam/api-keys"
+
+[[rules]]
+id = "twilio-account-sid"
+description = "Twilio account sid"
+regex = '''\b(AC[0-9a-f]{32})\b'''
+keywords = ["ac"]
+severity = "low"
+confidence = "potential"
+legacy_id = "CG-SEC-012"
+reference = "https://www.twilio.com/docs/iam/api/account"
+
+[[rules]]
+id = "mailgun-api-key"
+description = "Mailgun private API key"
+regex = '''\b(key-[0-9a-f]{32})\b'''
+keywords = ["key-"]
+severity = "medium"
+confidence = "potential"
+legacy_id = "CG-SEC-012"
+reference = "https://documentation.mailgun.com/docs/mailgun/api-reference/authentication/"
+
+[[rules]]
+id = "sendgrid-api-key"
+description = "SendGrid API key"
+regex = '''\b(SG\.[A-Za-z0-9_-]{16,64}\.[A-Za-z0-9_-]{16,64})\b'''
+keywords = ["sg."]
+legacy_id = "CG-SEC-011"
+reference = "https://www.twilio.com/docs/sendgrid/ui/account-and-settings/api-keys"
+
+[[rules]]
+id = "mailchimp-api-key"
+description = "Mailchimp API key"
+regex = '''\b([0-9a-f]{32}-us[0-9]{1,2})\b'''
+keywords = ["-us"]
+confidence = "potential"
+reference = "https://mailchimp.com/developer/marketing/guides/quick-start/"
+
+[[rules]]
+id = "telegram-bot-token"
+description = "Telegram bot token"
+regex = '''\b(\d{8,10}:AA[A-Za-z0-9_-]{33})\b'''
+keywords = [":aa"]
+reference = "https://core.telegram.org/bots/api#authorizing-your-bot"
+
+[[rules]]
+id = "discord-bot-token"
+description = "Discord bot token (by context)"
+regex = '''(?i)discord[\w.-]{0,30}\s*[:=]\s*['"]?([MNO][A-Za-z0-9_-]{23,25}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,38})'''
+keywords = ["discord"]
+reference = "https://discord.com/developers/docs/topics/oauth2#bot-vs-user-accounts"
+
+[[rules]]
+id = "discord-webhook-url"
+description = "Discord webhook URL"
+regex = '''(https://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d{17,20}/[A-Za-z0-9_-]{60,70})'''
+keywords = ["/api/webhooks/"]
+severity = "medium"
+reference = "https://discord.com/developers/docs/resources/webhook"
+
+[[rules]]
+id = "npm-access-token"
+description = "npm access token"
+regex = '''\b(npm_[A-Za-z0-9]{36})\b'''
+keywords = ["npm_"]
+reference = "https://docs.npmjs.com/about-access-tokens"
+
+[[rules]]
+id = "npmrc-auth-token"
+description = "npm registry auth token in an .npmrc line"
+regex = '''(?i):_auth(?:token)?\s*=\s*['"]?([A-Za-z0-9_\-./=+]{16,})'''
+keywords = [":_auth"]
+entropy = 3.0
+reference = "https://docs.npmjs.com/cli/configuring-npm/npmrc"
+
+[[rules]]
+id = "pypi-upload-token"
+description = "PyPI upload token"
+regex = '''\b(pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,})\b'''
+keywords = ["pypi-agei"]
+reference = "https://pypi.org/help/#apitoken"
+
+[[rules]]
+id = "rubygems-api-key"
+description = "RubyGems API key"
+regex = '''\b(rubygems_[a-f0-9]{48})\b'''
+keywords = ["rubygems_"]
+reference = "https://guides.rubygems.org/api-key-scopes/"
+
+[[rules]]
+id = "dockerhub-pat"
+description = "Docker Hub personal access token"
+regex = '''\b(dckr_pat_[A-Za-z0-9_-]{27})\b'''
+keywords = ["dckr_pat_"]
+reference = "https://docs.docker.com/security/for-developers/access-tokens/"
+
+[[rules]]
+id = "docker-config-auth"
+description = "Docker registry auth in config.json"
+regex = '''"auth"\s*:\s*"([A-Za-z0-9+/=]{20,})\"'''
+keywords = ["\"auth\""]
+entropy = 3.5
+severity = "medium"
+confidence = "potential"
+reference = "https://docs.docker.com/reference/cli/docker/login/#credential-storage"
+
+[[rules]]
+id = "circleci-pat"
+description = "CircleCI personal API token"
+regex = '''\b(CCIPAT_[A-Za-z0-9]{22}_[a-f0-9]{40})\b'''
+keywords = ["ccipat_"]
+reference = "https://circleci.com/docs/managing-api-tokens/"
+
+[[rules]]
+id = "buildkite-agent-token"
+description = "Buildkite user access token"
+regex = '''\b(bkua_[a-f0-9]{40})\b'''
+keywords = ["bkua_"]
+reference = "https://buildkite.com/docs/apis/managing-api-tokens"
+
+[[rules]]
+id = "sourcegraph-token"
+description = "Sourcegraph access token"
+regex = '''\b(sgp_(?:[a-f0-9]{16}_)?[a-f0-9]{40})\b'''
+keywords = ["sgp_"]
+confidence = "potential"
+reference = "https://sourcegraph.com/docs/cli/how-tos/creating_an_access_token"
+
+[[rules]]
+id = "jfrog-api-key"
+description = "JFrog Artifactory API key"
+regex = '''\b(AKCp[A-Za-z0-9]{69})\b'''
+keywords = ["akcp"]
+confidence = "potential"
+reference = "https://jfrog.com/help/r/jfrog-platform-administration-documentation/access-tokens"
+
+[[rules]]
+id = "netlify-token"
+description = "Netlify personal access token"
+regex = '''\b(nfp_[A-Za-z0-9]{36})\b'''
+keywords = ["nfp_"]
+confidence = "potential"
+reference = "https://docs.netlify.com/api/get-started/#authentication"
+
+[[rules]]
+id = "flyio-token"
+description = "Fly.io access token"
+regex = '''\b(fo1_[A-Za-z0-9_-]{43})\b'''
+keywords = ["fo1_"]
+confidence = "potential"
+reference = "https://fly.io/docs/security/tokens/"
+
+[[rules]]
+id = "planetscale-token"
+description = "PlanetScale password or token"
+regex = '''\b(pscale_(?:tkn|pw|oauth)_[A-Za-z0-9_.-]{32,64})\b'''
+keywords = ["pscale_"]
+reference = "https://planetscale.com/docs/concepts/service-tokens"
+
+[[rules]]
+id = "doppler-token"
+description = "Doppler token"
+regex = '''\b(dp\.(?:pt|st|sa|ct|scim|audit)\.[A-Za-z0-9]{40,44})\b'''
+keywords = ["dp."]
+reference = "https://docs.doppler.com/docs/service-tokens"
+
+[[rules]]
+id = "tailscale-key"
+description = "Tailscale API or auth key"
+regex = '''\b(tskey-(?:api|auth)-[A-Za-z0-9]{10,14}-[A-Za-z0-9]{20,40})\b'''
+keywords = ["tskey-"]
+reference = "https://tailscale.com/kb/1085/auth-keys"
+
+[[rules]]
+id = "hashicorp-vault-token"
+description = "HashiCorp Vault service or batch token"
+regex = '''\b(hv[sb]\.[A-Za-z0-9_-]{24,})\b'''
+keywords = ["hvs.", "hvb."]
+reference = "https://developer.hashicorp.com/vault/docs/concepts/tokens"
+
+[[rules]]
+id = "terraform-cloud-token"
+description = "Terraform Cloud / Enterprise API token"
+regex = '''\b([A-Za-z0-9]{14}\.atlasv1\.[A-Za-z0-9_-]{60,70})\b'''
+keywords = ["atlasv1"]
+reference = "https://developer.hashicorp.com/terraform/cloud-docs/users-teams-organizations/api-tokens"
+
+[[rules]]
+id = "digitalocean-token"
+description = "DigitalOcean personal access, OAuth or refresh token"
+regex = '''\b(do[opr]_v1_[a-f0-9]{64})\b'''
+keywords = ["dop_v1_", "doo_v1_", "dor_v1_"]
+reference = "https://docs.digitalocean.com/reference/api/create-personal-access-token/"
+
+[[rules]]
+id = "heroku-api-key"
+description = "Heroku API key (by context)"
+regex = '''(?i)heroku[\w.-]{0,20}\s*[:=]\s*['\"]?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b'''
+keywords = ["heroku"]
+entropy = 3.0
+confidence = "potential"
+reference = "https://devcenter.heroku.com/articles/platform-api-quickstart"
+
+[[rules]]
+id = "heroku-platform-key"
+description = "Heroku platform API key"
+regex = '''\b(HRKU-AA[A-Za-z0-9_-]{58})\b'''
+keywords = ["hrku-"]
+confidence = "potential"
+reference = "https://devcenter.heroku.com/articles/platform-api-quickstart"
+
+[[rules]]
+id = "databricks-token"
+description = "Databricks personal access token"
+regex = '''\b(dapi[a-h0-9]{32}(?:-\d)?)\b'''
+keywords = ["dapi"]
+confidence = "potential"
+reference = "https://docs.databricks.com/en/dev-tools/auth/pat.html"
+
+[[rules]]
+id = "datadog-api-key"
+description = "Datadog API or application key (by context)"
+regex = '''(?i)(?:datadog|\bdd)[_-]?(?:api|app(?:lication)?)[_-]?key\w*\s*[:=]\s*['"]?([a-f0-9]{32}|[a-f0-9]{40})\b'''
+keywords = ["datadog", "dd_api", "dd-api", "dd_app", "dd-app", "ddapi", "ddapp"]
+entropy = 3.0
+reference = "https://docs.datadoghq.com/account_management/api-app-keys/"
+
+[[rules]]
+id = "newrelic-user-key"
+description = "New Relic user API key"
+regex = '''\b(NRAK-[A-Z0-9]{27})\b'''
+keywords = ["nrak-"]
+reference = "https://docs.newrelic.com/docs/apis/intro-apis/new-relic-api-keys/"
+
+[[rules]]
+id = "newrelic-browser-key"
+description = "New Relic browser ingest key"
+regex = '''\b(NRJS-[a-f0-9]{19})\b'''
+keywords = ["nrjs-"]
+confidence = "potential"
+reference = "https://docs.newrelic.com/docs/apis/intro-apis/new-relic-api-keys/"
+
+[[rules]]
+id = "sentry-auth-token"
+description = "Sentry organization or user auth token"
+regex = '''\b(sntry[su]_(?:eyJ[A-Za-z0-9+/=_-]{60,}|[a-f0-9]{64}))\b'''
+keywords = ["sntrys_", "sntryu_"]
+reference = "https://docs.sentry.io/account/auth-tokens/"
+
+[[rules]]
+id = "okta-api-token"
+description = "Okta API token (by context)"
+regex = '''(?i)okta[\w.-]{0,20}\s*[:=]\s*['"]?(00[A-Za-z0-9_-]{40})\b'''
+keywords = ["okta"]
+confidence = "potential"
+reference = "https://developer.okta.com/docs/guides/create-an-api-token/main/"
+
+[[rules]]
+id = "cloudflare-api-token"
+description = "Cloudflare API token (by context)"
+regex = '''(?i)cloudflare[\w.-]{0,30}\s*[:=]\s*['"]?([A-Za-z0-9_-]{40})\b'''
+keywords = ["cloudflare"]
+entropy = 3.5
+confidence = "potential"
+reference = "https://developers.cloudflare.com/fundamentals/api/get-started/create-token/"
+
+[[rules]]
+id = "cloudflare-origin-ca-key"
+description = "Cloudflare Origin CA key"
+regex = '''\b(v1\.0-[a-f0-9]{24}-[a-f0-9]{146})\b'''
+keywords = ["v1.0-"]
+reference = "https://developers.cloudflare.com/ssl/origin-configuration/origin-ca/"
+
+[[rules]]
+id = "fastly-api-token"
+description = "Fastly API token (by context)"
+regex = '''(?i)fastly[\w.-]{0,30}\s*[:=]\s*['"]?([A-Za-z0-9_-]{32})\b'''
+keywords = ["fastly"]
+entropy = 3.5
+confidence = "potential"
+reference = "https://docs.fastly.com/en/guides/using-api-tokens"
+
+[[rules]]
+id = "grafana-cloud-token"
+description = "Grafana Cloud API token"
+regex = '''\b(glc_[A-Za-z0-9+/]{32,200}={0,2})'''
+keywords = ["glc_"]
+reference = "https://grafana.com/docs/grafana-cloud/account-management/authentication-and-permissions/"
+
+[[rules]]
+id = "grafana-service-account-token"
+description = "Grafana service account token"
+regex = '''\b(glsa_[A-Za-z0-9]{32}_[a-f0-9]{8})\b'''
+keywords = ["glsa_"]
+reference = "https://grafana.com/docs/grafana/latest/administration/service-accounts/"
+
+[[rules]]
+id = "linear-api-key"
+description = "Linear API key"
+regex = '''\b(lin_api_[A-Za-z0-9]{40})\b'''
+keywords = ["lin_api_"]
+reference = "https://developers.linear.app/docs/graphql/working-with-the-graphql-api#personal-api-keys"
+
+[[rules]]
+id = "postman-api-key"
+description = "Postman API key"
+regex = '''\b(PMAK-[a-f0-9]{24}-[a-f0-9]{34})\b'''
+keywords = ["pmak-"]
+reference = "https://learning.postman.com/docs/developer/postman-api/authentication/"
+
+[[rules]]
+id = "notion-token"
+description = "Notion integration token"
+regex = '''\b(secret_[A-Za-z0-9]{43}|ntn_[A-Za-z0-9]{40,})\b'''
+keywords = ["secret_", "ntn_"]
+entropy = 3.5
+reference = "https://developers.notion.com/docs/authorization"
+
+[[rules]]
+id = "pulumi-access-token"
+description = "Pulumi access token"
+regex = '''\b(pul-[a-f0-9]{40})\b'''
+keywords = ["pul-"]
+reference = "https://www.pulumi.com/docs/pulumi-cloud/access-management/access-tokens/"
+
+[[rules]]
+id = "figma-token"
+description = "Figma personal access token"
+regex = '''\b(figd_[A-Za-z0-9_-]{40})\b'''
+keywords = ["figd_"]
+confidence = "potential"
+reference = "https://www.figma.com/developers/api#access-tokens"
+
+[[rules]]
+id = "typeform-token"
+description = "Typeform personal access token"
+regex = '''\b(tfp_[A-Za-z0-9_.-]{40,60})\b'''
+keywords = ["tfp_"]
+confidence = "potential"
+reference = "https://www.typeform.com/developers/get-started/personal-access-token/"
+
+[[rules]]
+id = "contentful-token"
+description = "Contentful personal access token"
+regex = '''\b(CFPAT-[A-Za-z0-9_-]{43})\b'''
+keywords = ["cfpat-"]
+reference = "https://www.contentful.com/developers/docs/references/authentication/"
+
+[[rules]]
+id = "shopify-token"
+description = "Shopify access token, shared secret or custom app token"
+regex = '''\b(shp(?:at|ss|ca|pa)_[a-fA-F0-9]{32})\b'''
+keywords = ["shpat_", "shpss_", "shpca_", "shppa_"]
+reference = "https://shopify.dev/docs/apps/build/authentication-authorization/access-tokens"
+
+[[rules]]
+id = "atlassian-api-token"
+description = "Atlassian API token"
+regex = '''\b(ATATT3[A-Za-z0-9_\-=]{180,})\b'''
+keywords = ["atatt3"]
+reference = "https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/"
+
+[[rules]]
+id = "dropbox-access-token"
+description = "Dropbox short-lived access token"
+regex = '''\b(sl\.[A-Za-z0-9_-]{130,})\b'''
+keywords = ["sl."]
+confidence = "potential"
+reference = "https://developers.dropbox.com/oauth-guide"
+
+[[rules]]
+id = "mapbox-secret-token"
+description = "Mapbox secret access token"
+regex = '''\b(sk\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,})\b'''
+keywords = ["sk.eyj"]
+reference = "https://docs.mapbox.com/api/accounts/tokens/"
+
+[[rules]]
+id = "plaid-access-token"
+description = "Plaid access token"
+regex = '''\b(access-(?:sandbox|development|production)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b'''
+keywords = ["access-"]
+entropy = 3.0
+reference = "https://plaid.com/docs/api/items/#exchange-token-flow"
+
+[[rules]]
+id = "alibaba-access-key-id"
+description = "Alibaba Cloud access key id"
+regex = '''\b(LTAI[A-Za-z0-9]{20})\b'''
+keywords = ["ltai"]
+confidence = "potential"
+reference = "https://www.alibabacloud.com/help/en/ram/user-guide/create-an-accesskey-pair"
+
+[[rules]]
+id = "tencent-secret-id"
+description = "Tencent Cloud API secret id"
+regex = '''\b(AKID[A-Za-z0-9]{32})\b'''
+keywords = ["akid"]
+confidence = "potential"
+reference = "https://www.tencentcloud.com/document/product/598/34227"
+
+[[rules]]
+id = "facebook-access-token"
+description = "Facebook / Meta access token"
+regex = '''\b(EAA[A-Za-z0-9]{90,})\b'''
+keywords = ["eaa"]
+confidence = "potential"
+reference = "https://developers.facebook.com/docs/facebook-login/guides/access-tokens/"
+
+[[rules]]
+id = "openai-api-key"
+description = "OpenAI API key"
+regex = '''\b(sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,})\b'''
+keywords = ["t3blbkfj"]
+severity = "critical"
+reference = "https://platform.openai.com/docs/api-reference/authentication"
+
+[[rules]]
+id = "anthropic-api-key"
+description = "Anthropic API or admin key"
+regex = '''\b(sk-ant-(?:api03|admin01)-[A-Za-z0-9_-]{80,120})\b'''
+keywords = ["sk-ant-"]
+severity = "critical"
+reference = "https://docs.anthropic.com/en/api/getting-started"
+
+[[rules]]
+id = "huggingface-token"
+description = "Hugging Face access token"
+regex = '''\b(hf_[A-Za-z]{34})\b'''
+keywords = ["hf_"]
+reference = "https://huggingface.co/docs/hub/security-tokens"
+
+[[rules]]
+id = "replicate-token"
+description = "Replicate API token"
+regex = '''\b(r8_[A-Za-z0-9]{37})\b'''
+keywords = ["r8_"]
+confidence = "potential"
+reference = "https://replicate.com/docs/reference/http#authentication"
+
+[[rules]]
+id = "groq-api-key"
+description = "Groq API key"
+regex = '''\b(gsk_[A-Za-z0-9]{52})\b'''
+keywords = ["gsk_"]
+confidence = "potential"
+reference = "https://console.groq.com/docs/quickstart"
+
+[[rules]]
+id = "perplexity-api-key"
+description = "Perplexity API key"
+regex = '''\b(pplx-[A-Za-z0-9]{48})\b'''
+keywords = ["pplx-"]
+confidence = "potential"
+reference = "https://docs.perplexity.ai/guides/getting-started"
+
+[[rules]]
+id = "age-secret-key"
+description = "age encryption secret key"
+regex = '''\b(AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58})\b'''
+keywords = ["age-secret-key-1"]
+severity = "critical"
+reference = "https://age-encryption.org/v1"
 
 [[rules]]
 id = "private-key"
@@ -25,3 +658,168 @@ keywords = ["-----begin"]
 severity = "critical"
 legacy_id = "CG-SEC-007"
 reference = "https://www.rfc-editor.org/rfc/rfc7468#section-10"
+
+[[rules]]
+id = "private-key-block"
+description = "Private key block with its body"
+regex = '''(-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:[A-Za-z0-9+/=:,. \t\r\n\\]|-(?!-))*+-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----)'''
+keywords = ["-----begin"]
+severity = "critical"
+legacy_id = "CG-SEC-007"
+multiline = true
+reference = "https://www.rfc-editor.org/rfc/rfc7468#section-10"
+
+[[rules]]
+id = "jwt"
+description = "JSON Web Token"
+regex = '''\b(eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b'''
+keywords = ["eyj"]
+severity = "medium"
+confidence = "potential"
+legacy_id = "CG-SEC-008"
+reference = "https://www.rfc-editor.org/rfc/rfc7519"
+
+[[rules]]
+id = "database-url-credentials"
+description = "Database connection string with an embedded password"
+regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|amqps?|mssql|sqlserver)://[^\s:/@'"]+:([^\s@'"]{3,})@[^\s'"/]+'''
+keywords = ["postgres", "mysql", "mariadb", "mongodb", "redis", "amqp", "mssql", "sqlserver"]
+legacy_id = "CG-SEC-009"
+reference = "https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-CONNSTRING"
+
+[[rules]]
+id = "basic-auth-url"
+description = "Credentials in a URL"
+regex = '''\bhttps?://[^\s:/@'"]{2,}:([^\s@'"/]{4,})@[^\s'"/]+'''
+keywords = ["http://", "https://"]
+entropy = 2.0
+confidence = "potential"
+legacy_id = "CG-SEC-017"
+reference = "https://www.rfc-editor.org/rfc/rfc3986#section-3.2.1"
+
+[[rules]]
+id = "generic-password"
+description = "Hardcoded password (quoted value)"
+regex = '''(?i)\b(?:password|passwd|pwd|db_pass(?:word)?)\w*\s*[:=]\s*['"]([^'"\s]{4,})['"]'''
+keywords = ["password", "passwd", "pwd", "db_pass"]
+entropy = 1.8
+severity = "medium"
+confidence = "potential"
+legacy_id = "CG-SEC-014"
+reference = "https://cwe.mitre.org/data/definitions/259.html"
+
+[[rules]]
+id = "generic-password-unquoted"
+description = "Hardcoded password (unquoted value in a configuration file)"
+regex = '''(?i)^\s*(?:export\s+)?[\w.-]*(?:password|passwd|pwd)\w*\s*[:=]\s*([^\s'"]{6,})(?:\s+#.*)?\s*$'''
+keywords = ["password", "passwd", "pwd"]
+entropy = 3.0
+path = '''(?i)(?:^|/)\.env[\w.-]*$|\.(?:env|properties|ini|conf|cfg|ya?ml|toml|tf)$'''
+allow = ['''^\$\{''', '''^%\(''', '''^<''', '''^\{\{''']
+severity = "medium"
+confidence = "potential"
+legacy_id = "CG-SEC-014"
+reference = "https://cwe.mitre.org/data/definitions/259.html"
+
+[[rules]]
+id = "generic-signing-secret"
+description = "Hardcoded JWT or signing secret"
+regex = '''(?i)\b(?:jwt|token|signing|secret)[_-]?(?:secret|key)?\w*\s*[:=]\s*['"]([^'"\s]{8,})['"]'''
+keywords = ["jwt", "token", "signing", "secret"]
+entropy = 2.8
+confidence = "potential"
+legacy_id = "CG-SEC-013"
+reference = "https://cwe.mitre.org/data/definitions/798.html"
+
+[[rules]]
+id = "generic-api-key"
+description = "Hardcoded API key, token or client secret"
+regex = '''(?i)\b(?:api[_-]?key|apikey|access[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?key|encryption[_-]?key)\w*\s*[:=]\s*['"]([^'"\s]{12,})['"]'''
+keywords = ["api_key", "api-key", "apikey", "access_token", "access-token", "auth_token", "auth-token", "client_secret", "client-secret", "secret_key", "secret-key", "private_key", "private-key", "encryption_key", "encryption-key"]
+entropy = 3.0
+confidence = "potential"
+legacy_id = "CG-SEC-015"
+reference = "https://cwe.mitre.org/data/definitions/798.html"
+
+[[rules]]
+id = "smtp-credential"
+description = "SMTP or mail credential"
+regex = '''(?i)\b(?:smtp|mail)[_-]?(?:pass(?:word)?|pwd)\w*\s*[:=]\s*['"]?([^'"\s]{4,})['"]?'''
+keywords = ["smtp", "mail"]
+entropy = 1.8
+severity = "medium"
+confidence = "potential"
+legacy_id = "CG-SEC-016"
+reference = "https://cwe.mitre.org/data/definitions/798.html"
+
+[[rules]]
+id = "client-credential-bearer"
+description = "Hardcoded credential passed to a client API"
+regex = '''\.(?:setBearerAuth|bearerAuth)\s*\(\s*["']([^"'\s]{6,})["']'''
+keywords = [".setbearerauth", ".bearerauth"]
+entropy = 2.0
+confidence = "potential"
+legacy_id = "CG-SEC-018"
+reference = "https://cwe.mitre.org/data/definitions/798.html"
+
+[[rules]]
+id = "client-credential-basic"
+description = "Hardcoded credential passed to a client API"
+regex = '''\.(?:setBasicAuth|basicAuth)\s*\(\s*["'][^"']*["']\s*,\s*["']([^"'\s]{4,})["']'''
+keywords = [".setbasicauth", ".basicauth"]
+entropy = 1.8
+confidence = "potential"
+legacy_id = "CG-SEC-018"
+reference = "https://cwe.mitre.org/data/definitions/798.html"
+
+[[rules]]
+id = "client-credential-builder"
+description = "Hardcoded credential passed to a client API"
+regex = '''(?i)\.(?:with|set|use)(?:api|auth|access|secret|client|bearer|service)?_?(?:key|token|secret|password|passwd)\s*\(\s*["']([^"'\s]{6,})["']'''
+keywords = [".with", ".set", ".use"]
+entropy = 2.0
+confidence = "potential"
+legacy_id = "CG-SEC-018"
+reference = "https://cwe.mitre.org/data/definitions/798.html"
+
+[[rules]]
+id = "client-credential-property"
+description = "Hardcoded credential passed to a client API"
+regex = '''(?i)\.(?:setProperty|put|setString|set|add|header|addHeader|setHeader|putString|setAttribute)\s*\(\s*["'][\w.-]*(?:password|passwd|pwd|secret|api[_-]?key|apikey|token|authorization)[\w.-]*["']\s*,\s*["']([^"'\s]{4,})["']'''
+keywords = [".set", ".put", ".add", ".header"]
+entropy = 1.8
+confidence = "potential"
+legacy_id = "CG-SEC-018"
+reference = "https://cwe.mitre.org/data/definitions/798.html"
+
+[[rules]]
+id = "client-credential-chararray"
+description = "Hardcoded credential passed to a client API"
+regex = '''(?i)(?:password|passwd|pwd|secret|PasswordAuthentication)[^;\n]{0,120}["']([^"'\s]{4,})["']\s*\.toCharArray\s*\('''
+keywords = ["tochararray"]
+entropy = 1.8
+severity = "medium"
+confidence = "potential"
+legacy_id = "CG-SEC-018"
+reference = "https://cwe.mitre.org/data/definitions/798.html"
+
+[[rules]]
+id = "client-credential-auth-header"
+description = "Hardcoded credential passed to a client API"
+regex = '''["'](?:Bearer|Basic|Token)\s+([A-Za-z0-9._~+/-]{12,}={0,2})["']'''
+keywords = ["bearer ", "basic ", "token "]
+entropy = 2.5
+confidence = "potential"
+legacy_id = "CG-SEC-018"
+reference = "https://cwe.mitre.org/data/definitions/798.html"
+
+[[rules]]
+id = "client-credential-char-literal"
+description = "Hardcoded credential passed to a client API"
+regex = '''(?i)\bchar\s*\[\]\s*\w*(?:pass|pwd|secret)\w*\s*=\s*(?:new\s+char\s*\[\s*\]\s*)?\{\s*((?:'[^']'\s*,\s*){3,}'[^']')\s*\}'''
+keywords = ["char"]
+entropy = 1.8
+severity = "medium"
+confidence = "potential"
+legacy_id = "CG-SEC-018"
+reference = "https://cwe.mitre.org/data/definitions/798.html"

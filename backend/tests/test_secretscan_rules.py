@@ -142,3 +142,9 @@ def test_rule_is_not_redos_prone(rule: Rule) -> None:
         rule.regex.search(line)
         elapsed = time.perf_counter() - start
         assert elapsed < 0.5, f"{rule.id}: {elapsed:.2f}s on a {len(line)}-char hostile line"
+
+
+def test_rule_catalog_is_big_enough_and_unique() -> None:
+    assert len(RULES) >= 80
+    assert len({r.description for r in RULES}) >= len(RULES) - 15  # generic rules share a family text
+    assert all(r.reference.startswith("https://") for r in RULES)
