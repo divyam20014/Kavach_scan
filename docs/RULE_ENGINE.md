@@ -69,7 +69,17 @@ A `metavariable-*` clause must name a metavariable that a positive pattern of th
 * A sink match is a finding when one of its bound metavariables (or, with none, any part of it) is tainted, looking only at the call's arguments or the assigned value, never at the receiver. A parametrised call such as `cursor.execute(sql, (user,))` is clean because only the first bound argument is checked.
 * The finding's trace lists the source line, each assignment on the way and the sink.
 
-Not supported: flow between functions or files, propagator patterns, field-sensitive tracking, and `autofix`.
+Not supported: propagator patterns, field-sensitive tracking, and `autofix`.
+
+## Cross-function taint
+
+`analyze(files, rules, checkpoint, cross_function=True)` runs in two passes. Pass 1 summarises every function of every taint rule: which parameters reach a sink inside it, which flow to its return value, and whether it returns a source's value whatever it is given. Pass 2 matches as before, and a call to a summarised function carries taint as its summary says: a tainted argument at a sink parameter is a finding at the call, with the callee's steps appended (a step in another file carries that file's path). `cross_function=False` gives the Phase 4 behaviour exactly.
+
+What is resolved: a bare name defined once in the same file; `self.method(...)`/`this.method(...)` to `Class.method`; a name bound by an import that points at a file in the scan (`from pkg.mod import f`, `import pkg.mod as m` then `m.f()`, `from . import mod`, JavaScript `import { f } from './x'`, `const { f } = require('./x')`, `import * as m`), found by module path, trying `.py`, `__init__.py`, `.js`, `.ts`, `.tsx`, `.jsx` and `index.*`. Arguments map by position (stopping at a starred argument or parameter) and by keyword.
+
+What is not: a name defined more than once in a file (ambiguous: no call resolves to it), a name that exists only in an unrelated file, a package `__init__` re-export, default imports, a module outside the scan, callbacks passed as arguments, class hierarchies and dynamic dispatch (`obj.method()` on an unknown object), and calls through more than `MAX_CALL_DEPTH` (4) functions. A sanitizer inside a helper clears the value, as it does inline.
+
+Limits: summaries are computed only for files that could hold a source or sink of the rule, the files they import (up to four levels) and the files that import them; at most 20,000 summaries per scan, 12 parameters per function; a function nested over 200 blocks is skipped. The engine adds a warning line `N function summaries; M files not summarised (...)` and says when the limit was reached. Fingerprints of findings that go through a call include the call steps, so two callee sinks on one line stay distinct.
 
 ## Limits and safety
 
