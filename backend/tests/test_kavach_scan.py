@@ -104,12 +104,14 @@ def test_summary_has_counts_gate_and_hidden_by_triage(
     assert "hidden by triage" not in capsys.readouterr().out
 
 
-def test_quiet_prints_only_the_verdict_line(
+def test_quiet_prints_the_verdict_line_and_notices_only(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     put(tmp_path, "app/a.py")
     main(["scan", str(tmp_path), "--engines", "injection", "--quiet"])
-    assert len(capsys.readouterr().out.strip().splitlines()) == 1
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert lines[0].startswith("kavach: ")
+    assert all(ln.startswith("note: ") for ln in lines[1:])  # --engines weakens the gate
 
 
 def test_advisory_data_dir_scans_dependencies(tmp_path: Path) -> None:
@@ -192,7 +194,9 @@ def test_write_baseline_with_a_filtered_run_is_refused(
     assert not target.exists() and "--write-baseline" in capsys.readouterr().err
 
 
-def test_staged_without_a_git_repository_exits_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_staged_without_a_git_repository_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     assert main(["scan", str(tmp_path), "--staged"]) == 2
 
