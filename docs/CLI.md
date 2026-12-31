@@ -73,3 +73,8 @@ a relative path that leaves the scan root (symlinks included) is an error (exit 
 
 When the settings make the gate weaker than the defaults (a `fail_on` of `critical`, a subset of the engines,
 `allow_incomplete`, or any `exclude`) the summary prints a `note:` line for each.
+
+## Notes on trust and `--staged`
+
+- `--staged` scans the working-tree content of the staged files, not the index. The pre-commit framework stashes unstaged changes first; a raw git hook does not, so unstaged edits to a staged file are scanned too.
+- `.kavach.json` is trusted input, like a Makefile: it can relax the gate and name output paths. Review changes to it as you would review CI configuration.

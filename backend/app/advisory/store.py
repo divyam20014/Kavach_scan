@@ -290,6 +290,14 @@ class AdvisoryStore:
             stale=age > self._stale_after_days,
         )
 
+    def verify(self) -> None:
+        """Re-check every shard of the installed snapshot against its manifest; raises
+        SnapshotError when one was altered or is unreadable."""
+        reader = self._get_reader()
+        if reader is None:
+            raise SnapshotError("no usable snapshot is installed")
+        reader.verify_all()
+
     def _get_reader(self) -> SnapshotReader | None:
         """The reader for the snapshot on disk now: reinstalls and removals by any store
         instance are noticed through the manifest file's identity."""

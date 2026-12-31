@@ -86,6 +86,11 @@ def weakening(opts: dict[str, Any]) -> list[str]:
     notes: list[str] = []
     if opts.get("fail_on") == "critical":
         notes.append("fail_on is critical: high findings no longer fail the gate")
+    if opts.get("min_confidence") in ("probable", "confirmed"):
+        notes.append(
+            f"min_confidence is {opts['min_confidence']}: "
+            "lower-confidence findings no longer fail the gate"
+        )
     engines = opts.get("engines")
     if engines and set(engines) < set(engine.DEFAULT_ENGINES):
         notes.append(

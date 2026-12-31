@@ -39,6 +39,7 @@ def run(root: Path, advisory_dir: Path | None) -> tuple[int, list[str]]:
         else "note: git not found (--staged and --changed-since need it)"
     )
     if advisory_dir is not None:
+        from app.advisory.snapshot import SnapshotError
         from app.advisory.store import AdvisoryStore
 
         status = (
@@ -50,6 +51,12 @@ def run(root: Path, advisory_dir: Path | None) -> tuple[int, list[str]]:
             problems += 1
             lines.append(f"problem: snapshot: none installed in {advisory_dir}")
         else:
+            try:
+                AdvisoryStore(advisory_dir).verify()
+            except SnapshotError as exc:
+                problems += 1
+                lines.append(f"problem: snapshot: failed verification ({exc})")
+                return 1, lines
             lines.append(f"ok: snapshot {status.snapshot_version} ({status.age_days} day(s) old)")
             if status.stale:
                 lines.append(f"warning: snapshot is stale (over {STALE_AFTER_DAYS} days old)")

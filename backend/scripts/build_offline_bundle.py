@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import platform
 import subprocess
 import sys
@@ -29,12 +30,13 @@ class BundleError(Exception):
 
 def default_verify(wheel: Path, wheelhouse: Path) -> None:
     cmd = [
-        sys.executable, "-m", "pip", "install", "--dry-run", "--no-index",
-        "--find-links", str(wheelhouse), str(wheel),
+        sys.executable, "-m", "pip", "install", "--dry-run", "--no-index", "--isolated",
+        "--ignore-installed", "--only-binary=:all:", "--find-links", str(wheelhouse), str(wheel),
     ]  # fmt: skip
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PIP_")}
     try:
         done = subprocess.run(  # noqa: S603
-            cmd, capture_output=True, text=True, timeout=PIP_TIMEOUT, check=False
+            cmd, capture_output=True, text=True, timeout=PIP_TIMEOUT, check=False, env=env
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise BundleError(f"pip could not be run ({exc.__class__.__name__})") from exc

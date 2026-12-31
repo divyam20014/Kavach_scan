@@ -110,10 +110,17 @@ def _err(msg: str) -> int:
 
 
 def _rel(root: Path, value: str | None) -> Path | None:
+    """A config path: relative values are taken from the scan root."""
     if not value:
         return None
     p = Path(value)
     return p if p.is_absolute() else root / p
+
+
+def _pick(root: Path, flag: str | None, cfg_value: str | None) -> Path | None:
+    """A command-line path is taken as given (relative to the working directory); a config one
+    is relative to the scan root."""
+    return Path(flag) if flag else _rel(root, cfg_value)
 
 
 def _summary(result: ci.CiResult, notes: list[str], limited: int | None, quiet: bool) -> list[str]:
@@ -122,7 +129,7 @@ def _summary(result: ci.CiResult, notes: list[str], limited: int | None, quiet: 
         f"kavach: {g['status'].upper()} ({len(result.findings)} finding(s); {g['failing_findings']} failing the gate)"
     ]
     if quiet:
-        return lines
+        return lines + [f"note: {n}" for n in notes]
     by = {s: sum(1 for f in result.findings if f["severity"] == s) for s in SEVERITIES}
     lines.append(
         "findings: " + ", ".join(f"{n} {s}" for s, n in by.items() if n)
@@ -167,17 +174,22 @@ def scan(args: argparse.Namespace) -> int:
     min_conf = args.min_confidence or cfg.get("min_confidence", "potential")
     triage = False if args.no_triage else bool(cfg.get("triage", True))
     baseline, adv_dir = (
-        _rel(root, args.baseline or cfg.get("baseline")),
-        _rel(root, args.advisory_data_dir or cfg.get("advisory_data_dir")),
+        _pick(root, args.baseline, cfg.get("baseline")),
+        _pick(root, args.advisory_data_dir, cfg.get("advisory_data_dir")),
     )
-    outputs = {k: _rel(root, getattr(args, k) or cfg.get(k)) for k in ("sarif", "markdown", "json")}
+    outputs = {k: _pick(root, getattr(args, k), cfg.get(k)) for k in ("sarif", "markdown", "json")}
     store: Any = None
     if adv_dir is not None:
+        from app.advisory.snapshot import SnapshotError
         from app.advisory.store import AdvisoryStore
 
         if not adv_dir.is_dir() or not AdvisoryStore(adv_dir).status().installed:
             return _err(f"no advisory snapshot is installed in {adv_dir}")
         store = AdvisoryStore(adv_dir)
+        try:
+            store.verify()
+        except SnapshotError as exc:
+            return _err(f"the advisory snapshot in {adv_dir} failed verification ({exc})")
     only: frozenset[str] | None = None
     try:
         if args.staged:

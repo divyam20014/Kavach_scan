@@ -137,10 +137,14 @@ def run(root: Path, *, engines: tuple[str, ...] = engine.DEFAULT_ENGINES, exclud
     if unknown:
         raise CiError(f"unknown engine(s): {', '.join(unknown)}")
     base = load_baseline(baseline) if baseline is not None else None
+    if base is not None and only_paths is not None:  # compare like with like: the changed files only
+        base.findings = {k: v for k, v in base.findings.items() if v.get("path") in only_paths}
+        base.endpoints = {k: v for k, v in base.endpoints.items() if v.get("file") in only_paths}
     ctx = context if context is not None else detect_context()
     result = engine.run_scan(root, engines, exclude=exclude, triage=triage, advisories=advisories)
     if only_paths is not None:  # a hook run: report only the changed files (the whole repo was still analysed)
         result.findings = [f for f in result.findings if f.path in only_paths]
+        result.endpoints = [e for e in result.endpoints if e.file in only_paths]
     head = [_evidence(f) for f in result.findings[:5000]]
     statuses: list[dict[str, Any]] = [{"name": s.name, "status": s.status, "findings": s.findings, "error": s.error, "warnings": s.warnings[:5]} for s in result.statuses]
     incomplete = bool(result.failed_engines)

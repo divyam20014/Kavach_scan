@@ -19,13 +19,27 @@ class GitError(Exception):
     """git is missing, the path is not a repository, or the reference is unusable."""
 
 
+def _find_git() -> str | None:
+    """Find git on PATH only: on Windows the current directory is searched first otherwise."""
+    old = os.environ.get("NoDefaultCurrentDirectoryInExePath")
+    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
+    try:
+        return find_executable(["git"])
+    finally:
+        if old is None:
+            os.environ.pop("NoDefaultCurrentDirectoryInExePath", None)
+        else:
+            os.environ["NoDefaultCurrentDirectoryInExePath"] = old
+
+
 def _git(root: Path, *args: str) -> str:
-    exe = find_executable(["git"])
+    exe = _find_git()
     if exe is None:
         raise GitError("git is not installed (needed for --staged and --changed-since)")
     env = {"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
-    if os.environ.get("GIT_CEILING_DIRECTORIES"):
-        env["GIT_CEILING_DIRECTORIES"] = os.environ["GIT_CEILING_DIRECTORIES"]
+    for name in ("GIT_CEILING_DIRECTORIES", "GIT_INDEX_FILE"):  # git sets the index for `commit -a`
+        if os.environ.get(name):
+            env[name] = os.environ[name]
     argv = [exe, "-c", "core.hooksPath=/nonexistent-hooks", "-c", "core.fsmonitor=false", *args]
     try:
         done = run_process(
