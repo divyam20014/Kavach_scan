@@ -76,6 +76,62 @@ def _inline_suppressions(files: list[SourceFile]) -> dict[tuple[str, int], tuple
     return out
 
 
+MERGE_LINE_TOLERANCE = 2
+
+
+def _flaw_class(f: EngineFinding) -> str:
+    if f.cwe:
+        return f"cwe-{f.cwe[0]}"
+    return f.extra.get("vuln_class", "")
+
+
+def _strength(f: EngineFinding) -> tuple[int, int, int]:
+    sev = SEVERITIES.index(f.severity) if f.severity in SEVERITIES else len(SEVERITIES)
+    return (-sev, _conf_rank(f.confidence), len(f.trace))
+
+
+def merge_engines(findings: list[EngineFinding]) -> tuple[list[EngineFinding], int]:
+    """One finding per flaw when different engines report it: same file, same primary CWE, lines
+    within MERGE_LINE_TOLERANCE. The strongest finding wins and names the others; two findings of one
+    engine are never joined directly (that is the fingerprint's job)."""
+    groups: dict[tuple[str, str], list[EngineFinding]] = {}
+    keep: list[EngineFinding] = []
+    for f in findings:
+        cls = _flaw_class(f)
+        if not cls:
+            keep.append(f)
+        else:
+            groups.setdefault((f.path, cls), []).append(f)
+    absorbed = 0
+    for members in groups.values():
+        clusters: list[list[EngineFinding]] = []
+        for f in sorted(members, key=lambda x: x.line):
+            last = clusters[-1] if clusters else None
+            if (last is not None and f.line - last[-1].line <= MERGE_LINE_TOLERANCE
+                    and all(g.engine != f.engine for g in last)):
+                last.append(f)
+            else:
+                clusters.append([f])
+        for cl in clusters:
+            if len(cl) == 1:
+                keep.append(cl[0])
+                continue
+            win = max(cl, key=_strength)
+            others = [g for g in cl if g is not win]
+            best_sev = min((g.severity for g in cl if g.severity in SEVERITIES), key=SEVERITIES.index, default=win.severity)
+            if best_sev != win.severity:
+                win.severity = best_sev
+                win.extra["severity_basis"] = "highest of merged engines"
+            win.trace = max((g.trace for g in cl), key=len)
+            win.extra["also_reported_as"] = ",".join(sorted({g.rule_id for g in others} - {win.rule_id}))
+            win.extra["merged_engines"] = ",".join(sorted({g.engine for g in cl}))
+            absorbed += len(others)
+            keep.append(win)
+    order = {id(f): i for i, f in enumerate(findings)}
+    keep.sort(key=lambda f: order.get(id(f), 0))
+    return keep, absorbed
+
+
 def correlate(findings: list[EngineFinding], endpoints: list[Endpoint], files: list[SourceFile]) -> Correlated:
     res = Correlated()
     supp = _inline_suppressions(files)
@@ -83,7 +139,7 @@ def correlate(findings: list[EngineFinding], endpoints: list[Endpoint], files: l
     kept: list[EngineFinding] = []
     for f in findings:
         entry = supp.get((f.path, f.line))
-        if entry and (f.rule_id in entry[0] or "ALL" in entry[0]):
+        if entry and (f.rule_id.upper() in entry[0] or "ALL" in entry[0]):
             if entry[1]:
                 res.suppressed.append(Suppressed(f.rule_id, f.path, f.line, entry[1]))
                 continue
@@ -100,7 +156,8 @@ def correlate(findings: list[EngineFinding], endpoints: list[Endpoint], files: l
         win, lose = (f, cur) if (_conf_rank(f.confidence), len(f.trace)) > (_conf_rank(cur.confidence), len(cur.trace)) else (cur, f)
         win.extra["also_reported_by"] = ",".join(sorted({win.extra.get("also_reported_by", ""), lose.engine} - {""}))
         best[f.fingerprint] = win
-    merged = list(best.values())
+    merged, absorbed = merge_engines(list(best.values()))
+    res.duplicates_merged += absorbed
     # 3) cross-engine: injection <-> endpoint reachability
     ep_by_file: dict[str, list[Endpoint]] = {}
     for e in endpoints:
